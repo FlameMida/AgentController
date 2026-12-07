@@ -67,6 +67,31 @@ enum SecureInputTips {
         return parts
     }
 
+    /// 菜单栏图标悬浮 tooltip（与 StatusPanelView.statusParts 同源，严格零 Emoji）。
+    static func tooltipText(
+        degraded: Bool,
+        connected: Bool,
+        suspended: Bool,
+        secureInput: Bool,
+        activeLayer: Int,
+        frontAppName: String?,
+        mouseModeActive: Bool,
+        voiceActive: Bool
+    ) -> String {
+        var parts: [String] = ["AgentController"]
+        if degraded { parts.append("故障：按键通道异常，打开体检修复") }
+        parts.append(contentsOf: statusParts(
+            connected: connected,
+            suspended: suspended,
+            secureInput: secureInput,
+            activeLayer: activeLayer,
+            frontAppName: frontAppName,
+            mouseModeActive: mouseModeActive,
+            voiceActive: voiceActive
+        ))
+        return parts.joined(separator: " · ")
+    }
+
     /// 安全输入基础态下的屏底非抢焦提示条：原生键说明 + 功能键动作/宏摘要 + TV 控制层入口。
     static func hintBarItems(
         secureInput: Bool,

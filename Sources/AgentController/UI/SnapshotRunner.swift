@@ -38,8 +38,10 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         PermissionGate.suppressLaunchGate = true
         PermissionStatus.snapshotMode = true
-        // runner 开着「降低透明度」；环境变量 MIREMOTE_SNAPSHOT_RT=1 时保留系统设置（截不透明回退外观）
-        GlassSurface.snapshotIgnoresReduceTransparency = ProcessInfo.processInfo.environment["MIREMOTE_SNAPSHOT_RT"] != "1"
+        // runner 开着「降低透明度」；环境变量 AGENTCONTROLLER_SNAPSHOT_RT=1（兼容旧 MIREMOTE_SNAPSHOT_RT=1）时保留系统设置
+        let env = ProcessInfo.processInfo.environment
+        let keepRT = (env["AGENTCONTROLLER_SNAPSHOT_RT"] ?? env["MIREMOTE_SNAPSHOT_RT"]) == "1"
+        GlassSurface.snapshotIgnoresReduceTransparency = !keepRT
         NSApp.setActivationPolicy(.regular)
         Prefs.registerDefaults()
 

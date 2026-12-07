@@ -184,10 +184,10 @@ private struct LiveMacroPrimitives: MacroPrimitives {
             case .key(let code, let shift):
                 guard let down = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
                       let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) else { return }
-                if shift {
-                    down.flags = shiftFlags
-                    up.flags = shiftFlags
-                }
+                // 无论 shift 真假均显式写入 flags，避免继承 Caps Lock 或物理修饰键状态导致口令错输。
+                let flags = shift ? shiftFlags : CGEventFlags(rawValue: 0)
+                down.flags = flags
+                up.flags = flags
                 SyntheticEventMarker.mark(down)
                 SyntheticEventMarker.mark(up)
                 down.post(tap: .cghidEventTap)

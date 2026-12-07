@@ -21,9 +21,10 @@ enum StatusIssue: Equatable {
         return nil
     }
 
-    /// 页内横幅过滤：映射 / 场景显示全部；语音只显示未连接、已暂停；通用只显示缺权限、通道故障。
+    /// 页内横幅过滤：映射 / 场景显示全部；安全输入在全部页面顶部显示；语音另显示未连接、已暂停；通用另显示缺权限、通道故障。
     static func banner(for page: SidebarItem, issue: StatusIssue?) -> StatusIssue? {
         guard let issue else { return nil }
+        if issue == .secureInput { return issue }
         switch page {
         case .mapping, .profile:
             return issue
@@ -152,16 +153,19 @@ enum StatusIssue: Equatable {
         check(current(degraded: false, missingPermission: nil, connected: true, suspended: true) == .paused)
         check(current(degraded: false, missingPermission: nil, connected: true, suspended: false) == nil)
 
-        let all: [StatusIssue] = [.degraded, .permission("输入监控"), .disconnected, .paused]
+        let all: [StatusIssue] = [.degraded, .permission("输入监控"), .disconnected, .paused, .secureInput]
         for issue in all {
             check(banner(for: .mapping, issue: issue) == issue)
             check(banner(for: .profile, issue: issue) == issue)
-            let voiceShows = issue == .disconnected || issue == .paused
+            let voiceShows = issue == .disconnected || issue == .paused || issue == .secureInput
             check(banner(for: .voice, issue: issue) == (voiceShows ? issue : nil))
             let generalShows: Bool
-            if case .permission = issue { generalShows = true } else { generalShows = issue == .degraded }
+            if case .permission = issue { generalShows = true } else {
+                generalShows = issue == .degraded || issue == .secureInput
+            }
             check(banner(for: .general, issue: issue) == (generalShows ? issue : nil))
-            check(sidebarRow(issue) == (issue == .paused ? nil : issue))
+            let hidesSidebar = issue == .paused || issue == .secureInput
+            check(sidebarRow(issue) == (hidesSidebar ? nil : issue))
         }
         for page in SidebarItem.allCases { check(banner(for: page, issue: nil) == nil) }
         check(sidebarRow(nil) == nil)

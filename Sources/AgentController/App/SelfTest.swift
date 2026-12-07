@@ -987,9 +987,7 @@ enum SelfTest {
             }
             let hasEmojiInKeyDisplay = RemoteKey.allCases.contains { k in
                 let texts = [KeyDisplay.name(k), KeyDisplay.badge(k), KeyDisplay.usage(k)]
-                return texts.contains { s in
-                    s.unicodeScalars.contains { $0.value >= 0x1F000 }
-                }
+                return texts.contains { SecureInputTips.containsEmoji($0) }
             }
             expect(KeyDisplay.selfCheck() && !hasEmojiInKeyDisplay,
                    "KeyDisplay 覆盖全部 RemoteKey 且零 Emoji")
@@ -1374,13 +1372,26 @@ enum SelfTest {
                 let stoppedOnSuspend = beforeSuspend == 2 && runner.actions.count == 2
                 engine.setSuspended(false)
 
+                // 按住中途切层（TV 切入层 2）立即停止连发
+                runner.actions.removeAll()
+                engine.handle(ButtonEvent(key: .back, isDown: true, timeNs: 1500))
+                clock.advance(430) // 350 + 425 = 2 次
+                let beforeLayerSwitch = runner.actions.count
+                engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 1930))
+                engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 1940))
+                clock.advance(300)
+                let stoppedOnLayerSwitch = beforeLayerSwitch == 2 && runner.actions.count == 2
+                engine.handle(ButtonEvent(key: .back, isDown: false, timeNs: 2240))
+                engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 2250))
+                engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 2260))
+
                 // deleteAllOnHold == true 仍仅单发全选+删除宏
                 runner.actions.removeAll()
                 cfg.settings.deleteAllOnHold = true
                 engine.setConfig(cfg)
-                engine.handle(ButtonEvent(key: .back, isDown: true, timeNs: 2000))
+                engine.handle(ButtonEvent(key: .back, isDown: true, timeNs: 2500))
                 clock.advance(600)
-                engine.handle(ButtonEvent(key: .back, isDown: false, timeNs: 2600))
+                engine.handle(ButtonEvent(key: .back, isDown: false, timeNs: 3100))
                 let deleteAllSingle = runner.actions.count == 1
                     && runner.actions[0] == .macro(steps: [
                         .action(.keyStroke(key: "a", mods: ["left_cmd"])),
@@ -1388,9 +1399,10 @@ enum SelfTest {
                     ])
 
                 expect(MappingEngine.backRepeatIntervalMs == 75
-                       && countAt580 == 4 && stoppedAfterUp && stoppedOnSuspend && deleteAllSingle,
-                       "基础态按住返回键每 75ms 连续退格并在松手/暂停时立即停止",
-                       "at580=\(countAt580) stoppedUp=\(stoppedAfterUp) suspend=\(stoppedOnSuspend) delAll=\(deleteAllSingle)")
+                       && countAt580 == 4 && stoppedAfterUp && stoppedOnSuspend
+                       && stoppedOnLayerSwitch && deleteAllSingle,
+                       "基础态按住返回键每 75ms 连续退格并在松手/暂停/切层时立即停止",
+                       "at580=\(countAt580) stoppedUp=\(stoppedAfterUp) suspend=\(stoppedOnSuspend) layer=\(stoppedOnLayerSwitch) delAll=\(deleteAllSingle)")
             }
         }
     }
@@ -1640,6 +1652,23 @@ enum SelfTest {
             expect(visited <= 2 && best == "node-2",
                    "FocusInput 面对无响应应用超过 400ms 预算立即安全中止",
                    "visited=\(visited) best=\(String(describing: best))")
+
+            // 审查回归测试：前置 AX IPC 已耗尽 400ms 总预算时，BFS 立即跳过不访问任何节点
+            var preExhaustedVisited = 0
+            let preResult: String? = FocusInput.findBestWithinBudget(
+                budgetMs: FocusInput.totalBudgetMs,
+                startMs: 100,
+                nowMs: { 550 },
+                step: {
+                    preExhaustedVisited += 1
+                    return .candidate("should-not-visit", score: 100)
+                }
+            )
+            expect(FocusInput.remainingBudgetMs(startMs: 100, budgetMs: 400, nowMs: { 350 }) == 150
+                   && FocusInput.remainingBudgetMs(startMs: 100, budgetMs: 400, nowMs: { 550 }) == 0
+                   && preExhaustedVisited == 0 && preResult == nil,
+                   "FocusInput 前置 AX IPC 耗尽 400ms 总预算后零遍历安全中止",
+                   "visited=\(preExhaustedVisited)")
         }
     }
 
@@ -1757,9 +1786,13 @@ enum SelfTest {
             }
             final class T07Forwarder: HIDEngineDelegate {
                 let engine: MappingEngine
+                var received: [ButtonEvent] = []
                 init(_ engine: MappingEngine) { self.engine = engine }
                 func hidLog(_ message: String) {}
-                func hidButton(_ event: ButtonEvent) { engine.handle(event) }
+                func hidButton(_ event: ButtonEvent) {
+                    received.append(event)
+                    engine.handle(event)
+                }
                 func hidSeizeState(_ exclusive: Bool) {}
             }
 
@@ -1792,6 +1825,9 @@ enum SelfTest {
             engine.onTapRouteChanged = { route in
                 tap.setCaptured(KR.isCaptured(route: route))
             }
+            engine.onSuspendChanged = { suspended in
+                tap.setSuspended(suspended)
+            }
             tap.onMappingModeChanged = { mode, suspended in
                 filter.updateRouting(mode: mode, suspended: suspended)
             }
@@ -1802,6 +1838,14 @@ enum SelfTest {
                 filter.hidButton(ButtonEvent(key: key, isDown: true, timeNs: 0))
                 filter.hidButton(ButtonEvent(key: key, isDown: false, timeNs: 10))
             }
+
+            // 校验 IOHIDOnlyFilter.allowedKeys 四态精确集合
+            expect(IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false) == [.back]
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false) == [.back, .home, .menu, .tv, .power]
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputCaptured, suspended: false) == Set(RemoteKey.allCases).subtracting([.voice])
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty
+                   && IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty,
+                   "IOHIDOnlyFilter.allowedKeys 四态与暂停态精确路由集合")
 
             // Scenario 1: 密码框基础态下原生回车与功能键触发宏并存
             tap.applySecureInput(true)
@@ -1831,27 +1875,52 @@ enum SelfTest {
                    "Scenario 2：Secure Input 切入层 2 自动升为 secureInputCaptured 放行方向宏，退出层 2 还原为 secureInputBase",
                    "inL2=\(modeInLayer2) acts=\(actionsInLayer2) after=\(modeAfterExitLayer2) post=\(runner.actions)")
 
-            // Scenario 3: 暂停遥控期间进入或处于 Secure Input 全键完全静默
+            // Scenario 3: 暂停遥控期间进入或处于 Secure Input 全键完全静默（仅依赖自动回调接线，无手动绕过）
             runner.actions.removeAll()
-            expect(IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty
-                   && IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty,
-                   "Scenario 3：暂停态下不论常规或 Secure Input 放行集合均为空",
-                   "paused=\(IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true)) relaySusp=\(IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true))")
-
-            engine.setSuspended(true)
-            tap.setSuspended(true)
-            filter.updateRouting(mode: KR.mode, suspended: true)
+            forwarder.received.removeAll()
+            engine.setSuspended(true) // 自动经 onSuspendChanged -> tap.setSuspended(true) -> onMappingModeChanged -> filter.updateRouting
             clickViaIOHID(.ok); clickViaIOHID(.left); clickViaIOHID(.menu); clickViaIOHID(.back)
-            expect(KR.mode == .secureInputPaused && runner.actions.isEmpty,
-                   "Scenario 3：暂停遥控 + Secure Input 切至 secureInputPaused 且全键静默",
-                   "mode=\(KR.mode) actions=\(runner.actions)")
+            let pausedSecureClean = KR.mode == .secureInputPaused
+                && forwarder.received.isEmpty
+                && runner.actions.isEmpty
 
-            // 退出 Secure Input 恢复 .relay
-            tap.setSuspended(false)
+            // 退出 Secure Input 仍保持暂停态：常规暂停下 IOHIDOnlyFilter 同样拦截 .back
             tap.applySecureInput(false)
+            forwarder.received.removeAll()
+            clickViaIOHID(.back)
+            let pausedRelayClean = KR.mode == .relay && forwarder.received.isEmpty
+
+            expect(pausedSecureClean && pausedRelayClean,
+                   "Scenario 3：暂停态下经自动回调接线令 Secure Input 与常规态全键（含返回键）零转发",
+                   "secureClean=\(pausedSecureClean) relayClean=\(pausedRelayClean) mode=\(KR.mode)")
+
+            // 恢复未暂停态
+            engine.setSuspended(false)
             expect(KR.mode == .relay && !tap.isSecureInputActive && secureChanges == [true, false],
                    "退出 Secure Input 恢复中转态并通知回调",
                    "mode=\(KR.mode) active=\(tap.isSecureInputActive) changes=\(secureChanges)")
+
+            // 审查回归测试：并发交错调用 applySecureInput / setCaptured / setSuspended 后映射形态与路由严格收敛一致
+            DispatchQueue.concurrentPerform(iterations: 60) { i in
+                switch i % 3 {
+                case 0: tap.applySecureInput(i % 2 == 0)
+                case 1: tap.setCaptured(i % 2 == 0)
+                default: tap.setSuspended(i % 2 == 0)
+                }
+            }
+            // 收敛至「Secure Input + 暂停」并验证 IOHID 零转发；再收敛回干净 .relay
+            tap.applySecureInput(true)
+            tap.setCaptured(true)
+            tap.setSuspended(true)
+            forwarder.received.removeAll()
+            clickViaIOHID(.ok); clickViaIOHID(.menu); clickViaIOHID(.back)
+            let afterStressPausedOK = KR.mode == .secureInputPaused && forwarder.received.isEmpty
+            tap.setSuspended(false)
+            tap.setCaptured(false)
+            tap.applySecureInput(false)
+            expect(afterStressPausedOK && KR.mode == .relay,
+                   "TapEngine 跨线程并发切换 Secure Input / 捕获态 / 暂停态不发生状态错配与暂停泄漏",
+                   "pausedOK=\(afterStressPausedOK) finalMode=\(KR.mode)")
         }
 
         // 终审-4. 方向键分流：鼠标模式捕获态 → 吞给引擎（MouseMode 消费），autorepeat 吞弃。
@@ -2341,11 +2410,25 @@ enum SelfTest {
                    && StatusIssue.secureInput.bannerSymbol == "lock.shield"
                    && !StatusIssue.secureInput.bannerTitle.isEmpty
                    && !StatusIssue.secureInput.bannerDetail.isEmpty
+                   && SidebarItem.allCases.allSatisfy { StatusIssue.banner(for: $0, issue: .secureInput) == .secureInput }
                    && StatusIssue.sidebarRow(.secureInput) == nil,
-                   "StatusIssue.secureInput 为 info/lock.shield/不占侧栏且优先级低于暂停",
+                   "StatusIssue.secureInput 为 info/lock.shield/四页顶部展示/不占侧栏且优先级低于暂停",
                    "on=\(String(describing: issueOn)) sym=\(StatusIssue.secureInput.bannerSymbol)")
 
-            // 严格零 Emoji（含鼠标模式与录音中胶囊文案）
+            let tooltipPaused = SecureInputTips.tooltipText(
+                degraded: false, connected: true, suspended: true, secureInput: false,
+                activeLayer: 0, frontAppName: nil, mouseModeActive: false, voiceActive: false
+            )
+            let tooltipSecure = SecureInputTips.tooltipText(
+                degraded: false, connected: true, suspended: false, secureInput: true,
+                activeLayer: 0, frontAppName: nil, mouseModeActive: false, voiceActive: false
+            )
+            expect(tooltipPaused == "AgentController · 已连接 · 已暂停遥控"
+                   && tooltipSecure == "AgentController · 已连接 · 安全输入（支持宏）",
+                   "StatusItemController tooltip 与 SecureInputTips.statusParts 完全同源",
+                   "paused=\(tooltipPaused) secure=\(tooltipSecure)")
+
+            // 严格零 Emoji（含鼠标模式与录音中胶囊文案，且不误判 macOS 快捷键字形）
             let mouseBadge = SecureInputTips.badgeText(
                 secureInput: false, connected: true, suspended: false,
                 activeLayer: 0, frontAppName: nil,
@@ -2358,13 +2441,15 @@ enum SelfTest {
             )
             let allTexts: [String] = [
                 baseBadge, l2Badge, mouseBadge, voiceBadge, statusOn, statusOff,
+                tooltipPaused, tooltipSecure,
                 StatusIssue.secureInput.bannerTitle, StatusIssue.secureInput.bannerDetail,
             ].compactMap { $0 } + hintsOn.map(\.text)
             expect(mouseBadge == "鼠标模式" && voiceBadge == "录音中"
                    && allTexts.allSatisfy { !SecureInputTips.containsEmoji($0) }
+                   && !SecureInputTips.containsEmoji("⌘⌥⌃⇧⏎←→↑↓")
                    && SecureInputTips.containsEmoji("\u{1F5B1} 鼠标模式")
                    && SecureInputTips.containsEmoji("\u{1F399} 录音中"),
-                   "所有安全输入与模式胶囊文案严格零 Emoji",
+                   "所有安全输入与模式胶囊文案严格零 Emoji 且不误判系统快捷键字形",
                    "mouse=\(String(describing: mouseBadge)) voice=\(String(describing: voiceBadge))")
         }
     }

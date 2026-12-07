@@ -96,20 +96,18 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return (nil, false, "已连接")
     }
 
-    /// tooltip 与浮动角标同步的完整语义描述（P3/P9）。
+    /// tooltip 与菜单栏状态面板完全同源（复用 SecureInputTips.tooltipText）。
     private func tooltipText() -> String {
-        var parts: [String] = ["AgentController"]
-        if model.degraded { parts.append("故障：按键通道异常，打开体检修复") }
-        if model.connected && !model.remoteSuspended && model.secureInputActive {
-            parts.append("安全输入（支持宏）")
-        }
-        if model.voiceActive { parts.append("录音中") }
-        if model.mouseModeActive { parts.append("鼠标模式") }
-        if model.activeLayer != 0 {
-            parts.append(layerBadgeText(model.activeLayer, frontAppName: model.frontAppNameForBadge))
-        }
-        if parts.count == 1 { parts.append(model.connected ? "已连接 · 空闲" : "遥控器未连接") }
-        return parts.joined(separator: " · ")
+        SecureInputTips.tooltipText(
+            degraded: model.degraded,
+            connected: model.connected,
+            suspended: model.remoteSuspended,
+            secureInput: model.secureInputActive,
+            activeLayer: model.activeLayer,
+            frontAppName: model.frontAppNameForBadge,
+            mouseModeActive: model.mouseModeActive,
+            voiceActive: model.voiceActive
+        )
     }
 
     // MARK: 点击路由：左键=状态面板，右键/Option=传统菜单兜底
@@ -438,12 +436,14 @@ struct StatusPanelView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                // 窄时整段换到第二行，不拆开「已连接」等短语
+                // 窄时整段换到第二行，不拆开「已连接」等短语；超过两段（如安全输入+层2）时尾部截断防挤压右侧控件
                 ViewThatFits(in: .horizontal) {
                     Text(statusLine).noWrap()
                     VStack(alignment: .leading, spacing: 0) {
                         Text(statusParts[0] + " ·").noWrap()
-                        Text(statusParts.dropFirst().joined(separator: " · ")).noWrap()
+                        Text(statusParts.dropFirst().joined(separator: " · "))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
                 .font(.system(size: 11))

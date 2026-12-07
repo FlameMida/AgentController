@@ -40,6 +40,15 @@ enum FocusInput {
 
     // MARK: - 入口
 
+    private static func currentUptimeMs() -> Int {
+        Int(DispatchTime.now().uptimeNanoseconds / 1_000_000)
+    }
+
+    static func remainingBudgetMs(startMs: Int, budgetMs: Int = totalBudgetMs,
+                                  nowMs: () -> Int = { currentUptimeMs() }) -> Int {
+        max(0, budgetMs - (nowMs() - startMs))
+    }
+
     static func perform() {
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
 
@@ -49,13 +58,18 @@ enum FocusInput {
             return
         }
 
+        // 从入口起统一计时 400ms 总预算，覆盖所有前置 AX IPC、root frame 与 BFS 遍历，防止阻塞主线程。
+        let startMs = currentUptimeMs()
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, ipcTimeoutSeconds)
-        // Electron/Chromium 的 AX 树默认关闭，先各写一次开启开关（对其他 app 无害，失败忽略）
+        // Electron/Chromium 的 AX 树默认关闭，先各写一次开启开关（每次调用前校验剩余总预算）
+        guard remainingBudgetMs(startMs: startMs) > 0 else { return }
         AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard remainingBudgetMs(startMs: startMs) > 0 else { return }
         AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
 
         // 优先从 focused window 子树找（更快更准），拿不到就从 app 根找
+        guard remainingBudgetMs(startMs: startMs) > 0 else { return }
         var root = axApp
         var winRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
@@ -64,12 +78,14 @@ enum FocusInput {
             AXUIElementSetMessagingTimeout(root, ipcTimeoutSeconds)
         }
 
-        guard let field = findTextInput(in: root) else {
+        guard remainingBudgetMs(startMs: startMs) > 0,
+              let field = findTextInput(in: root, startMs: startMs) else {
             log("聚焦编辑区失败：前台 App 未暴露可见文本输入元素或 AX 查询超出预算")
             return
         }
 
         // ② 仅通过 AXFocused 聚焦，不再使用几何中心点击兜底（避免篡改光标或误触底层控件）
+        guard remainingBudgetMs(startMs: startMs) > 0 else { return }
         AXUIElementSetMessagingTimeout(field, ipcTimeoutSeconds)
         if AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) != .success {
             log("聚焦编辑区失败：目标元素不支持 AXFocused")
@@ -90,10 +106,11 @@ enum FocusInput {
     /// 带时间预算的最优候选查找原语（生产 BFS 与单测共用）：总耗时达 budgetMs 立即安全中止。
     static func findBestWithinBudget<T>(
         budgetMs: Int,
-        nowMs: () -> Int = { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) },
+        startMs: Int? = nil,
+        nowMs: () -> Int = { currentUptimeMs() },
         step: () -> BudgetStep<T>
     ) -> T? {
-        let start = nowMs()
+        let start = startMs ?? nowMs()
         var best: (value: T, score: Int)?
         while nowMs() - start < budgetMs {
             switch step() {
@@ -112,12 +129,14 @@ enum FocusInput {
     private static let maxDepth = 14
     private static let targetRoles: Set<String> = ["AXTextArea", "AXTextField", "AXSearchField", "AXComboBox"]
 
-    private static func findTextInput(in root: AXUIElement) -> AXUIElement? {
+    private static func findTextInput(in root: AXUIElement, startMs: Int) -> AXUIElement? {
+        guard remainingBudgetMs(startMs: startMs) > 0 else { return nil }
         var queue: [(AXUIElement, Int)] = [(root, 0)]
         var head = 0
         var visited = 0
         let rootFrame = frame(of: root)
-        return findBestWithinBudget(budgetMs: totalBudgetMs) {
+        guard remainingBudgetMs(startMs: startMs) > 0 else { return nil }
+        return findBestWithinBudget(budgetMs: totalBudgetMs, startMs: startMs) {
             guard head < queue.count, visited < maxNodes else { return .done }
             let (el, depth) = queue[head]
             head += 1
@@ -125,7 +144,10 @@ enum FocusInput {
             AXUIElementSetMessagingTimeout(el, ipcTimeoutSeconds)
             var found: (AXUIElement, Int)?
             var roleRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef) == .success,
+            let roleErr = AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+            // 单节点 IPC 超时（cannotComplete）或总预算已耗尽时，跳过后续属性与子节点查询
+            guard roleErr != .cannotComplete, remainingBudgetMs(startMs: startMs) > 0 else { return .done }
+            if roleErr == .success,
                let role = roleRef as? String, targetRoles.contains(role),
                let candidateFrame = frame(of: el), isVisible(candidateFrame, within: rootFrame),
                boolAttribute(el, kAXEnabledAttribute as CFString) != false {
@@ -137,7 +159,7 @@ enum FocusInput {
                                            editable: boolAttribute(el, "AXEditable" as CFString) == true)
                 found = (el, score)
             }
-            if depth < maxDepth {
+            if depth < maxDepth, remainingBudgetMs(startMs: startMs) > 0 {
                 var kidsRef: CFTypeRef?
                 if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &kidsRef) == .success,
                    let kids = kidsRef as? [AXUIElement] {

@@ -44,8 +44,12 @@ final class MouseMode: @unchecked Sendable {
     // MARK: - 状态（全部由串行 q 保护）
 
     private let q = DispatchQueue(label: "com.agentcontroller.mousemode")
-    /// 激活状态变化回调（AppServices 接线刷新 MappingEngine TapRoute）。
-    var onActiveChanged: ((Bool) -> Void)?
+    /// 激活状态变化回调（AppServices 接线刷新 MappingEngine TapRoute；经锁保护防止并发读写）。
+    private let callbackLock = OSAllocatedUnfairLock<((Bool) -> Void)?>(initialState: nil)
+    var onActiveChanged: ((Bool) -> Void)? {
+        get { callbackLock.withLock { $0 } }
+        set { callbackLock.withLock { $0 = newValue } }
+    }
     private var active = false
     private var timer: DispatchSourceTimer?
     private var held: Set<RemoteKey> = []

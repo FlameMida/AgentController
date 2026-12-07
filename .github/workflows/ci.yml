@@ -61,7 +61,10 @@ jobs:
           fi
           if [ "${code}" != "0" ]; then exit "${code}"; fi
           # 校验 --self-test <suite> 单套件过滤与未知套件退出码 2
-          .build/AgentController --self-test mapping >/dev/null
+          if ! .build/AgentController --self-test mapping >/dev/null; then
+            echo "::error::--self-test mapping 单套件过滤执行失败"
+            exit 1
+          fi
           .build/AgentController --self-test nonexistent >/dev/null 2>unknown-suite.err
           unknown_code=$?
           if [ "${unknown_code}" != "2" ]; then

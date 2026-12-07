@@ -831,6 +831,10 @@ final class AppServices {
     }
 
     init(options: Options) {
+        // 首次启动优先导入旧版 MiRemote 配置（只读复制），确保首轮预载即可读到用户 VID/PID、声卡与语音规则。
+        if options.configPath == nil {
+            _ = ConfigStore.importLegacyIfNeeded()
+        }
         // 启动早期只读预载配置：settings 覆盖项（VID/PID、声卡名、终端白名单）
         // 与 voiceProfiles.global 需要在各引擎构建前生效。文件缺失/坏损 → 全部内置默认。
         let preloaded = ConfigStore.loadIfExists(at: options.configPath)
@@ -978,6 +982,7 @@ final class AppServices {
         workspaceObservers.removeAll()
         keyMapper?.invalidate()
         ActionRunner.onAppMRUBack = nil
+        MouseMode.shared.deactivate()
         MouseMode.shared.onActiveChanged = nil
         // shell 动作派生的活动进程组：TERM→KILL 清扫，超时承诺随服务生命周期兑现。
         ShellProcessRegistry.shared.terminateAll()

@@ -509,7 +509,7 @@
   - `HintBarCatalog.visible(overlayActive: Bool, layer: Int, secureInput: Bool = false) -> Bool`
   - `OverlayCenter.noteSecureInput(_ active: Bool)`
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `SelfTest.swift` 的 `ui` 套件中编写以下测试：
   1. `聚焦终端 sudo 或密码框时展示非抢焦安全输入 Tips 并在退出后消失`：
@@ -522,26 +522,26 @@
      - 断言 `StatusIssue.current(degraded: false, missingPermission: nil, connected: true, suspended: false, secureInput: true) == .secureInput`，`StatusIssue.secureInput.bannerKind == .info`，`StatusIssue.secureInput.bannerSymbol == "lock.shield"`，`StatusIssue.sidebarRow(.secureInput) == nil`，且暂停优先级高于安全输入；
      - 断言所有 `SecureInputTips` 与 `StatusIssue` 输出文案通过 `!SecureInputTips.containsEmoji(...)`（严格零 Emoji，包括鼠标模式与录音中胶囊文案）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先放入 `SecureInputTips` 桩与 `StatusIssue.secureInput` 占位让工程编译，运行：
   `./build.sh && .build/AgentController --self-test ui`
   预期：上述安全输入胶囊文案、菜单栏状态行、屏底提示条可见性、`StatusIssue.secureInput` 优先级与零 Emoji 校验全部在断言处明确报 `FAIL`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `Sources/AgentController/UI/SecureInputTips.swift` 实现全部纯文案/状态推导、`hintBarItems` 与 `containsEmoji`。
   2. 在 `DesignSystem.swift` 给 `StatusBanner` 增加 `symbol: String? = nil`；在 `StatusIssue.swift` 新增 `.secureInput` 分支与 `bannerSymbol`，在 `SettingsWindow.swift` 注入 `model.secureInputActive`。
   3. 在 `AppModel.swift` 新增 `secureInputActive` 与 `noteSecureInput(_:)`；在 `StatusItemController.swift` 接入 `SecureInputTips`（同时清除旧鼠标/麦克风 Emoji 前缀）；在 `OverlayCenter.swift` 扩展 `HintBarCatalog.visible` 并实现 `noteSecureInput(_:)`（面板维持 `.nonactivatingPanel` + `ignoresMouseEvents = true`）；在 `GUIAppDelegate.swift` 完成 `services.onSecureInputChanged` 接线。
   4. 在 `SnapshotRunner.swift` 新增 `mapping-secure-input-{light,dark}`、`menubar-secure-input-{glass,fallback}-light` 与 `secure-input-tips-{light,dark}` 步骤（驱动 `FloatingBadgeController` + `OverlayCenter.noteSecureInput(true)` 截取真实非抢焦桌面提示）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test ui`
   预期：全部通过。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
   - 启动入口与方式：推送工作分支触发 GitHub Actions `xcode-27` 工作流（或本地在桌面会话运行 `.build/AgentController --snapshot /tmp/ac-snapshots` 并下载 CI `ui-snapshots` 工件），检查生成的 6 张安全输入快照图：`mapping-secure-input-light.png`、`mapping-secure-input-dark.png`、`menubar-secure-input-glass-light.png`、`menubar-secure-input-fallback-light.png`、`secure-input-tips-light.png`、`secure-input-tips-dark.png`。
   - 数据与状态：模拟「已连接 + 未暂停 + `secureInputActive = true`」，依次在浅色与深色外观下核对：
@@ -550,11 +550,11 @@
     3. 桌面快照中右下角胶囊与屏底 `HintBarView` 均清晰可读、位于活跃屏边界内且无 Emoji；
     4. 对照 `DESIGN.md` 与定稿原型 `.spec-dev/2026-12-07-02-agentcontroller-v1-core/spec/assets/v1-design-v16/index.html` 确认文字层级、留白与状态一致性，并确认 CI `xcode-27` 全步骤（含 `package-lint.sh` 与 `--snapshot`）全绿。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T08): add non-activating Secure Input tips across badge, hint bar, menubar, and settings"`
 
-红转绿记录：
+红转绿记录：有效红经 `xcode-27` CI Run `47839067004` 确认（`ui` 套件 7 条新断言全部精准报 `FAIL`）；实现后经 `xcode-27` CI Run `47840089034` 全量三作业全绿（`test` 4m33s、`ui-snapshots` 4m24s、`package-gate` 7m34s）。已下载 `ui-snapshots` 工件并逐张目检全部 6 张安全输入快照（`mapping-secure-input-{light,dark}`、`menubar-secure-input-{glass,fallback}-light`、`secure-input-tips-{light,dark}`）：顶部 `StatusBanner(.info)` + `lock.shield` 清晰无截断、侧栏无干扰行、菜单栏玻璃/回退两态精准显示 `已连接 · 安全输入（支持宏）`、右下角胶囊抬升至 `bottom: 68pt` 与屏底 `HintBarView` 零重叠且严格零 Emoji。
 
 ---
 
@@ -563,7 +563,18 @@
 - **隔离工作区**：`/Users/maverick/mi_remote_control/.worktrees/plan-agentcontroller-v1-core`
 - **特性分支**：`plan/2026-12-07-02-agentcontroller-v1-core`（起点提交：`42a1f0c`）
 - **用户预先决定**：GitHub 解除上游 Fork 关联采用方案 A（创建独立仓库 `FlameMida/AgentController` 并切换 `origin`）；收尾回归/验收/交付按计划头部「做完再问」。
-- **偏差记录**：无
-- **任务外发现**：无
+- **偏差记录**：
+  - 本地 macOS 27.2.1 仅安装 CLT 缺少 Xcode SwiftUI 宏插件，所有编译、模块化 `--self-test`、`package-lint.sh` 与 `--snapshot` 均在 `FlameMida/AgentController` GitHub Actions `xcode-27` runner 上完成实测验证；本地同步执行 `swiftc -parse`、`bash -n` 与零 Emoji 扫描。
+  - 参照定稿原型 `v1-design-v16`（`.floating-badge { bottom: 68px }` / `.hintbar { bottom: 16px }`），在 `FloatingBadgeController` 当屏底提示条可见时将胶囊底部偏移设为 `68pt`，避免在 1024px 等窄屏上与屏底提示条重叠。
+- **任务外发现**：独立只读审查发现并已在本分支一并修复：
+  - `TapEngine` 跨队列映射形态切换竞态（改用 `modeTransitionLock` 原子更新并串行同步 `KeyRemapper.setMode` 与 `IOHIDOnlyFilter` 路由，并补并发交错测试）；
+  - `FocusInput.perform()` 400ms 总预算前置覆盖所有 AX IPC 与单节点子节点查询，并补零遍历中止回归测试；
+  - `AppServices.init` 提前执行 `ConfigStore.importLegacyIfNeeded()` 确保首轮会话生效；
+  - `TapEngine` 在 `reinstallMapping`/`healthCheck` 重建 TAP 时复用 `syncSecureStateOnTapReadyLocked()` 启动 `secureTimer` 与状态同步；
+  - `Macro.swift` 非 Shift ASCII 键显式清零 `CGEvent.flags` 防 Caps Lock / 修饰键污染；
+  - `StatusItemController.tooltipText()` 与 `SecureInputTips.tooltipText(...)` 同源（修复暂停态 tooltip）；
+  - `StatusIssue.banner(for:issue:.secureInput)` 扩展至设置窗全部 4 页；
+  - `.github/workflows/ci.yml` 显式校验 `--self-test mapping` 退出码；
+  - 清理 `VoicePage.swift` / `ATVVBridge.swift` / `feature_request.yml` / `CLAUDE.md` 零星旧品牌与模板 Emoji 残留。
 
 

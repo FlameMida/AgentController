@@ -131,7 +131,7 @@ struct VoicePage: View {
                                 }
                             }
                         }
-                        Text("这里设置的是遥控器开始传音时，MiRemote 向当前 App 发送的快捷键。请先在对应语音工具里设成同一个键。")
+                        Text("这里设置的是遥控器开始传音时，AgentController 向当前 App 发送的快捷键。请先在对应语音工具里设成同一个键。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .padding(Spacing.cardPadding)
@@ -297,7 +297,7 @@ struct VoicePage: View {
                 Text("3. 把麦克风（音频输入设备）从默认改为 **BlackHole 2ch**。")
                 Text("4. 回到这里按住遥控器语音键说话——上方自检第 3 项变绿即成功。")
                 doubaoMicIllustration
-                Text("只需要设置一次；说话时 MiRemote 会临时把系统输入切到 BlackHole，松开语音键约 1 秒后自动还原。")
+                Text("只需要设置一次；说话时 AgentController 会临时把系统输入切到 BlackHole，松开语音键约 1 秒后自动还原。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .font(.caption)
