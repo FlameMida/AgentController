@@ -5,6 +5,18 @@ import SwiftUI
 enum AnnotationLayer: Hashable, CaseIterable {
     case base, layer1, layer2, layer3
 
+    /// 3D/2D 舞台顶栏固定 3 项直白层标签。
+    static let stageCases: [AnnotationLayer] = [.base, .layer1, .layer2]
+
+    var stageTitle: String {
+        switch self {
+        case .base:   return "日常直按"
+        case .layer1: return "按住 OK+方向"
+        case .layer2: return "TV 专属模式"
+        case .layer3: return "App 导航"
+        }
+    }
+
     var slot: MappingSlot {
         switch self {
         case .base:   return .tap
@@ -130,10 +142,15 @@ enum RemoteAnnotationLayout {
 
     /// 下 / 右前进，上 / 左后退，两端不回绕。
     static func next(after key: RemoteKey, direction: MoveCommandDirection) -> RemoteKey {
-        guard let i = order.firstIndex(of: key) else { return key }
+        next(after: key, direction: direction, in: order)
+    }
+
+    /// 通用多型号键列键盘导航（适配 13–15 键）。
+    static func next(after key: RemoteKey, direction: MoveCommandDirection, in keys: [RemoteKey]) -> RemoteKey {
+        guard !keys.isEmpty, let i = keys.firstIndex(of: key) else { return keys.first ?? key }
         switch direction {
-        case .down, .right: return order[min(i + 1, order.count - 1)]
-        case .up, .left:    return order[max(i - 1, 0)]
+        case .down, .right: return keys[min(i + 1, keys.count - 1)]
+        case .up, .left:    return keys[max(i - 1, 0)]
         @unknown default:   return key
         }
     }

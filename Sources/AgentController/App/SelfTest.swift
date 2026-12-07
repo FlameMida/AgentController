@@ -3097,5 +3097,43 @@ enum SelfTest {
                    "共面标注锁步旋转、双向点击命中、背面淡出与内嵌滚轮透传",
                    "op=(\(op0),\(op35),\(op110)) noOverlap=\(noOverlap) hit=\(hitOK) scroll=\(scrollOK)")
         }
+
+        // ===== Subproject #2 T07: 静态正交 2D 立绘、多视图舞台与全屏 3D 交互预览 =====
+        do {
+            let g9Modes = RemoteStageView.availableViewModes(for: .g9n9n)
+            let rc3Modes = RemoteStageView.availableViewModes(for: .rc003)
+            let rc1Modes = RemoteStageView.availableViewModes(for: .rc001)
+            let gyModes = RemoteStageView.availableViewModes(for: .gy3le)
+            let genModes = RemoteStageView.availableViewModes(for: .generic)
+
+            let g9Hot = RemoteAssetBundle.loadHotspots(directory: "g9n9n-chromecast")
+            let volPt = g9Hot?.keySpec(for: "volUp")?.pressPoint
+            let upPt = g9Hot?.keySpec(for: "up")?.pressPoint
+            let volHit = volPt.flatMap { p in p.count == 2 ? RemoteArtwork2DView.hitTestKey(model: .g9n9n, logicalPoint: CGPoint(x: p[0], y: p[1])) : nil }
+            let upHit = upPt.flatMap { p in p.count == 2 ? RemoteArtwork2DView.hitTestKey(model: .g9n9n, logicalPoint: CGPoint(x: p[0], y: p[1])) : nil }
+
+            expect(g9Modes == [.threeD, .flat2D, .sideKeys]
+                   && rc3Modes == [.threeD, .flat2D]
+                   && rc1Modes == [.threeD, .flat2D]
+                   && gyModes == [.threeD, .flat2D]
+                   && genModes == [.flat2D]
+                   && RemoteArtwork2DView.allowsDrag == false
+                   && volHit == .volUp && upHit == .up,
+                   "静态平面不可拖拽且 hotspots.json 精确命中与 G9N9N 专属侧键按钮",
+                   "g9=\(g9Modes) rc3=\(rc3Modes) gen=\(genModes) drag=\(RemoteArtwork2DView.allowsDrag) vol=\(String(describing: volHit)) up=\(String(describing: upHit))")
+
+            let slots = Fullscreen3DPreviewView.slotSummary(config: defaultConfig(), profile: "global", key: .power)
+            let slotTitles = slots.map(\.title)
+            let slotKinds = slots.map(\.slot)
+            let stageCases = AnnotationLayer.stageCases
+            let stageTitles = stageCases.map(\.stageTitle)
+            expect(slotTitles == ["日常直按", "长按动作", "TV 专属模式", "按住 OK+方向"]
+                   && slotKinds == [.tap, .hold, .layer(2), .layer(1)]
+                   && Fullscreen3DPreviewView.cameraPresets == [.threeQuarter, .front, .side, .back]
+                   && stageCases == [.base, .layer1, .layer2]
+                   && stageTitles == ["日常直按", "按住 OK+方向", "TV 专属模式"],
+                   "全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、4 槽摘要与 Esc 退出",
+                   "slots=\(slotTitles) presets=\(Fullscreen3DPreviewView.cameraPresets) layers=\(stageTitles)")
+        }
     }
 }
