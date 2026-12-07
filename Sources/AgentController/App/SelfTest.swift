@@ -3248,7 +3248,9 @@ enum SelfTest {
 
             let ctrl = Remote3DController()
             _ = ctrl.load(model: .rc003)
-            let items = RemoteStageView.buildCalloutItems(model: .rc003, config: defaultConfig(), profile: "global", layer: .base)
+            let items = [
+                CoplanarCalloutItem(key: .ok, side: .right, name: "确认键", value: "Return", isUnset: false, isOverride: false),
+            ]
             ctrl.updateAnnotations(items: items, selected: .ok, dark: false, showAll: true)
             let shownBefore = ctrl.scene.rootNode.childNode(withName: "CoplanarAnnotationPlane", recursively: true).map { !$0.isHidden } ?? false
             ctrl.updateAnnotations(items: [], selected: .ok, dark: false, showAll: false)
