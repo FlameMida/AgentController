@@ -130,6 +130,16 @@ jobs:
           set -euo pipefail
           scripts/package.sh
           scripts/package-lint.sh
+          # 负例自检：临时拷贝中删除任意 .usdz 后，资产门禁必须硬失败退出
+          TMP_RES="$(mktemp -d)"
+          cp -R dist/AgentController.app/Contents/Resources/. "$TMP_RES/"
+          rm -f "$TMP_RES/RemoteModels/rc003.usdz"
+          if bash scripts/check-remote-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::缺失 rc003.usdz 时资产门禁未返回非零退出码"
+            rm -rf "$TMP_RES"
+            exit 1
+          fi
+          rm -rf "$TMP_RES"
       - name: 构建实机测试包（AgentController-Test.zip）
         shell: bash
         run: |

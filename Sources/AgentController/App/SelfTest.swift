@@ -2452,5 +2452,53 @@ enum SelfTest {
                    "所有安全输入与模式胶囊文案严格零 Emoji 且不误判系统快捷键字形",
                    "mouse=\(String(describing: mouseBadge)) voice=\(String(describing: voiceBadge))")
         }
+
+        // ===== Subproject #2 T01: 3D/2D 资产定位、Manifest 56 键与 hotspots.json 奇偶多边形命中 =====
+        do {
+            let modelURLs = ["rc003.usdz", "rc001.usdz", "g9n9n.usdz", "gy3le.usdz"].compactMap {
+                RemoteAssetBundle.usdzURL(fileName: $0)
+            }
+            expect(modelURLs.count == 4,
+                   "RemoteAssetBundle 定位全部 4 份 .usdz 生产模型",
+                   "found=\(modelURLs.count)")
+
+            let manifest = RemoteAssetBundle.loadManifest()
+            let totalKeys = manifest?.values.reduce(0) { $0 + $1.keys.count } ?? 0
+            expect(manifest?.count == 4 && totalKeys == 56
+                   && manifest?["rc003"]?.keys.count == 13
+                   && manifest?["rc001"]?.keys.count == 13
+                   && manifest?["g9n9n"]?.keys.count == 15
+                   && manifest?["gy3le"]?.keys.count == 15,
+                   "models-manifest.json 完整解析 4 款共 56 个 Key_* 锚点",
+                   "models=\(manifest?.count ?? 0) totalKeys=\(totalKeys)")
+
+            var allArtworkPresent = true
+            for dir in RemoteAssetBundle.requiredArtworkDirectories {
+                for dark in [false, true] {
+                    for scale in [2, 3] {
+                        if RemoteAssetBundle.artworkImageURL(directory: dir, dark: dark, scale: scale) == nil {
+                            allArtworkPresent = false
+                        }
+                    }
+                }
+            }
+            expect(allArtworkPresent, "Resources/RemoteArtwork 全部 16 张明暗 @2x/@3x 立绘 PNG 齐备")
+
+            let g9 = RemoteAssetBundle.loadHotspots(directory: "g9n9n-chromecast")
+            let volUpSpec = g9?.keySpec(for: "volUp")
+            let upSpec = g9?.keySpec(for: "up")
+            let volHit = volUpSpec.flatMap { s -> String? in
+                guard s.pressPoint.count == 2 else { return nil }
+                return g9?.hitTest(point: CGPoint(x: s.pressPoint[0], y: s.pressPoint[1]))
+            }
+            let upHit = upSpec.flatMap { s -> String? in
+                guard s.pressPoint.count == 2 else { return nil }
+                return g9?.hitTest(point: CGPoint(x: s.pressPoint[0], y: s.pressPoint[1]))
+            }
+            let missHit = g9?.hitTest(point: CGPoint(x: 2, y: 2))
+            expect(g9?.keys.count == 15 && volHit == "volUp" && upHit == "up" && missHit == nil,
+                   "g9n9n hotspots.json 奇偶多边形精确命中侧边 volUp 与方向 up、画布外返回 nil",
+                   "keys=\(g9?.keys.count ?? 0) volHit=\(String(describing: volHit)) upHit=\(String(describing: upHit)) miss=\(String(describing: missHit))")
+        }
     }
 }

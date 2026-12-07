@@ -66,8 +66,12 @@ if [ -f "Resources/default-config.json" ]; then
     cp Resources/default-config.json "$APP/Contents/Resources/"
 fi
 
-# ---- 3.5 清理 AppleDouble 旁车文件 ----
-find "$APP" -name '._*' -delete 2>/dev/null || true
+# 3D .usdz 模型、Manifest 与 2D 明暗立绘/热区（共 25 项运行时资产）
+cp -R Resources/RemoteModels "$APP/Contents/Resources/RemoteModels"
+cp -R Resources/RemoteArtwork "$APP/Contents/Resources/RemoteArtwork"
+
+# ---- 3.5 清理 AppleDouble 与 Finder 旁车文件 ----
+find "$APP" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
 
 # ---- 4. 签名（从内到外） ----
 if [ "$UNSIGNED" = "1" ]; then

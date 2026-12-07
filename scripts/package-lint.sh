@@ -98,6 +98,13 @@ else
     fail "主可执行缺失/不可执行"
 fi
 
+# 4b. 3D/2D 遥控器运行时资产（25 项完整性 + 零旁车污染）
+if bash scripts/check-remote-assets.sh "$APP/Contents/Resources"; then
+    :
+else
+    fail "遥控器 3D/2D 运行时资产不完整或含旁车污染"
+fi
+
 # 5. zip 往返后签名/身份仍有效
 ZIP="dist/AgentController-${EXPECTED_VERSION}.zip"
 if [ -f "$ZIP" ]; then

@@ -15,3 +15,12 @@ dist/
 # AppleDouble 旁车文件：检出目录在 exFAT/网络盘等不支持扩展属性的卷上时，
 # macOS 会给每个文件/目录生成同名 ._ 文件（还会混进 .app 破坏 codesign）。
 ._*
+
+# 本地 3D 建模母工程、原型 GLB 与官方参考实拍图（仅生产运行时资产入库至 Resources/RemoteModels 与 Resources/RemoteArtwork）
+.spec-dev/remote-references/**/*.blend
+.spec-dev/remote-references/**/*.glb
+.spec-dev/remote-references/**/*.usdz
+.spec-dev/remote-references/**/photos/
+.spec-dev/remote-references/**/*.jpg
+.spec-dev/remote-references/README.md
+.idea/

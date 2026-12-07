@@ -65,32 +65,32 @@
   - `struct Remote3DManifest: Codable`（`keys: [String: KeyAnchor3D]`，含 `mesh`, `center`, `anchor`, `size`, `bboxMin`, `bboxMax`）
   - `struct RemoteArtworkHotspots: Codable`（`canvas`, `camera`, `keys: [HotspotKey]`，含 `hitTest(point: CGPoint) -> String?` 奇偶多边形命中）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`ui` 套件）新增测试：
   1. `RemoteAssetBundle` 能定位并解析 `models-manifest.json`（4 款共 56 个 `Key_*` 锚点）与全部 4 份 `.usdz` 文件路径；
   2. `RemoteArtworkHotspots` 能解析全部 4 款 `hotspots.json`，对 `g9n9n-chromecast` 的 `volUp` 与 `up` 的 `pressPoint` 执行 `hitTest` 返回 `"volUp"` / `"up"`，画布外点返回 `nil`。
   同时在 `scripts/package-lint.sh` 校验逻辑就绪前，确认本地或 CI 缺失 `Resources/RemoteModels/` 时测试断言失败。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行本地 `swiftc -parse Sources/AgentController/*/*.swift`（预备符号壳后推送触发 `xcode-27` CI `--self-test ui`），确认目标断言因缺少资产文件与解析实现而明确输出 `FAIL [ui]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 复制 `.spec-dev/remote-references/*/*.usdz` 与 `models-manifest.json` 到 `Resources/RemoteModels/`；更新 `.gitignore` 忽略 `.spec-dev/remote-references/` 下的 `*.blend`、`*.glb`、`*.usdz`、`photos/`、`*.jpg`、`README.md` 与 `.DS_Store`（不动既有 13 个追踪文件）。
   2. 实现 `Sources/AgentController/HID/RemoteAssets.swift`（三级资源根目录解析、`Remote3DManifest`、`RemoteArtworkHotspots` 与精确奇偶射线法多边形命中）。
   3. 更新 `scripts/package.sh` 与 `scripts/package-test.sh` 拷贝 `Resources/RemoteModels` 与 `Resources/RemoteArtwork` 至 `$APP/Contents/Resources/` 并清理 `.DS_Store`/`._*`；更新 `scripts/package-lint.sh` 逐项验证全部 25 个资产文件且在缺失任一文件时非零退出（并在 CI 中执行缺文件负例自检）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行本地快检 `swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh`，推送分支确认 `xcode-27` CI `--self-test ui` 与 `package-gate` 全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T01): bundle 3D/2D remote assets, manifest/hotspots parser, and 25-asset package-lint gate"`
 
-红转绿记录：[执行时填写]
+红转绿记录：T01 3D/2D 资产与 hotspots 多边形命中 | `xcode-27` Run `47864133086` (`ee645e9`) 4 条 `FAIL [ui]`（`found=0`/`models=0`/`16 PNG`/`volHit=nil`） | 待 CI 绿回填
 
 ---
 

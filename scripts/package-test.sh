@@ -26,6 +26,9 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 cp .build/AgentController "$APP/Contents/MacOS/AgentController"
 chmod +x "$APP/Contents/MacOS/AgentController"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R Resources/RemoteModels "$APP/Contents/Resources/RemoteModels"
+cp -R Resources/RemoteArtwork "$APP/Contents/Resources/RemoteArtwork"
+find "$APP" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
 
 echo "-- ad-hoc 签名（仅限本轮测试）"
 codesign --force --identifier "$BUNDLE_ID" --sign - "$APP"
