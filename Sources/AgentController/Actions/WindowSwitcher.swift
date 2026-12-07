@@ -270,17 +270,33 @@ enum WindowSwitcher {
         let bundleID: String?
     }
 
+    /// 窗口选择器初始默认选中下标：候选 >= 2 时默认指向索引 1（上一个窗口，按 OK 立即切回）。
+    static func initialPickerIndex(count: Int) -> Int {
+        count >= 2 ? 1 : 0
+    }
+
+    /// 纯过滤逻辑：把统一窗口源按 scope 与 frontPid 过滤为 PickerEntry（可单测）。
+    /// 「当前 App」与「全局」统一基于完整标准窗口集（保留跨桌面与最小化窗口）。
+    static func pickerEntries(
+        from windows: [WindowInfo],
+        currentAppOnly: Bool,
+        frontPid: pid_t?,
+        appLookup: (pid_t) -> (name: String, bundleID: String?)?
+    ) -> [PickerEntry] {
+        windows.compactMap { info in
+            if currentAppOnly, info.pid != frontPid { return nil }
+            guard let app = appLookup(info.pid) else { return nil }
+            return PickerEntry(window: info, appName: app.name, bundleID: app.bundleID)
+        }
+    }
+
     /// 选择器候选（z 序前到后 ≈ MRU）。
-    /// - currentAppOnly=true：只列 pid == frontPid 的窗口（范围「当前 App」）。
+    /// - currentAppOnly=true：只列 pid == frontPid 的窗口（范围「当前 App」，含跨桌面与最小化）。
     /// - false：当前用户会话的所有 App 窗口，跨全部 Space/桌面。
     static func pickerEntries(currentAppOnly: Bool, frontPid: pid_t?) -> [PickerEntry] {
-        let source = currentAppOnly ? visibleWindows() : allWindows()
-        return source.compactMap { info in
-            if currentAppOnly, info.pid != frontPid { return nil }
-            guard let app = NSRunningApplication(processIdentifier: info.pid) else { return nil }
-            return PickerEntry(window: info,
-                               appName: app.localizedName ?? "未知应用",
-                               bundleID: app.bundleIdentifier)
+        pickerEntries(from: allWindows(), currentAppOnly: currentAppOnly, frontPid: frontPid) { pid in
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+            return (app.localizedName ?? "未知应用", app.bundleIdentifier)
         }
     }
 

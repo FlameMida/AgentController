@@ -247,10 +247,16 @@ final class MappingQuickLookController {
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.contentView = host
-        // 高度尽量容纳全部 13 行（约 880pt 含外边距），超出屏幕 90% 时回退为内部滚动
-        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 900) * 0.9
-        p.setContentSize(NSSize(width: 960, height: min(880, maxHeight)))
-        p.center()
+        // 高度尽量容纳全部 13 行（约 880pt 含外边距），超出活跃屏 90% 时回退为内部滚动
+        let screen = ActiveScreen.current()
+        let maxHeight = (screen?.visibleFrame.height ?? 900) * 0.9
+        let size = NSSize(width: 960, height: min(880, maxHeight))
+        p.setContentSize(size)
+        if let f = screen?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.midY - size.height / 2))
+        } else {
+            p.center()
+        }
         panel = p
         isVisible = true
         p.orderFrontRegardless()

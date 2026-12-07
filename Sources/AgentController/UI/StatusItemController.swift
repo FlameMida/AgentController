@@ -747,7 +747,7 @@ final class FloatingBadgeController {
         guard let panel else { return }
         panel.contentView = content
         let size = content.fittingSize
-        if let screen = NSScreen.main {
+        if let screen = ActiveScreen.current() {
             let f = screen.visibleFrame
             panel.setFrame(NSRect(x: f.maxX - size.width - 24, y: f.minY + 24,
                                   width: size.width, height: size.height), display: true)

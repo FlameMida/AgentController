@@ -387,37 +387,37 @@
   - `ActiveScreen.current(frontAppPid: pid_t?) -> NSScreen?`
   - `DisplayBounds.union(of rects: [CGRect]) -> CGRect`、`DisplayBounds.clamp(_ point: CGPoint, to rects: [CGRect]) -> CGPoint`
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `SelfTest.swift` 的 `actions` 与 `ui` 套件中编写以下测试：
   1. `打开窗口选择器后直接按 OK 立即切回上一个窗口`：断言 `WindowSwitcher.initialPickerIndex(count: 3) == 1`、`initialPickerIndex(count: 2) == 1`、`initialPickerIndex(count: 1) == 0`、`initialPickerIndex(count: 0) == 0`；构造跨桌面 + 最小化的统一窗口集 `[W0(pid:10), W1(pid:20, onOtherSpace:true), W2(pid:10, isMinimized:true)]`，调用 `WindowSwitcher.pickerEntries(from:currentAppOnly:true, frontPid:10, appLookup:)` 断言返回 `[W0, W2]`（保留同 App 最小化/跨桌面窗口）且默认定位索引为 `1`（`W2`），`currentAppOnly: false` 返回 `[W0, W1, W2]` 且默认定位索引为 `1`（`W1`）。
   2. `前台 Electron 应用无响应时触发聚焦输入框不会卡死按键队列`：断言 `FocusInput.ipcTimeoutSeconds == 0.25` 与 `FocusInput.totalBudgetMs == 400`；用虚拟时钟模拟单次 AX 查询耗时 `250ms`、共 10 个节点，调用 `FocusInput.findBestWithinBudget(budgetMs: 400, ...)`，断言在第 2 次节点后因总耗时达 `400ms` 立即安全中止（访问节点数 `<= 2`），不抛出异常且返回当前最优候选或 `nil`。
   3. `多显示器活跃屏定位与鼠标跨屏并集边界`：构造双屏布局（左外接屏 `[-1920, 0, 1920, 1080]`，主屏 `[0, 0, 1440, 900]`），断言：(a) 光标在左屏 `(-500, 300)` 时 `ActiveScreen.resolve` 优先返回左屏；(b) 光标越界不在任一屏且前台窗在左屏时回退左屏；(c) 两者均未命中时回退主屏；(d) `DisplayBounds.clamp(CGPoint(x: -500, y: 300), to: [main, left])` 保持在左屏内不被截断到主屏 `x = 0`，且越过左屏外边界 `(-2500, 300)` 夹紧至 `(-1920, 300)`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先放入最小可编译桩（`initialPickerIndex` 返回 `0`、`ActiveScreen.resolve` 恒返 `screens.first`、`DisplayBounds.clamp` 仅夹紧到 `screens.first`），运行：
   `./build.sh && .build/AgentController --self-test actions && .build/AgentController --self-test ui`
   预期：上述 3 组断言明确报 `FAIL`（`initialPickerIndex(count: 3)` 实得 `0`、`findBestWithinBudget` 超出预算、多屏光标被夹到主屏）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `Sources/AgentController/UI/ScreenGeometry.swift` 实现 `ScreenBox`、`ActiveScreen` 与 `DisplayBounds`。
   2. 在 `FocusInput.swift` 设置 `AXUIElementSetMessagingTimeout(axApp, ipcTimeoutSeconds)`，接入 `findBestWithinBudget(budgetMs: totalBudgetMs, ...)` 控制 BFS 迭代预算，并删除 `center(of:)` 与 `click(at:)` 兜底代码。
   3. 在 `WindowSwitcher.swift` 将 `pickerEntries` 统一基于 `allWindows()` 并实现 `initialPickerIndex(count:)`；在 `OverlayCenter.swift` 的 `reloadPickerEntries()` 中应用 `initialPickerIndex`。
   4. 在 `OverlayCenter.swift`（`showPanel`/`noteLayer`/`showHintBar`）、`MappingDetailView.swift`（`MappingQuickLookController.show`）与 `StatusItemController.swift`（`FloatingBadgeController.show`）中改用 `ActiveScreen.current(frontAppPid:)`；在 `MouseMode.swift` 的 `tick()` 中改用 `DisplayBounds.onlineDisplayBounds()` 与 `DisplayBounds.clamp(_:to:)`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test actions && .build/AgentController --self-test ui`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T06): enforce FocusInput timeouts, unify WindowSwitcher focus, add multi-display positioning"`
 
-红转绿记录：
+红转绿记录：有效红经 `xcode-27` CI Run `47835203963` 确认（`actions` 与 `ui` 套件 6 条新断言全部精准报 `FAIL`）；实现后经 `xcode-27` CI Run `47835991802` `test` 作业全绿（Debug/Release 构建与全部 7 个自检套件通过）。
 
 ---
 

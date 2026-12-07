@@ -486,7 +486,7 @@ final class OverlayCenter {
     private func reloadPickerEntries() {
         pickerEntries = WindowSwitcher.pickerEntries(currentAppOnly: pickerCurrentAppOnly,
                                                      frontPid: frontApp?.processIdentifier)
-        pickerIndex = 0
+        pickerIndex = WindowSwitcher.initialPickerIndex(count: pickerEntries.count)
     }
 
     // MARK: 面板（持久 HostingView：视图树只建一次，之后全部走 sync() 状态驱动）
@@ -519,7 +519,7 @@ final class OverlayCenter {
     /// 跨次打开视图树连续（Codex r3 P1：不再是"单次打开期间"的伪持久）。
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
-        let p = NSPanel(contentRect: NSScreen.main?.frame ?? .zero,
+        let p = NSPanel(contentRect: ActiveScreen.current(frontAppPid: frontApp?.processIdentifier)?.frame ?? .zero,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         p.level = .statusBar
@@ -537,7 +537,9 @@ final class OverlayCenter {
     /// 全屏透明面板承载居中内容：不抢焦点；点空白（内容之外任意处）关闭。
     private func showPanel() {
         let p = ensurePanel()
-        if let screen = NSScreen.main { p.setFrame(screen.frame, display: true) }
+        if let screen = ActiveScreen.current(frontAppPid: frontApp?.processIdentifier) {
+            p.setFrame(screen.frame, display: true)
+        }
         uiState.kind = nil       // 入场从隐藏态开始（消失后残留的 kind 已在 close 清空，这里兜底）
         sync(animated: false)    // 数据先无动画就位
         uiState.kind = nil
@@ -591,7 +593,7 @@ final class OverlayCenter {
         guard let hudPanel else { return }
         hudPanel.contentView = host
         let size = host.fittingSize
-        if let screen = NSScreen.main {
+        if let screen = ActiveScreen.current(frontAppPid: frontApp?.processIdentifier) {
             let f = screen.visibleFrame
             hudPanel.setFrame(NSRect(x: f.maxX - size.width - 24, y: f.maxY - size.height - 24,
                                      width: size.width, height: size.height), display: true)
@@ -620,8 +622,9 @@ final class OverlayCenter {
             hideHintBar()
             return
         }
-        // 最大宽 = 屏幕可见宽减两侧各 24；内容更宽时 HintBarView 换到下一行，不省略
-        let maxWidth = max(320, (NSScreen.main?.visibleFrame.width ?? 1024) - 48)
+        // 最大宽 = 活跃屏可见宽减两侧各 24；内容更宽时 HintBarView 换到下一行，不省略
+        let activeScreen = ActiveScreen.current(frontAppPid: frontApp?.processIdentifier)
+        let maxWidth = max(320, (activeScreen?.visibleFrame.width ?? 1024) - 48)
         let host = NSHostingView(rootView: HintBarView(items: items, maxWidth: maxWidth))
         host.frame.size = host.fittingSize
         if hintPanel == nil {
@@ -640,7 +643,7 @@ final class OverlayCenter {
         guard let hintPanel else { return }
         hintPanel.contentView = host
         let size = host.fittingSize
-        if let screen = NSScreen.main {
+        if let screen = activeScreen {
             let f = screen.visibleFrame
             hintPanel.setFrame(NSRect(x: f.midX - size.width / 2, y: f.minY + 16,
                                       width: size.width, height: size.height), display: true)

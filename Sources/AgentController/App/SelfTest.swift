@@ -1588,6 +1588,59 @@ enum SelfTest {
                    "宏文本混排 ASCII 与中文/非 BMP Unicode 时双轨切换且不拆 UTF-16 代理对",
                    "count=\(mixedTokens.count) chunks=\(middleChunks.map(\.count))")
         }
+
+        // ===== T06: WindowSwitcher 统一焦点与 FocusInput 超时预算保护 =====
+        do {
+            expect(WindowSwitcher.initialPickerIndex(count: 3) == 1
+                   && WindowSwitcher.initialPickerIndex(count: 2) == 1
+                   && WindowSwitcher.initialPickerIndex(count: 1) == 0
+                   && WindowSwitcher.initialPickerIndex(count: 0) == 0,
+                   "窗口选择器候选 >= 2 时默认选中索引 1（上一个窗口）",
+                   "idx3=\(WindowSwitcher.initialPickerIndex(count: 3)) idx2=\(WindowSwitcher.initialPickerIndex(count: 2))")
+
+            let w0 = WindowSwitcher.WindowInfo(pid: 10, windowID: 100, title: "当前窗")
+            let w1 = WindowSwitcher.WindowInfo(pid: 20, windowID: 200, title: "其他桌面窗", onOtherSpace: true)
+            let w2 = WindowSwitcher.WindowInfo(pid: 10, windowID: 300, title: "最小化同App窗", isMinimized: true)
+            let lookup: (pid_t) -> (name: String, bundleID: String?)? = { pid in
+                pid == 10 ? ("Ghostty", "com.mitchellh.ghostty") : ("Chrome", "com.google.Chrome")
+            }
+            let appEntries = WindowSwitcher.pickerEntries(from: [w0, w1, w2],
+                                                          currentAppOnly: true,
+                                                          frontPid: 10,
+                                                          appLookup: lookup)
+            let globalEntries = WindowSwitcher.pickerEntries(from: [w0, w1, w2],
+                                                             currentAppOnly: false,
+                                                             frontPid: 10,
+                                                             appLookup: lookup)
+            expect(appEntries.map(\.window.windowID) == [100, 300]
+                   && WindowSwitcher.initialPickerIndex(count: appEntries.count) == 1
+                   && globalEntries.map(\.window.windowID) == [100, 200, 300]
+                   && WindowSwitcher.initialPickerIndex(count: globalEntries.count) == 1,
+                   "WindowSwitcher 当前 App 与全局范围统一基于完整窗口集并默认指向索引 1",
+                   "app=\(appEntries.map(\.window.windowID)) global=\(globalEntries.map(\.window.windowID))")
+        }
+
+        do {
+            expect(FocusInput.ipcTimeoutSeconds == 0.25 && FocusInput.totalBudgetMs == 400,
+                   "FocusInput 单节点 IPC 超时 0.25s 与总遍历预算 400ms",
+                   "ipc=\(FocusInput.ipcTimeoutSeconds) budget=\(FocusInput.totalBudgetMs)")
+
+            var clockMs = 0
+            var visited = 0
+            let best: String? = FocusInput.findBestWithinBudget(
+                budgetMs: 400,
+                nowMs: { clockMs },
+                step: {
+                    guard visited < 10 else { return .done }
+                    visited += 1
+                    clockMs += 250
+                    return .candidate("node-\(visited)", score: visited * 10)
+                }
+            )
+            expect(visited <= 2 && best == "node-2",
+                   "FocusInput 面对无响应应用超过 400ms 预算立即安全中止",
+                   "visited=\(visited) best=\(String(describing: best))")
+        }
     }
 
     private static func runHID(_ ctx: TestContext) {
@@ -2068,5 +2121,37 @@ enum SelfTest {
                && StatusDotKind.paused.color == StatusDotKind.off.color
                && StatusDotKind.paused.color != StatusDotKind.ok.color,
                "菜单栏健康点：红=按键通道异常，灰=已暂停/未连接，绿=已连接且未暂停（暂停变灰为用户决定，偏离原型）")
+
+        // ===== T06: 多显示器活跃屏定位与鼠标跨屏并集边界 =====
+        do {
+            let mainBox = ScreenBox(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                    visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
+            let leftBox = ScreenBox(frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080),
+                                    visibleFrame: CGRect(x: -1920, y: 0, width: 1920, height: 1055))
+            let screens = [mainBox, leftBox]
+
+            let byCursor = ActiveScreen.resolve(cursorPoint: CGPoint(x: -500, y: 300),
+                                                frontWindowFrame: CGRect(x: 100, y: 100, width: 800, height: 600),
+                                                screens: screens)
+            let byWindow = ActiveScreen.resolve(cursorPoint: CGPoint(x: 9999, y: 9999),
+                                                frontWindowFrame: CGRect(x: -1200, y: 100, width: 800, height: 600),
+                                                screens: screens)
+            let fallback = ActiveScreen.resolve(cursorPoint: CGPoint(x: 9999, y: 9999),
+                                                frontWindowFrame: nil,
+                                                screens: screens)
+            expect(byCursor == leftBox && byWindow == leftBox && fallback == mainBox,
+                   "ActiveScreen.resolve 优先级：光标屏 > 前台窗屏 > 主屏",
+                   "cursor=\(String(describing: byCursor?.frame)) win=\(String(describing: byWindow?.frame)) fb=\(String(describing: fallback?.frame))")
+
+            let rects = [mainBox.frame, leftBox.frame]
+            let union = DisplayBounds.union(of: rects)
+            let inLeft = DisplayBounds.clamp(CGPoint(x: -500, y: 300), to: rects)
+            let outLeft = DisplayBounds.clamp(CGPoint(x: -2500, y: 300), to: rects)
+            expect(union == CGRect(x: -1920, y: 0, width: 3360, height: 1080)
+                   && inLeft == CGPoint(x: -500, y: 300)
+                   && outLeft == CGPoint(x: -1920, y: 300),
+                   "DisplayBounds 多屏并集与跨屏光标夹紧不截断到主屏",
+                   "union=\(union) inLeft=\(inLeft) outLeft=\(outLeft)")
+        }
     }
 }

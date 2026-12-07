@@ -153,11 +153,9 @@ final class MouseMode: @unchecked Sendable {
         let (dx, dy) = Self.delta(dirs: held, speed: Self.speed(afterSeconds: t))
         guard dx != 0 || dy != 0 else { return }
         let cur = CGEvent(source: nil)?.location ?? .zero
-        // v1 先 clamp 到主屏（多显示器跨屏留给 v2；warp 越界会被系统忽略导致卡边）
-        let bounds = CGDisplayBounds(CGMainDisplayID())
-        var p = CGPoint(x: cur.x + dx, y: cur.y + dy)
-        p.x = min(max(p.x, bounds.minX), bounds.maxX - 1)
-        p.y = min(max(p.y, bounds.minY), bounds.maxY - 1)
+        // 扩展至全部在线显示器的并集边界，支持多显示器平滑跨屏移动且不落入屏外死区。
+        let rects = DisplayBounds.onlineDisplayBounds()
+        let p = DisplayBounds.clamp(CGPoint(x: cur.x + dx, y: cur.y + dy), to: rects)
         CGWarpMouseCursorPosition(p)
         CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
                 mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)

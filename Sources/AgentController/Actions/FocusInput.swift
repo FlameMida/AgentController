@@ -3,14 +3,13 @@ import ApplicationServices
 import CoreGraphics
 import os
 
-/// 自动聚焦前台 app 的文本输入框（DESIGN §4.4，三级兜底）：
+/// 自动聚焦前台 app 的文本输入框（二级非破坏式定位，绝不劫持系统鼠标指针）：
 ///   ① 终端类 app（TUI 无独立 AX 文本框）：前置窗口即聚焦输入行，到此为止；
-///   ② AX 树 BFS 收集可见输入候选，按“编辑区优先、靠近窗口底部、搜索框降权”评分，
-///      避免 Electron App 中总是命中侧栏搜索框，再设 AXFocused=true
+///   ② AX 树 BFS 收集可见输入候选，施加单节点 0.25s IPC 超时与单次 400ms 总遍历预算，
+///      按“编辑区优先、靠近窗口底部、搜索框降权”评分并设 AXFocused=true
 ///      （Electron/Chromium 默认不暴露 AX 树，先写 AXManualAccessibility /
-///       AXEnhancedUserInterface=true 各一次再遍历；BFS 有深度/节点数上限防卡死）；
-///   ③ AX 拿到输入框 frame，合成鼠标左键点其中心。
-/// 每级失败静默降级下一级，全程不抛异常。需要「辅助功能」权限。
+///       AXEnhancedUserInterface=true 各一次再遍历；超时或无候选立即静默返回）。
+/// 全程不抛异常、不合成鼠标点击。需要「辅助功能」权限。
 enum FocusInput {
 
     // MARK: - 终端类 app 白名单（纯数据，可单测）
@@ -51,6 +50,7 @@ enum FocusInput {
         }
 
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, ipcTimeoutSeconds)
         // Electron/Chromium 的 AX 树默认关闭，先各写一次开启开关（对其他 app 无害，失败忽略）
         AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
@@ -61,67 +61,94 @@ enum FocusInput {
         if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
            let v = winRef, CFGetTypeID(v) == AXUIElementGetTypeID() {
             root = (v as! AXUIElement)
+            AXUIElementSetMessagingTimeout(root, ipcTimeoutSeconds)
         }
 
         guard let field = findTextInput(in: root) else {
-            log("聚焦编辑区失败：前台 App 未暴露可见文本输入元素")
+            log("聚焦编辑区失败：前台 App 未暴露可见文本输入元素或 AX 查询超出预算")
             return
         }
 
-        // ② AXFocused
-        if AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-           boolAttribute(field, kAXFocusedAttribute as CFString) == true {
-            return
+        // ② 仅通过 AXFocused 聚焦，不再使用几何中心点击兜底（避免篡改光标或误触底层控件）
+        AXUIElementSetMessagingTimeout(field, ipcTimeoutSeconds)
+        if AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) != .success {
+            log("聚焦编辑区失败：目标元素不支持 AXFocused")
         }
-        // ③ 中心点合成左键单击
-        if let c = center(of: field) { click(at: c) }
     }
 
-    // MARK: - AX 树 BFS（深度/节点数上限防卡死）
+    // MARK: - AX 树 BFS（超时保护 + 深度/节点数上限防卡死）
+
+    static let ipcTimeoutSeconds: Float = 0.25
+    static let totalBudgetMs: Int = 400
+
+    enum BudgetStep<T> {
+        case done
+        case skip
+        case candidate(T, score: Int)
+    }
+
+    /// 带时间预算的最优候选查找原语（生产 BFS 与单测共用）：总耗时达 budgetMs 立即安全中止。
+    static func findBestWithinBudget<T>(
+        budgetMs: Int,
+        nowMs: () -> Int = { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) },
+        step: () -> BudgetStep<T>
+    ) -> T? {
+        let start = nowMs()
+        var best: (value: T, score: Int)?
+        while nowMs() - start < budgetMs {
+            switch step() {
+            case .done:
+                return best?.value
+            case .skip:
+                continue
+            case .candidate(let v, let score):
+                if best == nil || score > best!.score { best = (v, score) }
+            }
+        }
+        return best?.value
+    }
 
     private static let maxNodes = 2500
     private static let maxDepth = 14
     private static let targetRoles: Set<String> = ["AXTextArea", "AXTextField", "AXSearchField", "AXComboBox"]
-
-    private struct Candidate {
-        let element: AXUIElement
-        let score: Int
-    }
 
     private static func findTextInput(in root: AXUIElement) -> AXUIElement? {
         var queue: [(AXUIElement, Int)] = [(root, 0)]
         var head = 0
         var visited = 0
         let rootFrame = frame(of: root)
-        var best: Candidate?
-        while head < queue.count, visited < maxNodes {
+        return findBestWithinBudget(budgetMs: totalBudgetMs) {
+            guard head < queue.count, visited < maxNodes else { return .done }
             let (el, depth) = queue[head]
             head += 1
             visited += 1
+            AXUIElementSetMessagingTimeout(el, ipcTimeoutSeconds)
+            var found: (AXUIElement, Int)?
             var roleRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef) == .success,
                let role = roleRef as? String, targetRoles.contains(role),
                let candidateFrame = frame(of: el), isVisible(candidateFrame, within: rootFrame),
                boolAttribute(el, kAXEnabledAttribute as CFString) != false {
-                let candidate = Candidate(
-                    element: el,
-                    score: candidateScore(role: role,
-                                          label: label(of: el),
-                                          frame: candidateFrame,
-                                          rootFrame: rootFrame,
-                                          focused: boolAttribute(el, kAXFocusedAttribute as CFString) == true,
-                                          editable: boolAttribute(el, "AXEditable" as CFString) == true)
-                )
-                if best == nil || candidate.score > best!.score { best = candidate }
+                let score = candidateScore(role: role,
+                                           label: label(of: el),
+                                           frame: candidateFrame,
+                                           rootFrame: rootFrame,
+                                           focused: boolAttribute(el, kAXFocusedAttribute as CFString) == true,
+                                           editable: boolAttribute(el, "AXEditable" as CFString) == true)
+                found = (el, score)
             }
-            guard depth < maxDepth else { continue }
-            var kidsRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &kidsRef) == .success,
-               let kids = kidsRef as? [AXUIElement] {
-                for k in kids { queue.append((k, depth + 1)) }
+            if depth < maxDepth {
+                var kidsRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &kidsRef) == .success,
+                   let kids = kidsRef as? [AXUIElement] {
+                    for k in kids { queue.append((k, depth + 1)) }
+                }
             }
+            if let (el, score) = found {
+                return .candidate(el, score: score)
+            }
+            return .skip
         }
-        return best?.element
     }
 
     /// 纯函数评分：对话编辑区通常是靠近窗口底部的 TextArea；
@@ -151,7 +178,7 @@ enum FocusInput {
         return score
     }
 
-    // MARK: - 几何 & 点击兜底
+    // MARK: - 几何与属性查询
 
     private static func frame(of el: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?, sizeRef: CFTypeRef?
@@ -165,11 +192,6 @@ enum FocusInput {
               AXValueGetValue((s as! AXValue), .cgSize, &size) else { return nil }
         guard size.width >= 2, size.height >= 2 else { return nil }
         return CGRect(origin: pos, size: size)
-    }
-
-    private static func center(of el: AXUIElement) -> CGPoint? {
-        guard let frame = frame(of: el) else { return nil }
-        return CGPoint(x: frame.midX, y: frame.midY)
     }
 
     private static func isVisible(_ frame: CGRect, within rootFrame: CGRect?) -> Bool {
@@ -195,15 +217,5 @@ enum FocusInput {
                 return ref as? String
             }
             .joined(separator: " ")
-    }
-
-    private static func click(at point: CGPoint) {
-        let src = CGEventSource(stateID: .combinedSessionState)
-        guard let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown,
-                                 mouseCursorPosition: point, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp,
-                               mouseCursorPosition: point, mouseButton: .left) else { return }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
     }
 }
