@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>网易叭哥说-疾速如闪电，开口即成文</title>
+    <meta
+      name="description"
+      content="网易叭哥说是一款桌面端 AI 语音输入工具，支持语音转文字、智能润色、自动去除口头语、语音翻译和跨应用输入，让表达更快、更清晰。"
+    />
+    <meta
+      name="keywords"
+      content="网易叭哥说,叭哥说,沟通Agent,沟通智能体,AI语音输入法,语音输入法,语音输入,语音转文字,AI语音润色,语音翻译,跨应用语音输入,AI语音助手,智能回复"
+    />
+    <script type="module" crossorigin src="./js/activityEntry-q8Xg5q4X.js"></script>
+    <script type="module" crossorigin src="./js/main-ogL0MSNq.js"></script>
+    <link rel="stylesheet" crossorigin href="./css/main-Bl7EmhN9.css">
+  </head>
+  <body>
+    <div id="app"></div>
+    <script>
+      window._rlog = window._rlog || [];
+      window._rlog.push(['_setAccount', 'bageshuo']);
+    </script>
+    <script src="https://shared.ydstatic.com/js/rlog/v1.js"></script>
+  </body>
+</html>

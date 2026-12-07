@@ -1,29 +1,29 @@
 ---
 spec_dev_roadmap:
   version: 1
-  project: miremote-v2-overhaul
+  project: agentcontroller-v1-overhaul
   status: active
 ---
 
-# MiRemote 全仓架构升级与交互重设计 Roadmap
+# AgentController V1 全仓重构与交互重设计 Roadmap
 
 ## 目标
 
-在全程基于 GitHub Actions CI（本地无 Xcode）的工程约束下，全面接管并重构 MiRemote 的核心按键/安全输入引擎、多遥控器硬件适配与 Blender 3D 专属模型图库、多语音工具与 BlackHole 内置安装更新链路、主流 Agent 与音乐播放器场景体系，以及全窗体 UI/UX 与场景弹窗编辑交互。需求横跨五个独立子系统且存在明确上下游契约依赖，拆分为五个独立子项目逐一设计、实施与验收。
+将原 MiRemote 仓库整体升级并重塑为独立项目 **AgentController（初始版本 `v1.0.0` / V1，全新包名 `com.agentcontroller.app`，固定开发签名证书 `AgentController Dev`）**，解除与上游 GitHub 仓库关联并清理全部历史旧物料。在全程基于 GitHub Actions CI（`runs-on: xcode-27`，本地不安装 Xcode）的约束下，系统性重构核心按键/安全输入引擎、4 款真实 Blender 3D/2D 遥控器硬件适配、解耦式多语音工具与输入法热键自动探测 + BlackHole 2ch 内置安装更新链路、7 款主流 AI Agent 与 4 款音乐播放器官方品牌场景体系，以及符合 [DESIGN.md](../../DESIGN.md)（已通过 `@google/design.md lint` 零错误零警告校验）与定稿原型 v16 的原生 SwiftUI + AppKit + SceneKit 全窗体 UI/UX，并在完工后截取 V1 真机实图按 `beautify-github-readme` 规范重写全新 `README.md`。
 
 ## 分解边界
 
-按「依赖层次 + 独立子系统」切分：先打通无本地 Xcode 下的云端 CI 编译/诊断/打包门禁并夯实核心按键与 Secure Input 引擎根基（#1）；在此之上推进彼此正交的多遥控器硬件与 Blender 3D 专属立绘子系统（#2）、语音工具解耦与 BlackHole 内置安装子系统（#3）、Agent 与音乐播放器场景子系统（#4）；最后在底层硬件、音频、场景数据模型全部定型后一次性完成全窗体 UI/UX 重设计与场景独立弹窗编辑（#5），避免界面层反复返工。
+按「依赖层次 + 独立子系统」切分为 5 个独立子项目逐一设计、实施与验收：先在 #1 完成品牌/包名初始化、清理旧物料、补齐云端 CI 门禁与核心引擎/Secure Input 重构；在此之上正交交付 4 款遥控器硬件与 Blender 3D/2D 资产管线（#2）、多语音工具热键探测与 BlackHole 内置安装（#3）、7 Agent + 4 音乐播放器官方 Logo 场景体系（#4）；最后在 #5 一次性按 `DESIGN.md` 与定稿 v16 落地全窗体原生 SwiftUI/SceneKit 重设计、4 套同向动效浮层、取代旧 UI Spec 并用真机截图重写 V1 `README.md`。
 
 ## 子项目
 
 | # | 子项目 | 范围（一句话） | 依赖 | 状态 | 特性目录 |
 |---|--------|--------------|------|------|---------|
-| 1 | CI 云端基建与核心引擎重构 | 补齐纯 GitHub Actions 编译/自检注解/打包门禁与测试包工件，重构按键状态机与盲操逻辑（预留扩展遥控键枚举），修复线程/自环/AX 超时隐患并实现 Secure Input 宏触发、输入与状态 Tips。 | — | pending | — |
-| 2 | 多遥控器硬件适配与 Blender 3D 专属模型图库 | 构建多遥控器硬件描述注册表与 `0x07+0x0C` 双页接管/ATVV 长语音保活，使用本机 Blender MCP 按官网三视图为小米 2 Pro、小米 2/经典款、Chromecast G9N9N、Google TV Streamer GY3LE 精细 3D 建模并导出高精正交立绘与亚像素热区锚点。 | #1 | pending | — |
-| 3 | 多语音工具解耦与 BlackHole 内置安装更新 | 解耦豆包硬编码以自由选择语音输入工具（兼容豆包输入法、Chatterfly、网易叭哥说与自定义），修复音频链路隐患，内置 BlackHole 2ch 安装流程与上游版本自动检测更新机制。 | #1 | pending | — |
-| 4 | 主流 Agent 与音乐播放器场景体系 | 扩展终端/桌面复合场景匹配与事件联动，修复内置预设失效断层，内置 7 款主流 Agent（claude code、claude desktop、codex cli、chatgpt app、agy、agy cli、pi）与 4 款音乐播放器（Spotify、YouTube Music、QQ音乐、网易云音乐）场景适配。 | #1 | pending | — |
-| 5 | 全窗体 UI/UX 重设计与场景弹窗编辑 | 全面重设计主设置窗、菜单栏、浮层与首次引导的 UI/UX（整合多遥控器 3D 舞台、多语音/BlackHole 与新场景体系），实现非生效场景独立弹窗编辑映射、仅编辑当前生效场景才跳转到按键映射页面，并通过 CI 全量快照验收与正式取代旧 UI Spec。 | #1, #2, #3, #4 | pending | — |
+| 1 | V1 品牌与 CI 云端基建 + 核心引擎重构 | 完成 `AgentController v1.0.0`（`com.agentcontroller.app` / `AgentController Dev`）包名与构建/打包脚本升级、解除上游关联并清理旧物料，补齐纯 GitHub Actions（`xcode-27`）编译/自检注解/打包门禁，重构按键状态机与盲操逻辑（预留扩展键枚举），修复线程/自环/AX 超时隐患并实现 Secure Input 混合接管与非抢焦 Tips。 | — | in-progress | `.spec-dev/2026-12-07-02-agentcontroller-v1-core` |
+| 2 | 多遥控器硬件适配与真实 Blender 3D/2D 资产管线 | 构建 4 款遥控器（`RC003-MS`、`RC001-MS`、`G9N9N`、`GY3LE`）+ 通用兜底的 HID VID/PID 自动识别注册表、`0x07+0x0C` 双页接管与 ATVV `MIC_EXTEND` 长语音保活，接入用户精修 `.blend` 导出的 `.usdz`（SceneKit 多材质子网格高亮 + 共面 3D 旋转标注 + 全屏 3D 预览）与 `Resources/RemoteArtwork/` 2D 静态正交资产。 | #1 | pending | — |
+| 3 | 多语音工具解耦、热键自动探测与 BlackHole 内置安装更新 | 解耦豆包硬编码，原生兼容腾讯 Chatterfly、豆包输入法、网易叭哥说及自定义工具，自动探测各输入法本地 plist/JSON 触发热键并以苹果按键符号（悬浮显示全称）展示；内置官方原签 BlackHole 2ch `v0.7.1` `.pkg` 一键安装、上游版本检测及严禁回退 Mac 扬声器的硬隔离。 | #1 | pending | — |
+| 4 | 主流 Agent 与音乐播放器场景体系 + 官方品牌 Logo | 扩展终端/桌面复合场景匹配、前台切换自动套用与切离自动切回，内置 7 款主流 AI Agent（Claude Code [Clawd]、Claude Desktop [Claude]、Codex CLI [Codex]、ChatGPT App [ChatGPT]、Antigravity、Antigravity CLI [12x10 像素 Logo]、Pi Coding Agent）与 4 款音乐播放器（Spotify、YouTube Music、QQ音乐、网易云音乐）及 `.spec-dev/brand-logos/` 官方品牌资源。 | #1 | pending | — |
+| 5 | 全窗体 SwiftUI UI/UX 重设计、4 套同向动效浮层与 V1 README | 严格按 `DESIGN.md` 与定稿 v16 落地原生 SwiftUI + AppKit + SceneKit 双形态窗（宽 `1160×744` / 窄 `800×816` 零横滚全键显）、零 Emoji、不在 Dock 常驻开关、菜单栏「当前启用场景」独立行、非生效场景弹窗编辑、4 套原生 SwiftUI 同向克制动效浮层（含 3.0s 自下而上填满高危确认与液态玻璃轮盘），正式取代旧 UI Spec，截取真机图并用 `beautify-github-readme` 重写 `README.md`。 | #1, #2, #3, #4 | pending | — |
 
 ## 原始需求
 
@@ -37,75 +37,61 @@ spec_dev_roadmap:
 > 7.场景配置编辑映射希望通过单独的弹窗来操作、仅在编辑当前生效场景时才跳转到按键映射页面
 > 全程使用github ci action进行开发，本地不安装xcode环境
 
-> 补充澄清要求 1（2026-12-07）：旧 UI Spec 仅作现状参考并由新契约取代，保留底层硬件接管与固定签名铁律；并且还要兼容 security input，至少实现可以输入宏命令，且 secure input 状态要有 tips 进行提示。
-> 补充澄清要求 2（2026-12-07）：需要加入更多遥控器的支持且每个遥控器都要有各自独立的遥控器图，如需要的话可以自行上官网采集相应遥控器三视图使用本机 blender mcp 进行详细的 3d 建模。
+> 补充澄清与定稿决策（2026-12-07）：
+> - 项目整体改名为 **AgentController**，初始版本定为 **V1 (`v1.0.0`)**，换全新包名 **`com.agentcontroller.app`**（固定签名证书 `AgentController Dev`），解除与上游 GitHub 仓库关联，清理旧版 MiRemote 图片/视频/文档物料，后期补上本项目真实应用截图并使用 `https://github.com/oil-oil/beautify-github-readme` 重写 `README.md`。
+> - 旧 UI Spec 仅作现状参考并由 V1 契约取代；支持 Secure Input 混合安全接管（可输入宏命令且带非抢焦 Tips）。
+> - 支持 4 款遥控器（自动按 VID/PID 识别，无手动切换，不展示电池型号）且已用更新后的 4 份 Blender 母工程导出 `.usdz`/`.glb` 与重绘 2D 平面图；3D 模式标注在同平面随遥控器同步旋转（含全屏 3D 预览、小米多材质方向环高亮修复），静态平面不可拖动。
+> - 全部 UI/UX 细则（100% 原生 SwiftUI + AppKit + SceneKit、零 Emoji、统一配色原则、双形态宽/窄窗零横滚与全键展示、官网实采品牌 Logo + 像素风 Antigravity CLI Logo、各输入法自动探测触发键并用符号键帽+悬浮全称展示、不在 Dock 栏常驻开关、菜单栏「当前启用场景」独立行、4 套浮层原生 SwiftUI 同向克制动效与 3.0s 自下而上填满确认）已写入根目录 `DESIGN.md` 并通过官方 `npx @google/design.md lint DESIGN.md` 零错误零警告检测；原技术架构迁至 `Architecture.md`；交互定稿原型 v16 归档于 `.spec-dev/2026-12-07-02-agentcontroller-v1-core/spec/assets/v1-design-v16/`。
 
 ## 上下文胶囊
 
-### #1 CI 云端基建与核心引擎重构
+### #1 V1 品牌与 CI 云端基建 + 核心引擎重构
 
 - **关键裁决**：
-  - 全程使用 GitHub Actions CI（`runs-on: xcode-27`）编译、自检、打包校验与快照导出，本地不依赖安装 Xcode 环境。
-  - 保留底层三条按键接管铁律与固定自签证书 `MiRemote Dev` + 固定 Bundle ID `com.miremote.controller` 的 DR 锚定策略。
-  - Secure Input 采用混合安全接管：基础无捕获态下方向/OK/音量保持内核级原生输入，`Home/菜单/TV/电源/返回` 走 `IOHIDManager` 接管以触发宏，支持按 `TV` 切入层 2 动态接管全部按键执行全键位宏；Secure Input 状态下提供非抢焦 Tips 提示。
-  - 单手盲操彻底重整：浮层/鼠标模式/锁定层单模态互斥；移除 `TransientSystemUI` 20s 盲猜计时器（切桌面统一走 `OK+左右`）；`1.5s` 菜单逃生键仅在按压起始已处于非基础态时生效；默认电源键重整为「短按=鼠标模式、长按=熄屏」（`v9` 平滑迁移未改动的旧默认配置）；预留多遥控器扩展 `RemoteKey` 枚举项（`mute`、`playPause`、`inputSource`、`youtube`、`netflix`、`star`）。
+  - 全程使用 GitHub Actions CI（`runs-on: xcode-27`）编译、自检、打包校验与快照导出，本地不安装 Xcode。
+  - 品牌与标识切换为 **AgentController `v1.0.0`**、Bundle ID **`com.agentcontroller.app`**、固定自签证书 **`AgentController Dev`**、二进制名 `AgentController`（CLI 兼容或统一构建输出），保持固定证书 DR 锚定策略不破坏 TCC 授权；解除上游 GitHub 关联并清理旧版 MiRemote 遗留文档与宣传物料（保留 `DESIGN.md`、`Architecture.md`、`.spec-dev/` 与必要工程脚本）。
+  - 保留底层三条按键接管铁律；Secure Input 采用四态混合安全接管（`.relay` / `.secureInputBase` / `.secureInputCaptured` / `.secureInputPaused`）+ ANSI 键码宏双轨合成 + 四处非抢焦 Tips。
+  - 单手盲操彻底重整：浮层/鼠标模式/锁定层单模态互斥；移除 `TransientSystemUI` 20s 盲猜计时器；`1.5s` 菜单逃生键仅在按压起始已处于非基础态时生效；默认电源键重整为「短按=鼠标模式、长按=熄屏」（`MappingConfig.currentVersion = 9` 平滑迁移）；基础态长按返回键每 `75ms` 连续退格；窗口选择器默认定位上一窗口（`index = 1`）；全浮层与鼠标模式支持多显示器活跃屏跟随与跨屏移动；预留多遥控器扩展 `RemoteKey` 枚举项（`mute`、`playPause`、`inputSource`、`youtube`、`netflix`、`star`）。
+  - 进程合成事件自签（`SyntheticEventMarker` 防 `F13–F20` 自环）、`ActionRunner` 统一主线程执行、`FocusInput` `0.25s/400ms` 超时且移除几何中心点击兜底、`SlotResolver` 单点收口。
 - **探索指针**：
-  - `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` — 旧版 UI 重设计契约与 D1–D11 实施记录（仅作现状参考，核对局部取代条款与 `AppModel.currentProfile` 边界）。
-  - `CLAUDE.md` — 项目构建脚本约定、双 BLE 通道隔离、三条按键接管铁律与固定证书签名红线说明。
+  - `DESIGN.md` — 官方 `@google/design.md lint` 零警告校验通过的 AgentController V1 设计系统规范。
+  - `Architecture.md` — 迁移自原 `DESIGN.md` 的底层 BLE/ATVV/HID/Audio 技术架构文档。
+  - `.spec-dev/2026-12-07-02-agentcontroller-v1-core/spec/assets/v1-design-v16/index.html` — 用户批准定稿的 v16 交互原型。
+  - `CLAUDE.md` — 既有双 BLE 通道隔离、三条按键接管铁律与固定证书签名红线。
 - **已扫范围**：
-  - 已静态完整审计 `Sources/MiRemote/App/*`、`HID/*`、`Mapping/*`、`Actions/*`（除 `VoiceTrigger.swift`）、`UI/OverlayCenter.swift`、`UI/StatusItemController.swift`、`UI/StatusIssue.swift`、`UI/SnapshotRunner.swift`、`.github/workflows/*`、`build.sh`、`scripts/*.sh`。
-- **留给后继的注意事项**：
+  - 已完整审计 `Sources/MiRemote/App/*`、`HID/*`、`Mapping/*`、`Actions/*`、`UI/OverlayCenter.swift`、`UI/StatusItemController.swift`、`UI/StatusIssue.swift`、`UI/SnapshotRunner.swift`、`.github/workflows/*`、`build.sh`、`scripts/*.sh`。
 
-### #2 多遥控器硬件适配与 Blender 3D 专属模型图库
+### #2 多遥控器硬件适配与真实 Blender 3D/2D 资产管线
 
 - **关键裁决**：
-  - 首批内置支持并建立专属 3D 遥控器图的 4 款型号：(1) 小米蓝牙遥控器 2 Pro（`RC003`）；(2) 小米蓝牙遥控器 2 / 经典蓝牙语音款（`RC001` / `XMRM` 系列）；(3) Google Chromecast Voice Remote（`G9N9N`）；(4) Google TV Streamer Voice Remote（`GY3LE`）；同时保留通用自定义 HID 遥控器兜底。
-  - 客户端渲染与交互形态：先采集并整理 4 款型号的官网精确尺寸与三视图归档入库（支持本机 `blender` MCP 自动建模，或交由用户基于三视图在 Blender 中精修建模），再统一由 Blender 导出脚本从 `.blend` 按键网格渲染高精正交分层透明立绘（对 `G9N9N` 侧边音量键做微倾角/侧凸精绘，适配浅/深色光影）并自动导出亚像素 2D 命中热区与左右标注引线锚点（零运行时 3D GPU 开销，CI 快照 100% 稳定）。
-- **探索指针**：
-  - `Sources/MiRemote/UI/RemoteModel.swift` — 现有遥控器型号单点识别入口。
-  - `Sources/MiRemote/UI/RC2ProDiagram.swift` — 现有 RC 2 Pro 2D 矢量绘制与几何锚点参照。
-  - `Sources/MiRemote/UI/RemoteAnnotations.swift` — 现有 500×490 标注舞台与左右折线引线布局引擎。
-- **已扫范围**：
-  - 已审计 `Contracts.swift`（`RemoteIdentity`、`RemoteKey`）、`HIDEngine.swift`、`KeyRemapper.swift`、`ATVVBridge.swift`、`RemoteModel.swift`、`RemoteDiagram.swift`、`RC2ProDiagram.swift`、`RemoteAnnotations.swift`。
-  - 已核实外部硬件事实：小米系与 Google 系遥控器除键盘页 `0x07` 外广泛使用 Consumer 页 `0x0C`（`hidutil` 需同时支持 `0x700000000 | usage` 与 `0xC00000000 | usage`）；`G9N9N` 支持点按/长按双语音交互与每 10s `ATVV MIC_EXTEND` 保活突破 60s 时长限制。
-- **留给后继的注意事项**：
+  - 4 款遥控器（`RC003-MS`、`RC001-MS`、`G9N9N`、`GY3LE`）+ 通用 HID 兜底；蓝牙接入按 VID/PID 自动识别，生产界面不提供手动切型号入口、不展示电池类型。
+  - 已落盘用户精修的 4 份 `.blend` 母工程、导出的 `.usdz`（SceneKit 生产用）与 `.glb`、`.spec-dev/remote-references/models-manifest.json`（56 个 `Key_*` 锚点）、`tools/blender/` 与 `Resources/RemoteArtwork/`（`@2x/@3x` 明暗立绘与 `hotspots.json`）。
+  - 3D 舞台与全屏 3D 预览使用原生 `SceneKit` 加载 `.usdz`，多材质子网格（如小米方向环 2-primitive `Key_up/down/left/right`）须向上回溯父节点统一着色高亮；标注作为共面 `SCNPlane/SCNNode` 挂载于遥控器正面旋转平面同步旋转；`静态平面` 锁定正交不可拖动。
+  - 硬件层扩展 `0x07 + 0x0C` Consumer 页 `hidutil` 映射与 `ATVV MIC_EXTEND` 10s 长语音保活（单次上限 5 分钟）。
 
-### #3 多语音工具解耦与 BlackHole 内置安装更新
+### #3 多语音工具解耦、热键自动探测与 BlackHole 内置安装更新
 
 - **关键裁决**：
-  - 解除与豆包输入法的强绑定，改为可自由选择语音输入工具/输入法，首批原生兼容豆包输入法、腾讯 Chatterfly、网易叭哥说，并支持自定义输入法或独立语音 App。
-  - 内置 BlackHole 2ch 的安装流程，并建立自动检测上游更新机制（由发版时依赖决定是否更新）。
-- **探索指针**：
-  - `CLAUDE.md` — ATVV 语音链路与 HID 按键链路完全独立、互不依赖的架构边界说明。
-  - `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` — 旧版语音页、首次引导第 2 步与体检弹窗的现状记录（仅作现状参考）。
-- **已扫范围**：
-  - 已静态完整审计 `Sources/MiRemote/Bluetooth/*`、`Audio/*`、`Actions/VoiceTrigger.swift`、`App/EnvironmentCheck.swift`、`App/HealthMonitor.swift`、`UI/VoicePage.swift`、`UI/OnboardingWizard.swift`、`UI/HealthCheckSheet.swift`、`LICENSE` 及打包脚本，并核实了 BlackHole 2ch `0.7.1`（GPL-3.0，CoreAudio UID `BlackHole2ch_UID`）、Chatterfly（`com.tencent.inputmethod.chatterfly`）与网易叭哥说（`bug.youdao.com`）机制。
-- **留给后继的注意事项**：
+  - 自由选择语音工具：腾讯 Chatterfly（`com.tencent.inputmethod.chatterfly.pinyin`）、豆包输入法（`com.bytedance.inputmethod*`）、网易叭哥说（`bug.youdao.com`，独立常驻不切 TIS）与自定义/系统听写。
+  - 自动探测各输入法本地配置文件中的真实触发热键（已实测 Chatterfly 路径 `~/Library/Application Support/Chatterfly/InputMethod/ChatterflyPY.users/*/UserPreferences.plist` -> `YBSpeechShortcut_voice.keyNames`；豆包 `com.bytedance.inputmethod*.plist`；叭哥说 `bageshuo/settings.json`；系统听写 `com.apple.symbolichotkeys.plist` ID 164），以苹果硬件键帽符号（`⌥`、`⌃`、`F13` 等，悬浮展示完整中文名与探测路径）呈现。
+  - 内置官方 Apple Developer ID 原签 BlackHole 2ch `v0.7.1` `.pkg` 单次提权安装 + `coreaudiod` 重载 + `BlackHole2ch_UID` 精确绑定 + 上游版本检测更新；关闭或切 Mac 麦立即切断音频转发，绝不回退 Mac 扬声器外放。
 
-### #4 主流 Agent 与音乐播放器场景体系
+### #4 主流 Agent 与音乐播放器场景体系 + 官方品牌 Logo
 
 - **关键裁决**：
-  - 场景配置内置 7 款主流 Agent 操作适配：`claude code`、`claude desktop`、`codex cli`、`chatgpt app`、`agy`、`agy cli`、`pi`。
-  - 场景配置内置 4 款音乐播放器适配：`Spotify`、`YouTube Music`、`QQ音乐`、`网易云音乐`。
-- **探索指针**：
-  - `CLAUDE.md` — 层 0 基础态方向/返回/OK 按键保护规则（App 专属动作归属层 2 控制模式或明确手势，避免破坏文字输入）。
-- **已扫范围**：
-  - 已静态完整审计 `Sources/MiRemote/Mapping/Presets.swift`、`Integrations/ClaudeHooks.swift`、`Integrations/EventListener.swift`、`scripts/miremote-notify.sh`、`Actions/ActionRunner.swift`、`Actions/FocusInput.swift`、`Actions/WindowSwitcher.swift`、`App/AppServices.swift`，并核实了 7 款 Agent 与 4 款音乐播放器的 Bundle ID、TUI 快捷键与媒体控制接口。
-- **留给后继的注意事项**：
+  - 7 款 AI Agent 场景：Claude Code（官方 Clawd Logo）、Claude Desktop（官方 Claude Logo）、Codex CLI（官方 OpenAI Codex Logo）、ChatGPT App（官方 ChatGPT Logo）、Antigravity（平滑官方 Logo）、Antigravity CLI（12x10 彩虹像素 Logo `agy_cli.svg`）、Pi Coding Agent（`pi.dev` Logo）。
+  - 4 款音乐播放器场景：Spotify、YouTube Music、QQ音乐、网易云音乐（+ Google Chrome、飞书、全局默认）。
+  - 桌面端 App 运行时取 `NSWorkspace.shared.icon(forFile:)`，CLI/预设打包 `.spec-dev/brand-logos/` 官方资源；前台切换 App 自动套用适配场景，切离后自动切回对应生效场景。
 
-### #5 全窗体 UI/UX 重设计与场景弹窗编辑
+### #5 全窗体 SwiftUI UI/UX 重设计、4 套同向动效浮层与 V1 README
 
 - **关键裁决**：
-  - 全面重新设计 UI/UX；旧 `2026-10-29-01-settings-ui-redesign` 契约仅作现状参考，由本子项目定稿与新 Spec 正式整体取代（`supersedes`）。
-  - 场景配置编辑映射通过单独的弹窗操作，**仅在编辑当前生效场景时才跳转到按键映射页面**。
-- **探索指针**：
-  - `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` — 被取代的旧版 active UI Spec（含既有 23 个 `covers` 文件列表与原型资源位置）。
-  - `docs/UI-REVIEW-BACKLOG.md` — 历史 UI 评审遗留的键盘可访问性、多显示器浮层定位、危险操作确认一致性与术语规范待办项。
-- **已扫范围**：
-  - 已静态完整审计 `Sources/MiRemote/UI/*.swift` 全部 25 个文件并完成项目界面约定盘点。
-- **留给后继的注意事项**：
+  - 100% 遵循 `DESIGN.md` 与定稿 v16：100% 原生 SwiftUI + AppKit + SceneKit、严格零 Emoji、统一配色原则（系统蓝仅限当前选中，暖琥珀点仅限场景专属覆盖）、宽窗 `1160×744` 与独立窄窗 `800×816`（零横向滑动、全 13–15 键免滚展示、语音工具标题清晰两行）、零跳动检查器、3 组直白层标签（`日常直按` | `按住 OK+方向` | `TV 专属模式`）。
+  - 通用页新增「不在 Dock 栏常驻」开关（`NSApp.setActivationPolicy(.accessory/.regular)`，默认开）；菜单栏 `StatusGlassPanel` 新增「当前启用场景」独立一行；非当前生效场景在场景页用独立 `SheetScaffold` 弹窗编辑，仅当前生效场景跳主映射页。
+  - 4 套浮层全面按 `DESIGN.md` 与 v16 重设计并接入 SwiftUI 原生同向克制动效（`matchedGeometryEffect` + `.snappy` / `.spring` / `.interactiveSpring`），系统功能菜单底部高危项采用原生系统图标 + 持续 `3.0s` 自下而上填满方框确认。
+  - 正式取代旧 `2026-10-29-01-settings-ui-redesign` Spec；全部 V1 UI 落地后截取真实应用截图，并采用 `https://github.com/oil-oil/beautify-github-readme` 规范重写项目 `README.md`。
 
 ## 备注
 
-- **全局开发与验证约束**：本地不安装 Xcode 环境，所有编译、内置 `--self-test`、打包签名校验（`scripts/package-lint.sh`）与界面快照（`--snapshot`）均通过 GitHub Actions（`xcode-27` runner）执行与回收证据；3D 遥控器建模与正交立绘渲染通过本机 `blender` MCP 生成静态资源与锚点表入库。
-- **全局兼容与安全红线**：`com.miremote.controller` Bundle ID 与 `MiRemote Dev` 固定自签证书 DR 锚定策略不得破坏；`config.json` 演进须通过 `MappingConfig.currentVersion` 递增迁移保持用户自定义配置兼容。
+- **全局开发与验证约束**：本地不安装 Xcode，所有编译、`--self-test`、`scripts/package-lint.sh` 与 `--snapshot` 均通过 GitHub Actions（`xcode-27`）执行验证。
+- **全局命名与兼容红线**：自 V1 起固定 Bundle ID `com.agentcontroller.app` 与开发签名证书 `AgentController Dev`；配置演进通过 `MappingConfig.currentVersion` 递增平滑迁移（兼容自动导入旧 `~/Library/Application Support/MiRemote/config.json` 至新目录 `~/Library/Application Support/AgentController/config.json`）。

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="798" viewBox="0 0 1240 798" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif">
+  <defs>
+    <pattern id="mmGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e5e8ef" stroke-width="0.8"/>
+    </pattern>
+    <pattern id="cmGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <rect width="40" height="40" fill="url(#mmGrid)"/>
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#cfd6e4" stroke-width="1.1"/>
+    </pattern>
+  </defs>
+  <rect width="100%" height="100%" fill="#fafbfd"/>
+  <rect width="100%" height="100%" fill="url(#cmGrid)"/>
+
+  <text x="24" y="28" font-size="15.5" font-weight="700" fill="#1d1d1f">Google Chromecast Voice Remote (G9N9N (Snow 雪白)) — 1:1 比例工程三视图 (比例尺: 4px = 1mm，小格=5mm，大格=10mm)</text>
+  <text x="24" y="47" font-size="11.5" fill="#555">官方外廓尺寸: 122 × 38 × 18 mm · 重量: 63g · 2×AAA 七号干电池 (背部鹅卵石流线电池盖) · VID/PID: 0x18D1 : 0x9450 / BT 0x0110</text>
+
+  <line x1="86" y1="74" x2="702" y2="74" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+  <line x1="86" y1="160" x2="425" y2="160" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+  <line x1="86" y1="562" x2="702" y2="562" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+
+  <text x="162" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">正视图 (Front · 38×122mm)</text>
+  <rect x="238.0" y="172.0" width="6.5" height="42.0" rx="2" fill="#eff0f3" stroke="#adb2bc" stroke-width="1.2"/>
+<rect x="238.0" y="218.8" width="6.5" height="42.0" rx="2" fill="#eff0f3" stroke="#adb2bc" stroke-width="1.2"/>
+  <rect x="86" y="74" width="152" height="488" rx="76" fill="#eff0f3" stroke="#1d1d1f" stroke-width="1.6"/>
+  
+  <circle cx="162.0" cy="160.0" r="64.8" fill="#f2f3f5" stroke="#adb2bc" stroke-width="1.3"/>
+  <circle cx="162.0" cy="160.0" r="23.6" fill="#eceef1" stroke="#adb2bc" stroke-width="1.1"/>
+  <text x="162.0" y="163.0" text-anchor="middle" font-size="8.5" font-weight="600" fill="#5a5e64">OK</text>
+  <circle cx="133.2" cy="260.0" r="21.2" fill="#f4f5f7" stroke="#b8bdc7" stroke-width="1.3"/>
+      <text x="133.2" y="262.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#5a5e64">返回</text>
+<circle cx="190.8" cy="260.0" r="21.2" fill="#232427" stroke="#151618" stroke-width="1.3"/>
+      <text x="190.8" y="262.6" text-anchor="middle" font-size="6.8" font-weight="600" fill="#ffffff">Assistant</text>
+<circle cx="133.2" cy="318.0" r="21.2" fill="#f4f5f7" stroke="#b8bdc7" stroke-width="1.3"/>
+      <text x="133.2" y="320.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#5a5e64">主页</text>
+<circle cx="190.8" cy="318.0" r="21.2" fill="#f4f5f7" stroke="#b8bdc7" stroke-width="1.3"/>
+      <text x="190.8" y="320.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#5a5e64">静音</text>
+<circle cx="133.2" cy="376.0" r="21.2" fill="#f4f5f7" stroke="#b8bdc7" stroke-width="1.3"/>
+      <text x="133.2" y="378.6" text-anchor="middle" font-size="6.8" font-weight="600" fill="#5a5e64">YouTube</text>
+<circle cx="190.8" cy="376.0" r="21.2" fill="#f4f5f7" stroke="#b8bdc7" stroke-width="1.3"/>
+      <text x="190.8" y="378.6" text-anchor="middle" font-size="6.8" font-weight="600" fill="#5a5e64">NETFLIX</text>
+<circle cx="134.0" cy="436.0" r="13.2" fill="#f4f5f7" stroke="#b8bdc7" stroke-width="1.3"/>
+      <text x="134.0" y="438.6" text-anchor="middle" font-size="6.8" font-weight="600" fill="#5a5e64">电源</text>
+<circle cx="190.0" cy="436.0" r="13.2" fill="#f4f5f7" stroke="#b8bdc7" stroke-width="1.3"/>
+      <text x="190.0" y="438.6" text-anchor="middle" font-size="6.8" font-weight="600" fill="#5a5e64">输入</text>
+  
+  <rect x="158.8" y="434.8" width="6.4" height="2.4" rx="1.2" fill="#3f3f46"/><circle cx="162.0" cy="495.2" r="2.2" fill="#d4d7de" stroke="#8b909a" stroke-width="0.8"/>
+
+  <line x1="68" y1="74" x2="68" y2="562" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="62" y="318" text-anchor="end" font-size="11" font-weight="600" fill="#0a66ff">122 mm</text>
+  <line x1="86" y1="580" x2="238" y2="580" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="162" y="595" text-anchor="middle" font-size="11" font-weight="600" fill="#0a66ff">38 mm</text>
+
+  <text x="389" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">右视图 (Right · 18mm)</text>
+  <path d="M 353,82 Q 353,74 361,74 L 393.8,78 C 425,210.64000000000001 425,454.64 395.8,556 Q 353,562 353,554 Z" fill="#eff0f3" stroke="#222" stroke-width="1.6"/>
+  
+  <rect x="355.0" y="172.0" width="12.8" height="42.0" rx="3" fill="#eff0f3" stroke="#0a66ff" stroke-width="1.4"/>
+     <text x="435.0" y="196.0" font-size="10" fill="#0a66ff">侧边 音量+ (10.5mm)</text>
+<rect x="355.0" y="218.8" width="12.8" height="42.0" rx="3" fill="#eff0f3" stroke="#0a66ff" stroke-width="1.4"/>
+     <text x="435.0" y="242.8" font-size="10" fill="#0a66ff">侧边 音量- (10.5mm)</text>
+  <line x1="353" y1="580" x2="425" y2="580" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="389" y="595" text-anchor="middle" font-size="11" font-weight="600" fill="#0a66ff">18 mm</text>
+
+  <text x="626" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">后视图 (Back)</text>
+  <rect x="550" y="74" width="152" height="488" rx="76" fill="#eff0f3" stroke="#1d1d1f" stroke-width="1.6"/>
+  
+  
+    <path d="M 560,282 Q 626,266 692,282" fill="none" stroke="#999" stroke-width="1.2"/>
+    <text x="626.0" y="444.8" text-anchor="middle" font-size="14" font-weight="700" fill="#888e99">G</text>
+    <text x="626.0" y="378.0" text-anchor="middle" font-size="9.5" fill="#555">滑盖电池仓分缝 + 模刻 G 标</text>
+  
+
+  <text x="162" y="628" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">仰视图 / 底截面 (38×18mm)</text>
+  <path d="M 92,638 L 232,638 Q 238,638 238,644 C 238,706.4 86,706.4 86,644 Q 86,638 92,638 Z" fill="#eff0f3" stroke="#222" stroke-width="1.6"/>
+  <text x="353" y="653" font-size="11" fill="#222">截面：两端 R19 全半圆鹅卵石轮廓，无底部凹框；侧面由顶端约 11mm 水滴弧过渡至握持腹 18mm，右侧上段嵌双音量键</text>
+  <text x="353" y="672" font-size="11" fill="#444">配色：Snow 雾面雪白机身与同色按键(深冷灰 #5a5e64 单色丝印) + 唯一撞色炭黑 Assistant 键(白四点标) + 同色右侧双音量键</text>
+</svg>

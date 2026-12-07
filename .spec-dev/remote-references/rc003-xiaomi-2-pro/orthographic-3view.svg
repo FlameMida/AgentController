@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="825.6" viewBox="0 0 1240 825.6" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif">
+  <defs>
+    <pattern id="mmGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e5e8ef" stroke-width="0.8"/>
+    </pattern>
+    <pattern id="cmGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <rect width="40" height="40" fill="url(#mmGrid)"/>
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#cfd6e4" stroke-width="1.1"/>
+    </pattern>
+  </defs>
+  <rect width="100%" height="100%" fill="#fafbfd"/>
+  <rect width="100%" height="100%" fill="url(#cmGrid)"/>
+
+  <text x="24" y="28" font-size="15.5" font-weight="700" fill="#1d1d1f">小米蓝牙遥控器 2 Pro (RC003-MS) — 1:1 比例工程三视图 (比例尺: 4px = 1mm，小格=5mm，大格=10mm)</text>
+  <text x="24" y="47" font-size="11.5" fill="#555">官方外廓尺寸: 138 × 35 × 8.9 mm · 重量: 61g · 300mAh 内置锂电 (底端 Type-C) · VID/PID: 0x2717 : 0x32B8</text>
+
+  <line x1="86" y1="74" x2="641.6" y2="74" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+  <line x1="86" y1="206" x2="376.6" y2="206" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+  <line x1="86" y1="626" x2="641.6" y2="626" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+
+  <text x="156" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">正视图 (Front · 35×138mm)</text>
+  
+  <rect x="86" y="74" width="140" height="552" rx="8.8" fill="#c9c7c9" stroke="#1d1d1f" stroke-width="1.6"/>
+  
+    <clipPath id="bodyClip_rc003-xiaomi-2-pro"><rect x="86" y="74" width="140" height="552" rx="8.8"/></clipPath>
+    <g clip-path="url(#bodyClip_rc003-xiaomi-2-pro)">
+      <rect x="86" y="74" width="140" height="7.2" fill="#16171a"/>
+      <rect x="86" y="618.8" width="140" height="7.2" fill="#16171a"/>
+    </g>
+  <circle cx="156.0" cy="206.0" r="55.2" fill="#252629" stroke="#7d7b7e" stroke-width="1.3"/>
+  <circle cx="156.0" cy="206.0" r="28.8" fill="#1c1d20" stroke="#7d7b7e" stroke-width="1.1"/>
+  <text x="156.0" y="209.0" text-anchor="middle" font-size="8.5" font-weight="600" fill="#d4d4d8">OK</text>
+  <circle cx="122.0" cy="116.0" r="15.6" fill="#d7d5d7" stroke="#52525b" stroke-width="1.3"/>
+      <text x="122.0" y="118.6" text-anchor="middle" font-size="6.8" font-weight="600" fill="#3f3f46">电源</text>
+<circle cx="190.0" cy="116.0" r="15.6" fill="#d7d5d7" stroke="#52525b" stroke-width="1.3"/>
+      <text x="190.0" y="118.6" text-anchor="middle" font-size="6.8" font-weight="600" fill="#3f3f46">语音</text>
+<circle cx="128.8" cy="290.0" r="22.0" fill="#202124" stroke="#111113" stroke-width="1.3"/>
+      <text x="128.8" y="292.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">返回</text>
+<circle cx="128.8" cy="342.0" r="22.0" fill="#202124" stroke="#111113" stroke-width="1.3"/>
+      <text x="128.8" y="344.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">主页</text>
+<circle cx="128.8" cy="394.0" r="22.0" fill="#202124" stroke="#111113" stroke-width="1.3"/>
+      <text x="128.8" y="396.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">菜单</text>
+<rect x="161.2" y="268.0" width="44.0" height="96.0" rx="22.0" fill="#16171a" stroke="#111113" stroke-width="1.3"/>
+      <circle cx="183.2" cy="290.0" r="19.8" fill="#28292e"/>
+         <circle cx="183.2" cy="342.0" r="19.8" fill="#28292e"/>
+      <text x="183.2" y="293.6" text-anchor="middle" font-size="11" font-weight="600" fill="#d4d4d8">+</text>
+      <text x="183.2" y="345.6" text-anchor="middle" font-size="11" font-weight="600" fill="#d4d4d8">−</text>
+<circle cx="183.2" cy="394.0" r="22.0" fill="#202124" stroke="#111113" stroke-width="1.3"/>
+      <text x="183.2" y="396.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">TV</text>
+  <text x="156.0" y="488.0" text-anchor="middle" font-size="9" font-weight="700" fill="#27272a">N</text><text x="156.0" y="586.0" text-anchor="middle" font-size="8.5" font-weight="700" letter-spacing="1.6" fill="#27272a">XIAOMI</text>
+  
+
+  <line x1="68" y1="74" x2="68" y2="626" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="62" y="350" text-anchor="end" font-size="11" font-weight="600" fill="#0a66ff">138 mm</text>
+  <line x1="86" y1="644" x2="226" y2="644" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="156" y="659" text-anchor="middle" font-size="11" font-weight="600" fill="#0a66ff">35 mm</text>
+
+  <text x="358.8" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">右视图 (Right · 8.9mm)</text>
+  <rect x="341" y="74" width="35.6" height="552" rx="8" fill="#c9c7c9" stroke="#222" stroke-width="1.6"/>
+  
+    <rect x="341" y="74" width="35.6" height="7.2" rx="2" fill="#16171a"/>
+    <rect x="341" y="618.8" width="35.6" height="7.2" rx="2" fill="#16171a"/>
+    
+  
+  <line x1="341" y1="644" x2="376.6" y2="644" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="358.8" y="659" text-anchor="middle" font-size="11" font-weight="600" fill="#0a66ff">8.9 mm</text>
+
+  <text x="571.6" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">后视图 (Back)</text>
+  <rect x="501.6" y="74" width="140" height="552" rx="8.8" fill="#c9c7c9" stroke="#1d1d1f" stroke-width="1.6"/>
+  
+    <clipPath id="backClip_rc003-xiaomi-2-pro"><rect x="501.6" y="74" width="140" height="552" rx="8.8"/></clipPath>
+    <g clip-path="url(#backClip_rc003-xiaomi-2-pro)">
+      <rect x="501.6" y="74" width="140" height="7.2" fill="#16171a"/>
+      <rect x="501.6" y="618.8" width="140" height="7.2" fill="#16171a"/>
+    </g>
+  
+    <text x="571.6" y="350.0" text-anchor="middle" font-size="10" fill="#444">一体喷砂银铝背壳 + 双端黑盖</text>
+  
+
+  <text x="156" y="692" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">仰视图 / 底截面 (35×8.9mm)</text>
+  <rect x="86" y="702" width="140" height="35.6" rx="17.8" fill="#1a1b1f" stroke="#111" stroke-width="1.6"/>
+       <rect x="138.3" y="713.8" width="35.4" height="12.0" rx="6" fill="#0a0a0c" stroke="#71717a" stroke-width="1"/>
+       <rect x="143.0" y="718.2" width="26.0" height="3.2" rx="1" fill="#b08a42"/>
+       <circle cx="123.8" cy="719.8" r="2.2" fill="#e5e5df" stroke="#52525b" stroke-width="0.8"/>
+  <text x="341" y="717" font-size="11" fill="#222">截面：顶面平整微倒角，顶部与底端均为哑光黑端盖；底端黑盖嵌 USB-C (8.85×2.99mm) 与乳白充电指示灯孔</text>
+  <text x="341" y="736" font-size="11" fill="#444">配色：喷砂阳极银铝机身 + 顶部/底端哑光黑端盖 + 同色银灰微凸电源/语音键(深灰标) + 炭黑方向环/功能键(浅银灰标)</text>
+</svg>

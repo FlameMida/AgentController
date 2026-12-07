@@ -1,0 +1,111 @@
+{
+  "id": "rc003-xiaomi-2-pro",
+  "name": "小米蓝牙遥控器 2 Pro",
+  "modelCode": "RC003-MS",
+  "vidPid": "0x2717 : 0x32B8",
+  "lengthMm": 138,
+  "widthMm": 35,
+  "thicknessMm": 8.9,
+  "cornerRadiusMm": 2.2,
+  "weightG": 61,
+  "battery": "300mAh 内置锂电 (底端 Type-C)",
+  "bodyFill": "#c9c7c9",
+  "bodyStroke": "#7d7b7e",
+  "dpadFill": "#252629",
+  "dpadOkFill": "#1c1d20",
+  "dpadText": "#d4d4d8",
+  "finish": "喷砂阳极银铝机身 + 顶部/底端哑光黑端盖 + 同色银灰微凸电源/语音键(深灰标) + 炭黑方向环/功能键(浅银灰标)",
+  "crossSection": "顶面平整微倒角，顶部与底端均为哑光黑端盖；底端黑盖嵌 USB-C (8.85×2.99mm) 与乳白充电指示灯孔",
+  "dpad": {
+    "cx": 17.5,
+    "cy": 33,
+    "outerR": 13.8,
+    "innerR": 7.5,
+    "okR": 7.2
+  },
+  "keys": [
+    {
+      "id": "power",
+      "label": "电源",
+      "shape": "circle",
+      "cx": 9,
+      "cy": 10.5,
+      "r": 3.9,
+      "fill": "#d7d5d7",
+      "stroke": "#52525b",
+      "textFill": "#3f3f46"
+    },
+    {
+      "id": "voice",
+      "label": "语音",
+      "shape": "circle",
+      "cx": 26,
+      "cy": 10.5,
+      "r": 3.9,
+      "fill": "#d7d5d7",
+      "stroke": "#52525b",
+      "textFill": "#3f3f46"
+    },
+    {
+      "id": "back",
+      "label": "返回",
+      "shape": "circle",
+      "cx": 10.7,
+      "cy": 54,
+      "r": 5.5,
+      "fill": "#202124",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "home",
+      "label": "主页",
+      "shape": "circle",
+      "cx": 10.7,
+      "cy": 67,
+      "r": 5.5,
+      "fill": "#202124",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "menu",
+      "label": "菜单",
+      "shape": "circle",
+      "cx": 10.7,
+      "cy": 80,
+      "r": 5.5,
+      "fill": "#202124",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "vol",
+      "label": "音量",
+      "shape": "capsule",
+      "x": 18.8,
+      "y": 48.5,
+      "w": 11,
+      "h": 24,
+      "rx": 5.5,
+      "fill": "#202124",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "tv",
+      "label": "TV",
+      "shape": "circle",
+      "cx": 24.3,
+      "cy": 80,
+      "r": 5.5,
+      "fill": "#202124",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    }
+  ],
+  "sideButtons": [],
+  "bottomPort": {
+    "type": "usb-c"
+  }
+}

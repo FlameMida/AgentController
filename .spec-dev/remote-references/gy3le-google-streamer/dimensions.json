@@ -1,0 +1,133 @@
+{
+  "id": "gy3le-google-streamer",
+  "name": "Google TV Streamer Voice Remote",
+  "modelCode": "GY3LE (Porcelain 暖瓷白)",
+  "vidPid": "0x18D1 (Google TV Streamer BLE)",
+  "lengthMm": 137,
+  "widthMm": 38,
+  "thicknessMm": 16,
+  "cornerRadiusMm": 19,
+  "weightG": 63,
+  "battery": "2×AAA 七号干电池 (背部带寻回扬声器孔)",
+  "bodyFill": "#ebe6dc",
+  "bodyStroke": "#aba498",
+  "dpadFill": "#ede8de",
+  "dpadOkFill": "#e4dfd4",
+  "dpadText": "#5e5a53",
+  "finish": "Porcelain 暖瓷米白机身与同色按键(深暖灰褐 #5e5a53 单色丝印) + 唯一撞色暖灰褐 Home 键(#8f8a80 底 + 浅米白标)",
+  "crossSection": "两端 R19 全半圆加长跑道轮廓；厚 16mm 圆润背壳带防滑纹理、寻回扬声器孔与圆形拇指凹坑电池盖，无侧键",
+  "dpad": {
+    "cx": 19,
+    "cy": 21.5,
+    "outerR": 16.4,
+    "innerR": 6,
+    "okR": 5.8
+  },
+  "keys": [
+    {
+      "id": "back",
+      "label": "返回",
+      "shape": "circle",
+      "cx": 11.6,
+      "cy": 46.5,
+      "r": 5.5,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    },
+    {
+      "id": "home",
+      "label": "主页",
+      "shape": "circle",
+      "cx": 26.4,
+      "cy": 46.5,
+      "r": 5.5,
+      "fill": "#8f8a80",
+      "stroke": "#757067",
+      "textFill": "#f5f2eb"
+    },
+    {
+      "id": "voice",
+      "label": "语音",
+      "shape": "circle",
+      "cx": 11.6,
+      "cy": 60.5,
+      "r": 5.5,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    },
+    {
+      "id": "mute",
+      "label": "静音",
+      "shape": "circle",
+      "cx": 11.6,
+      "cy": 74.5,
+      "r": 5.5,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    },
+    {
+      "id": "vol",
+      "label": "音量",
+      "shape": "capsule",
+      "x": 20.9,
+      "y": 55,
+      "w": 11,
+      "h": 25,
+      "rx": 5.5,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    },
+    {
+      "id": "youtube",
+      "label": "YouTube",
+      "shape": "circle",
+      "cx": 11.6,
+      "cy": 88.5,
+      "r": 5.5,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    },
+    {
+      "id": "netflix",
+      "label": "NETFLIX",
+      "shape": "circle",
+      "cx": 26.4,
+      "cy": 88.5,
+      "r": 5.5,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    },
+    {
+      "id": "power",
+      "label": "电源",
+      "shape": "circle",
+      "cx": 11.6,
+      "cy": 101.8,
+      "r": 3.6,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    },
+    {
+      "id": "star",
+      "label": "星号",
+      "shape": "circle",
+      "cx": 26.4,
+      "cy": 101.8,
+      "r": 3.6,
+      "fill": "#eee9df",
+      "stroke": "#b5afa3",
+      "textFill": "#5e5a53"
+    }
+  ],
+  "sideButtons": [],
+  "bottomPort": {
+    "type": "pebble-curved-chime"
+  }
+}

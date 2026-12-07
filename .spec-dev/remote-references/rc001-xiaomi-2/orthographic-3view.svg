@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="881.2" viewBox="0 0 1240 881.2" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif">
+  <defs>
+    <pattern id="mmGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e5e8ef" stroke-width="0.8"/>
+    </pattern>
+    <pattern id="cmGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <rect width="40" height="40" fill="url(#mmGrid)"/>
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#cfd6e4" stroke-width="1.1"/>
+    </pattern>
+  </defs>
+  <rect width="100%" height="100%" fill="#fafbfd"/>
+  <rect width="100%" height="100%" fill="url(#cmGrid)"/>
+
+  <text x="24" y="28" font-size="15.5" font-weight="700" fill="#1d1d1f">小米蓝牙遥控器 2 (干电池款) (RC001-MS) — 1:1 比例工程三视图 (比例尺: 4px = 1mm，小格=5mm，大格=10mm)</text>
+  <text x="24" y="47" font-size="11.5" fill="#555">官方外廓尺寸: 146.5 × 37 × 14.3 mm · 重量: 70g · 2×AAA 七号干电池 (背部弧形电池仓) · VID/PID: 0x2717 : 0x32B9</text>
+
+  <line x1="86" y1="74" x2="679.2" y2="74" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+  <line x1="86" y1="214" x2="406.2" y2="214" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+  <line x1="86" y1="660" x2="679.2" y2="660" stroke="#0a66ff" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+
+  <text x="160" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">正视图 (Front · 37×146.5mm)</text>
+  
+  <rect x="86" y="74" width="148" height="586" rx="9.6" fill="#c2c4c8" stroke="#1d1d1f" stroke-width="1.6"/>
+  
+    <clipPath id="bodyClip_rc001-xiaomi-2"><rect x="86" y="74" width="148" height="586" rx="9.6"/></clipPath>
+    <g clip-path="url(#bodyClip_rc001-xiaomi-2)">
+      <rect x="86" y="74" width="148" height="6.0" fill="#16171a"/>
+      <rect x="86" y="654.0" width="148" height="6.0" fill="#16171a"/>
+    </g>
+  <circle cx="160.0" cy="214.0" r="58.4" fill="#232428" stroke="#787a7f" stroke-width="1.3"/>
+  <circle cx="160.0" cy="214.0" r="30.4" fill="#1b1c1f" stroke="#787a7f" stroke-width="1.1"/>
+  <text x="160.0" y="217.0" text-anchor="middle" font-size="8.5" font-weight="600" fill="#d4d4d8">OK</text>
+  <circle cx="124.0" cy="118.8" r="16.8" fill="#212226" stroke="#111113" stroke-width="1.3"/>
+      <text x="124.0" y="121.4" text-anchor="middle" font-size="8.2" font-weight="600" fill="#ff4d2a">电源</text>
+<circle cx="196.0" cy="118.8" r="16.8" fill="#212226" stroke="#111113" stroke-width="1.3"/>
+      <text x="196.0" y="121.4" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">语音</text>
+<circle cx="131.2" cy="302.8" r="23.2" fill="#212226" stroke="#111113" stroke-width="1.3"/>
+      <text x="131.2" y="305.4" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">返回</text>
+<circle cx="131.2" cy="358.0" r="23.2" fill="#212226" stroke="#111113" stroke-width="1.3"/>
+      <text x="131.2" y="360.6" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">主页</text>
+<circle cx="131.2" cy="413.2" r="23.2" fill="#212226" stroke="#111113" stroke-width="1.3"/>
+      <text x="131.2" y="415.8" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">菜单</text>
+<rect x="165.6" y="279.6" width="46.4" height="101.6" rx="23.2" fill="#16171a" stroke="#111113" stroke-width="1.3"/>
+      <circle cx="188.8" cy="302.8" r="20.9" fill="#28292e"/>
+         <circle cx="188.8" cy="358.0" r="20.9" fill="#28292e"/>
+      <text x="188.8" y="306.4" text-anchor="middle" font-size="11" font-weight="600" fill="#d4d4d8">+</text>
+      <text x="188.8" y="361.6" text-anchor="middle" font-size="11" font-weight="600" fill="#d4d4d8">−</text>
+<circle cx="188.8" cy="413.2" r="23.2" fill="#212226" stroke="#111113" stroke-width="1.3"/>
+      <text x="188.8" y="415.8" text-anchor="middle" font-size="8.2" font-weight="600" fill="#d4d4d8">TV</text>
+  <text x="160.0" y="513.2" text-anchor="middle" font-size="9" font-weight="700" fill="#27272a">N</text><text x="160.0" y="617.2" text-anchor="middle" font-size="8.5" font-weight="700" letter-spacing="1.6" fill="#27272a">XIAOMI</text>
+  
+
+  <line x1="68" y1="74" x2="68" y2="660" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="62" y="367" text-anchor="end" font-size="11" font-weight="600" fill="#0a66ff">146.5 mm</text>
+  <line x1="86" y1="678" x2="234" y2="678" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="160" y="693" text-anchor="middle" font-size="11" font-weight="600" fill="#0a66ff">37 mm</text>
+
+  <text x="377.6" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">右视图 (Right · 14.3mm)</text>
+  <path d="M 349,82 Q 349,74 357,74 L 381,78 C 406.2,238.08 406.2,531.08 383,654 Q 349,660 349,652 Z" fill="#c2c4c8" stroke="#222" stroke-width="1.6"/>
+  
+    <rect x="349" y="74" width="57.2" height="6.0" rx="2" fill="#16171a"/>
+    <rect x="349" y="654.0" width="57.2" height="6.0" rx="2" fill="#16171a"/>
+    <line x1="374.2" y1="80.0" x2="374.2" y2="654.0" stroke="#222" stroke-width="1.3"/>
+  
+  <line x1="349" y1="678" x2="406.2" y2="678" stroke="#0a66ff" stroke-width="1.2"/>
+  <text x="377.6" y="693" text-anchor="middle" font-size="11" font-weight="600" fill="#0a66ff">14.3 mm</text>
+
+  <text x="605.2" y="64" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">后视图 (Back)</text>
+  <rect x="531.2" y="74" width="148" height="586" rx="9.6" fill="#c2c4c8" stroke="#1d1d1f" stroke-width="1.6"/>
+  
+    <clipPath id="backClip_rc001-xiaomi-2"><rect x="531.2" y="74" width="148" height="586" rx="9.6"/></clipPath>
+    <g clip-path="url(#backClip_rc001-xiaomi-2)">
+      <rect x="531.2" y="74" width="148" height="6.0" fill="#16171a"/>
+      <rect x="531.2" y="654.0" width="148" height="6.0" fill="#16171a"/>
+    </g>
+  
+    <rect x="536.2" y="82.0" width="138" height="570.0" rx="8" fill="none" stroke="#666" stroke-dasharray="4 2.5"/>
+    <text x="605.2" y="367.0" text-anchor="middle" font-size="9.5" fill="#444">通长弧形 AAA 电池盖</text>
+  
+
+  <text x="160" y="726" text-anchor="middle" font-size="12" font-weight="600" fill="#1d1d1f">仰视图 / 底截面 (37×14.3mm)</text>
+  <path d="M 92,736 L 228,736 Q 234,736 234,742 C 234,790.34 86,790.34 86,742 Q 86,736 92,736 Z" fill="#1a1b1f" stroke="#111" stroke-width="1.6"/>
+  <text x="349" y="751" font-size="11" fill="#222">截面：正面平直带侧面深灰分缝，背部为通长弧形 AAA 电池盖(厚 14.3mm)，顶部与底端黑色端盖封闭</text>
+  <text x="349" y="770" font-size="11" fill="#444">配色：银灰磨砂机身 + 顶部/底端纹理黑端盖 + 炭黑电源键(小米橙红图标 #ff4d2a) / 炭黑语音键(浅银标) + 炭黑方向环/功能键</text>
+</svg>

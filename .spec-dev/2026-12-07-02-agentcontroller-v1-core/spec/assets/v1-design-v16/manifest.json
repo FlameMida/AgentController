@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "source_screen": "16-v1-agentcontroller-design.html",
+  "archived": true,
+  "approval": "approved_by_user_2026-12-07",
+  "shared_assets": {
+    "brand_logos": ".spec-dev/brand-logos/",
+    "remote_models": ".spec-dev/remote-references/",
+    "design_tokens": "DESIGN.md"
+  },
+  "files": [
+    {
+      "path": "index.html",
+      "sha256": "a261457e181bd7f48964ca104d7414f31122bed89077713d319aa782bbef2a35"
+    },
+    {
+      "path": "remote-3d-viewer.js",
+      "sha256": "a70a223fc6579e03313456eeccb9c8cb93160b44dc6647a12e97e9d10500cc84"
+    }
+  ]
+}

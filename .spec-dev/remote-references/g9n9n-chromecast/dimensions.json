@@ -1,0 +1,135 @@
+{
+  "id": "g9n9n-chromecast",
+  "name": "Google Chromecast Voice Remote",
+  "modelCode": "G9N9N (Snow 雪白)",
+  "vidPid": "0x18D1 : 0x9450 / BT 0x0110",
+  "lengthMm": 122,
+  "widthMm": 38,
+  "thicknessMm": 18,
+  "cornerRadiusMm": 19,
+  "weightG": 63,
+  "battery": "2×AAA 七号干电池 (背部鹅卵石流线电池盖)",
+  "bodyFill": "#eff0f3",
+  "bodyStroke": "#adb2bc",
+  "dpadFill": "#f2f3f5",
+  "dpadOkFill": "#eceef1",
+  "dpadText": "#5a5e64",
+  "finish": "Snow 雾面雪白机身与同色按键(深冷灰 #5a5e64 单色丝印) + 唯一撞色炭黑 Assistant 键(白四点标) + 同色右侧双音量键",
+  "crossSection": "两端 R19 全半圆鹅卵石轮廓，无底部凹框；侧面由顶端约 11mm 水滴弧过渡至握持腹 18mm，右侧上段嵌双音量键",
+  "dpad": {
+    "cx": 19,
+    "cy": 21.5,
+    "outerR": 16.2,
+    "innerR": 6.2,
+    "okR": 5.9
+  },
+  "keys": [
+    {
+      "id": "back",
+      "label": "返回",
+      "shape": "circle",
+      "cx": 11.8,
+      "cy": 46.5,
+      "r": 5.3,
+      "fill": "#f4f5f7",
+      "stroke": "#b8bdc7",
+      "textFill": "#5a5e64"
+    },
+    {
+      "id": "voice",
+      "label": "Assistant",
+      "shape": "circle",
+      "cx": 26.2,
+      "cy": 46.5,
+      "r": 5.3,
+      "fill": "#232427",
+      "stroke": "#151618",
+      "textFill": "#ffffff"
+    },
+    {
+      "id": "home",
+      "label": "主页",
+      "shape": "circle",
+      "cx": 11.8,
+      "cy": 61,
+      "r": 5.3,
+      "fill": "#f4f5f7",
+      "stroke": "#b8bdc7",
+      "textFill": "#5a5e64"
+    },
+    {
+      "id": "mute",
+      "label": "静音",
+      "shape": "circle",
+      "cx": 26.2,
+      "cy": 61,
+      "r": 5.3,
+      "fill": "#f4f5f7",
+      "stroke": "#b8bdc7",
+      "textFill": "#5a5e64"
+    },
+    {
+      "id": "youtube",
+      "label": "YouTube",
+      "shape": "circle",
+      "cx": 11.8,
+      "cy": 75.5,
+      "r": 5.3,
+      "fill": "#f4f5f7",
+      "stroke": "#b8bdc7",
+      "textFill": "#5a5e64"
+    },
+    {
+      "id": "netflix",
+      "label": "NETFLIX",
+      "shape": "circle",
+      "cx": 26.2,
+      "cy": 75.5,
+      "r": 5.3,
+      "fill": "#f4f5f7",
+      "stroke": "#b8bdc7",
+      "textFill": "#5a5e64"
+    },
+    {
+      "id": "power",
+      "label": "电源",
+      "shape": "circle",
+      "cx": 12,
+      "cy": 90.5,
+      "r": 3.3,
+      "fill": "#f4f5f7",
+      "stroke": "#b8bdc7",
+      "textFill": "#5a5e64"
+    },
+    {
+      "id": "inputSource",
+      "label": "输入",
+      "shape": "circle",
+      "cx": 26,
+      "cy": 90.5,
+      "r": 3.3,
+      "fill": "#f4f5f7",
+      "stroke": "#b8bdc7",
+      "textFill": "#5a5e64"
+    }
+  ],
+  "sideButtons": [
+    {
+      "id": "volUp",
+      "label": "侧边 音量+",
+      "yMm": 24.5,
+      "hMm": 10.5,
+      "protrudeMm": 0.9
+    },
+    {
+      "id": "volDown",
+      "label": "侧边 音量-",
+      "yMm": 36.2,
+      "hMm": 10.5,
+      "protrudeMm": 0.9
+    }
+  ],
+  "bottomPort": {
+    "type": "pebble-curved"
+  }
+}

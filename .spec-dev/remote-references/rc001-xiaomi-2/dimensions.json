@@ -1,0 +1,111 @@
+{
+  "id": "rc001-xiaomi-2",
+  "name": "小米蓝牙遥控器 2 (干电池款)",
+  "modelCode": "RC001-MS",
+  "vidPid": "0x2717 : 0x32B9",
+  "lengthMm": 146.5,
+  "widthMm": 37,
+  "thicknessMm": 14.3,
+  "cornerRadiusMm": 2.4,
+  "weightG": 70,
+  "battery": "2×AAA 七号干电池 (背部弧形电池仓)",
+  "bodyFill": "#c2c4c8",
+  "bodyStroke": "#787a7f",
+  "dpadFill": "#232428",
+  "dpadOkFill": "#1b1c1f",
+  "dpadText": "#d4d4d8",
+  "finish": "银灰磨砂机身 + 顶部/底端纹理黑端盖 + 炭黑电源键(小米橙红图标 #ff4d2a) / 炭黑语音键(浅银标) + 炭黑方向环/功能键",
+  "crossSection": "正面平直带侧面深灰分缝，背部为通长弧形 AAA 电池盖(厚 14.3mm)，顶部与底端黑色端盖封闭",
+  "dpad": {
+    "cx": 18.5,
+    "cy": 35,
+    "outerR": 14.6,
+    "innerR": 8,
+    "okR": 7.6
+  },
+  "keys": [
+    {
+      "id": "power",
+      "label": "电源",
+      "shape": "circle",
+      "cx": 9.5,
+      "cy": 11.2,
+      "r": 4.2,
+      "fill": "#212226",
+      "stroke": "#111113",
+      "textFill": "#ff4d2a"
+    },
+    {
+      "id": "voice",
+      "label": "语音",
+      "shape": "circle",
+      "cx": 27.5,
+      "cy": 11.2,
+      "r": 4.2,
+      "fill": "#212226",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "back",
+      "label": "返回",
+      "shape": "circle",
+      "cx": 11.3,
+      "cy": 57.2,
+      "r": 5.8,
+      "fill": "#212226",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "home",
+      "label": "主页",
+      "shape": "circle",
+      "cx": 11.3,
+      "cy": 71,
+      "r": 5.8,
+      "fill": "#212226",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "menu",
+      "label": "菜单",
+      "shape": "circle",
+      "cx": 11.3,
+      "cy": 84.8,
+      "r": 5.8,
+      "fill": "#212226",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "vol",
+      "label": "音量",
+      "shape": "capsule",
+      "x": 19.9,
+      "y": 51.4,
+      "w": 11.6,
+      "h": 25.4,
+      "rx": 5.8,
+      "fill": "#212226",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    },
+    {
+      "id": "tv",
+      "label": "TV",
+      "shape": "circle",
+      "cx": 25.7,
+      "cy": 84.8,
+      "r": 5.8,
+      "fill": "#212226",
+      "stroke": "#111113",
+      "textFill": "#d4d4d8"
+    }
+  ],
+  "sideButtons": [],
+  "bottomPort": {
+    "type": "closed-curved"
+  }
+}
