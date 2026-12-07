@@ -9,6 +9,7 @@ dist/
 # tooling / editor
 .omc/
 .claude/worktrees/
+/.worktrees/
 .DS_Store
 
 # AppleDouble 旁车文件：检出目录在 exFAT/网络盘等不支持扩展属性的卷上时，
