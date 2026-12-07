@@ -513,6 +513,15 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// BLE DIS 先于 HID 到达时仅更新展示型号（不覆盖已连接设备的 VID/PID）。
+    func noteDetectedModelOnly(_ model: RemoteModel) {
+        activeRemoteModel = model
+        if model != .generic {
+            persistedRemoteModel = model
+            UserDefaults.standard.set(model.rawValue, forKey: Prefs.lastDetectedRemoteModel)
+        }
+    }
+
     func noteLayer(_ layer: Int) {
         let entering = layer != 0
         activeLayer = layer

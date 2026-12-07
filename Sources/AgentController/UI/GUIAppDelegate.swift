@@ -250,6 +250,16 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.overlayCenter?.noteSecureInput(self?.model.secureInputActive ?? false)
             }
         }
+        services.onRemoteDetected = { [weak self] detected in
+            DispatchQueue.main.async {
+                self?.model.noteDetectedRemote(detected)
+            }
+        }
+        services.onDISDisplayModel = { [weak self] disModel in
+            DispatchQueue.main.async {
+                self?.model.noteDetectedModelOnly(disModel)
+            }
+        }
         services.onSecureInputChanged = { [weak self] active in
             DispatchQueue.main.async {
                 self?.model.noteSecureInput(active)

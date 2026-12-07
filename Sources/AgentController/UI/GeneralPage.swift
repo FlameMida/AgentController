@@ -70,6 +70,18 @@ struct GeneralPage: View {
                             .toggleStyle(.switch).controlSize(.small).tint(.green)
                             .labelsHidden()
                     }
+                    RowDivider()
+                    SettingsRow(icon: "waveform.badge.mic", title: "ATVV 长语音自动保活 (MIC_EXTEND)",
+                                subtitle: "每 10 秒向遥控器续期，避免 15–30 秒断麦；单次最长 5 分钟自动停麦") {
+                        Toggle("", isOn: Binding(
+                            get: { model.config.settings.micExtendKeepAlive ?? true },
+                            set: { enabled in
+                                model.config.settings.micExtendKeepAlive = enabled
+                                model.saveConfig()
+                            }))
+                            .toggleStyle(.switch).controlSize(.small).tint(.green)
+                            .labelsHidden()
+                    }
                 }
 
                 SettingsGroup(title: "高级") {

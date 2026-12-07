@@ -856,6 +856,10 @@ final class AppServices {
     /// 睡眠/唤醒/设备事件的 observer tokens：stop 时逐个移除（否则旧服务无法释放、
     /// 重新 start 会叠加回调；闭包内一律弱捕获 tap/km 作为第二道防线）。
     private var workspaceObservers: [NSObjectProtocol] = []
+    /// HID 与 BLE DIS 融合身份状态锁（跨 runloop / ATVV 队列安全访问）。
+    private let remoteFusionLock = NSLock()
+    private var cachedDISModel: String?
+    private var lastHIDRemote: DetectedRemote?
 
     /// 启动期语音触发三级合并（纯函数，供自测）：内置默认 ← 配置 global 规则 ← CLI 标志。
     /// cliIME 双层 Optional：nil=CLI 未给；.some(nil)=--ime none（不切输入法）；.some(v)=指定前缀。
@@ -900,6 +904,10 @@ final class AppServices {
                                   micDeviceName: settings.voiceOutputDevice ?? "BlackHole",
                                   extraSink: options.levelSink)
         bridge = ATVVBridge(delegate: voiceApp)
+        bridge.micExtendEnabled = settings.micExtendKeepAlive ?? true
+        bridge.onModelNumber = { [weak self] modelNumber in
+            self?.handleDISModelNumber(modelNumber)
+        }
         health.log = { log("健康 \($0)") }
         voiceApp.onConnection = { [weak health] connected, _ in
             health?.setBLEConnected(connected)
@@ -976,9 +984,12 @@ final class AppServices {
             }
             // 映射生命周期：多型号自动识别与跨设备切换（先卸载旧设备快照再装新设备双页映射）；
             // 设备移除 / 系统睡眠可能丢 keyUp → 复位引擎与 tap 的按压状态（不清除 RemoteIdentity）。
-            hid.onDeviceDetected = { [weak self, weak tap] detected in
-                tap?.switchRemoteDevice(detected, reason: "设备接入/重连")
-                self?.onRemoteDetected?(detected)
+            hid.onDeviceDetected = { [weak self, weak tap, weak hid] detected in
+                guard let self else { return }
+                let fused = self.recordHIDAndFuse(detected)
+                hid?.setActiveModel(fused.model)
+                tap?.switchRemoteDevice(fused, reason: "设备接入/重连")
+                self.onRemoteDetected?(fused)
             }
             hid.onDeviceRemoved = { [weak km, weak tap] in
                 km?.engine.resetInputState(reason: "设备移除")
@@ -1033,11 +1044,56 @@ final class AppServices {
         log("服务已停止，hidutil 中转已恢复")
     }
 
+    /// 将 HID 识别结果与 BLE DIS 型号字符串融合（例如未知 PID 升级为 GY3LE）。
+    static func fuseDetectedRemote(hid: DetectedRemote, disModelNumber: String?) -> DetectedRemote {
+        let model = RemoteRegistry.identify(
+            vendorID: hid.vendorID,
+            productID: hid.productID,
+            productName: hid.productName,
+            disModelNumber: disModelNumber
+        )
+        return DetectedRemote(model: model, vendorID: hid.vendorID,
+                              productID: hid.productID, productName: hid.productName)
+    }
+
+    private func recordHIDAndFuse(_ detected: DetectedRemote) -> DetectedRemote {
+        remoteFusionLock.lock()
+        defer { remoteFusionLock.unlock() }
+        let fused = Self.fuseDetectedRemote(hid: detected, disModelNumber: cachedDISModel)
+        lastHIDRemote = fused
+        return fused
+    }
+
+    private func handleDISModelNumber(_ modelNumber: String) {
+        let result: (upgraded: DetectedRemote?, displayOnly: RemoteModel?) = {
+            remoteFusionLock.lock()
+            defer { remoteFusionLock.unlock() }
+            cachedDISModel = modelNumber
+            if let hid = lastHIDRemote {
+                let fused = Self.fuseDetectedRemote(hid: hid, disModelNumber: modelNumber)
+                if fused.model != hid.model {
+                    lastHIDRemote = fused
+                    return (fused, nil)
+                }
+                return (nil, nil)
+            }
+            return (nil, RemoteRegistry.identifyFromDIS(modelNumber))
+        }()
+        if let upgraded = result.upgraded {
+            hidEngine?.setActiveModel(upgraded.model)
+            tapEngine?.switchRemoteDevice(upgraded, reason: "BLE DIS 型号融合")
+            onRemoteDetected?(upgraded)
+        } else if let displayOnly = result.displayOnly {
+            onDISDisplayModel?(displayOnly)
+        }
+    }
+
     /// 热加载映射配置（UI 写回 config.json 后调用）。
-    /// settings 里的 VID/PID、声卡名改动需重启进程生效（引擎构建期绑定）；终端白名单即刻生效。
+    /// settings 里的 VID/PID、声卡名改动需重启进程生效（引擎构建期绑定）；终端白名单与热覆盖/保活即刻生效。
     func applyConfig(_ config: MappingConfig) {
         FocusInput.extraTerminalBundles = Set(config.settings.terminalApps ?? [])
         hidEngine?.setUsageOverrides(config.settings.remoteUsageOverrides)
+        bridge.micExtendEnabled = config.settings.micExtendKeepAlive ?? true
         voiceRuleStore.update(config: config)
         keyMapper?.engine.setConfig(config)
     }
@@ -1054,6 +1110,8 @@ final class AppServices {
     var onSecureInputChanged: ((Bool) -> Void)?
     /// 自动识别到遥控器硬件通知（HID / BLE DIS 融合后回调，接线方自行切主线程）。
     var onRemoteDetected: ((DetectedRemote) -> Void)?
+    /// BLE DIS 先于 HID 到达时仅更新展示型号（不触发 hidutil 切换）。
+    var onDISDisplayModel: ((RemoteModel) -> Void)?
     /// 只读：系统是否处于 Secure Input 激活态。
     var isSecureInputActive: Bool { tapEngine?.isSecureInputActive ?? false }
 

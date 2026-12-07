@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import os
 
 /// ATVV（Android TV Voice）私有 GATT 服务的 CoreBluetooth 桥。
 ///
@@ -64,6 +65,112 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         return payload
     }
 
+    static func microphoneExtendCommand(version: UInt16, sessionID: UInt16, codec: UInt8) -> [UInt8] {
+        version >= 0x0100 ? [0x0E, UInt8(sessionID & 0xFF)] : [0x0C, 0x00, codec]
+    }
+
+    static func parseDISModelNumber(_ data: Data) -> String? {
+        let stripped = Data(data.filter { $0 != 0 })
+        guard let raw = String(data: stripped, encoding: .utf8) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// 纯调度逻辑：负责 ATVV 10 秒保活（MIC_EXTEND）、v0.4 二次 0x04 防重入与 300 秒硬上限停麦。
+    final class KeepAliveController {
+        static let extendIntervalSec = 10
+        static let hardCapSec = 300
+
+        private let scheduleAfter: (Int, @escaping () -> Void) -> Void
+        private let sendCommand: ([UInt8]) -> Void
+        private let onVoiceStarted: () -> Void
+        private let onVoiceStopped: () -> Void
+
+        private var streamToken = 0
+        private var extendToken = 0
+        private var version: UInt16 = 0
+        private var sessionID: UInt16 = 0
+        private var codec: UInt8 = 0x02
+        private var micExtendEnabled = true
+
+        init(scheduleAfter: @escaping (Int, @escaping () -> Void) -> Void,
+             sendCommand: @escaping ([UInt8]) -> Void,
+             onVoiceStarted: @escaping () -> Void,
+             onVoiceStopped: @escaping () -> Void) {
+            self.scheduleAfter = scheduleAfter
+            self.sendCommand = sendCommand
+            self.onVoiceStarted = onVoiceStarted
+            self.onVoiceStopped = onVoiceStopped
+        }
+
+        private(set) var streaming = false
+
+        /// 收到 0x04 AUDIO_START：首次启动 300s 硬上限与可选 10s 保活；流内二次 0x04 仅刷新参数不重入通知。
+        /// 返回 true 表示流内重入（v0.4 保活回响）。
+        @discardableResult
+        func onAudioStart(version: UInt16, sessionID: UInt16, codec: UInt8, micExtendEnabled: Bool) -> Bool {
+            self.version = version
+            self.sessionID = sessionID
+            self.codec = codec
+            self.micExtendEnabled = micExtendEnabled
+            if streaming {
+                return true
+            }
+            streaming = true
+            streamToken &+= 1
+            extendToken &+= 1
+            let capToken = streamToken
+            let extToken = extendToken
+            onVoiceStarted()
+            scheduleHardCap(token: capToken)
+            if micExtendEnabled {
+                scheduleNextExtend(token: extToken)
+            }
+            return false
+        }
+
+        /// 收到 0x00 AUDIO_STOP：仅在流进行中时停表、通知停止并发送 MIC_CLOSE。
+        func onAudioStop() {
+            guard streaming else { return }
+            streaming = false
+            streamToken &+= 1
+            extendToken &+= 1
+            onVoiceStopped()
+            sendCommand(ATVVBridge.microphoneCloseCommand(version: version, sessionID: sessionID))
+        }
+
+        /// 链路断开/重置：停表，若仍在流中则补发一次停止通知（链路已断，不发 MIC_CLOSE）。
+        func onLinkLost() {
+            streamToken &+= 1
+            extendToken &+= 1
+            guard streaming else { return }
+            streaming = false
+            onVoiceStopped()
+        }
+
+        private func scheduleNextExtend(token: Int) {
+            scheduleAfter(Self.extendIntervalSec) { [weak self] in
+                guard let self, self.streaming, self.extendToken == token, self.micExtendEnabled else { return }
+                self.sendCommand(ATVVBridge.microphoneExtendCommand(version: self.version,
+                                                                    sessionID: self.sessionID,
+                                                                    codec: self.codec))
+                self.scheduleNextExtend(token: token)
+            }
+        }
+
+        private func scheduleHardCap(token: Int) {
+            scheduleAfter(Self.hardCapSec) { [weak self] in
+                guard let self, self.streaming, self.streamToken == token else { return }
+                self.streaming = false
+                self.streamToken &+= 1
+                self.extendToken &+= 1
+                self.sendCommand(ATVVBridge.microphoneCloseCommand(version: self.version,
+                                                                    sessionID: self.sessionID))
+                self.onVoiceStopped()
+            }
+        }
+    }
+
     private static func be16(_ bytes: [UInt8], _ index: Int) -> UInt16 {
         guard index + 1 < bytes.count else { return 0 }
         return (UInt16(bytes[index]) << 8) | UInt16(bytes[index + 1])
@@ -80,10 +187,21 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     private let batteryServiceUUID = CBUUID(string: "180F")
     private let batteryLevelUUID   = CBUUID(string: "2A19")
+    /// 可选 BLE Device Information Service（型号读取，缺失绝不断连）。
+    private let deviceInfoServiceUUID = CBUUID(string: "180A")
+    private let modelNumberUUID       = CBUUID(string: "2A24")
     /// 最近读到的电量（0-100）。ATVV 队列写，读方通过 onBatteryLevel 回调获取。
     private(set) var batteryPercent: Int?
     /// 电量更新回调（在 ATVV 队列上触发，消费方自行切主线程）。
     var onBatteryLevel: ((Int) -> Void)?
+    /// BLE DIS (0x180A / 0x2A24) 型号字符串回调（可选服务，缺失绝不断连）。
+    var onModelNumber: ((String) -> Void)?
+    /// 是否开启 ATVV 长语音每 10 秒保活（跨线程锁保护，热更新自 settings.micExtendKeepAlive）。
+    private let micExtendLock = OSAllocatedUnfairLock(initialState: true)
+    var micExtendEnabled: Bool {
+        get { micExtendLock.withLock { $0 } }
+        set { micExtendLock.withLock { $0 = newValue } }
+    }
     private var batteryChar: CBCharacteristic?
     private var batteryRefreshWork: DispatchWorkItem?
 
@@ -136,7 +254,8 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     /// caps 未就绪时到达的开麦请求，caps 完成后补发。
     private var micOpenPending = false
 
-    private var streaming = false
+    private var keepAlive: KeepAliveController!
+    private var streaming: Bool { keepAlive.streaming }
 
     // MARK: - 音频切帧
 
@@ -162,6 +281,21 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     init(delegate: ATVVBridgeDelegate?) {
         self.delegate = delegate
         super.init()
+        self.keepAlive = KeepAliveController(
+            scheduleAfter: { [weak self] sec, work in
+                self?.queue.asyncAfter(deadline: .now() + .seconds(sec), execute: work)
+            },
+            sendCommand: { [weak self] payload in
+                self?.log("TX \(self?.hexBytes(payload) ?? "")")
+                self?.writeCommand(payload)
+            },
+            onVoiceStarted: { [weak self] in
+                self?.delegate?.atvvVoiceStarted()
+            },
+            onVoiceStopped: { [weak self] in
+                self?.delegate?.atvvVoiceStopped()
+            }
+        )
         // 在专用 queue 上创建 central，delegate 回调都落到该 queue。
         central = CBCentralManager(delegate: self, queue: queue)
     }
@@ -222,13 +356,11 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     private func resetSessionState() {
         // 链路中断（断连/连接失败/蓝牙关闭/stop）时若语音流仍在进行，遥控器不会再发 0x00，
-        // handleStreamStop 永远等不到：必须在此补发结束回调，否则触发键保持按下、
-        // 默认麦克风停在虚拟声卡、界面停在语音中。链路已断，不再发 MIC_CLOSE。
-        if streaming {
-            streaming = false
+        // handleStreamStop 永远等不到：必须在此停表并补发结束回调。链路已断，不再发 MIC_CLOSE。
+        if keepAlive.streaming {
             log("AUDIO_STOP (link lost)")
-            delegate?.atvvVoiceStopped()
         }
+        keepAlive.onLinkLost()
         batteryRefreshWork?.cancel()
         batteryRefreshWork = nil
         batteryChar = nil
@@ -240,7 +372,6 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         capsRequested = false
         capsReady = false
         micOpenPending = false
-        streaming = false
         pendingSync = nil
         headerMode = false
         frameFormatProbed = false
@@ -346,8 +477,8 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         }
         reconnectAttempt = 0
         log("CONNECTED name=\(peripheral.name ?? "?")")
-        // 同时发现 ATVV 与标准电池服务；电池纯只读旁路，不参与握手状态机。
-        peripheral.discoverServices([serviceUUID, batteryServiceUUID])
+        // 同时发现 ATVV、标准电池与可选 Device Information 服务；后两者纯只读旁路，不参与握手状态机。
+        peripheral.discoverServices([serviceUUID, batteryServiceUUID, deviceInfoServiceUUID])
     }
 
     func centralManager(_ central: CBCentralManager,
@@ -405,6 +536,10 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         if let batt = peripheral.services?.first(where: { $0.uuid == batteryServiceUUID }) {
             peripheral.discoverCharacteristics([batteryLevelUUID], for: batt)
         }
+        // Device Information 服务（可选，缺失不影响语音链路与连接）。
+        if let dis = peripheral.services?.first(where: { $0.uuid == deviceInfoServiceUUID }) {
+            peripheral.discoverCharacteristics([modelNumberUUID], for: dis)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral,
@@ -425,6 +560,14 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                 }
                 scheduleBatteryRefresh()
                 log("BATTERY_CHAR_FOUND")
+            }
+            return
+        }
+        // Device Information 服务分支：只读 0x2A24 型号字符串后返回，绝不干扰 ATVV 握手。
+        if service.uuid == deviceInfoServiceUUID {
+            if let c = service.characteristics?.first(where: { $0.uuid == modelNumberUUID }) {
+                peripheral.readValue(for: c)
+                log("DIS_MODEL_CHAR_FOUND")
             }
             return
         }
@@ -483,6 +626,11 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                 batteryPercent = pct
                 log("BATTERY \(pct)%")
                 onBatteryLevel?(pct)
+            }
+        case modelNumberUUID:
+            if let modelNumber = Self.parseDISModelNumber(data) {
+                log("DIS_MODEL \(modelNumber)")
+                onModelNumber?(modelNumber)
             }
         default: break
         }
@@ -573,15 +721,17 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     private func handleStreamStart(_ b: [UInt8]) {
         sessionID = ATVVBridge.parseStreamSessionID(b)
-        streaming = true
         pendingSync = nil
         frameFormatProbed = false
         headerMode = false
         probeBuffer.removeAll(keepingCapacity: true)
         waitingForResync = false
         accumulator = FrameAccumulator(frameSize: capsFrameLen)
-        log("AUDIO_START sessionID=\(hex16(sessionID))")
-        delegate?.atvvVoiceStarted()
+        let reentrant = keepAlive.onAudioStart(version: protocolVersion,
+                                               sessionID: sessionID,
+                                               codec: selectedCodec,
+                                               micExtendEnabled: micExtendEnabled)
+        log("AUDIO_START sessionID=\(hex16(sessionID))\(reentrant ? " (reentrant)" : "")")
     }
 
     private func handleSyncFrame(_ b: [UInt8]) {
@@ -608,11 +758,9 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private func handleStreamStop() {
         // 实机发现：MIC_CLOSE 会引来遥控器再回一个 0x00，若不加门控会无限乒乓。
         // 只有"流进行中"的第一个 0x00 才算数，其余静默忽略。
-        guard streaming else { return }
-        streaming = false
+        guard keepAlive.streaming else { return }
         log("AUDIO_STOP")
-        delegate?.atvvVoiceStopped()
-        sendMicClose()
+        keepAlive.onAudioStop()
     }
 
     private func sendMicClose() {

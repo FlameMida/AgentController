@@ -292,6 +292,111 @@ enum SelfTest {
         expect(ATVVBridge.parseBatteryLevel(Data([0x64])) == 100, "Battery Level 0x64 → 100%")
         expect(ATVVBridge.parseBatteryLevel(Data([0x00])) == 0, "Battery Level 0x00 → 0%")
         expect(ATVVBridge.parseBatteryLevel(Data()) == nil, "Battery Level 空包忽略")
+
+        // ===== Subproject #2 T05: ATVV MIC_EXTEND 10s 保活、v0.4 防重入、300s 硬上限与 BLE DIS =====
+        do {
+            final class ManualSecClock {
+                private var now = 0
+                private var pending: [(at: Int, work: () -> Void)] = []
+                func schedule(_ sec: Int, _ work: @escaping () -> Void) {
+                    pending.append((now + sec, work))
+                }
+                func advance(_ sec: Int) {
+                    let target = now + sec
+                    while true {
+                        guard let idx = pending.indices.filter({ pending[$0].at <= target })
+                            .min(by: { pending[$0].at < pending[$1].at }) else { break }
+                        let item = pending.remove(at: idx)
+                        now = item.at
+                        item.work()
+                    }
+                    now = target
+                }
+            }
+
+            // 1) v1.0 10s / 20s 保活 + 0x00 立即停表
+            let c1 = ManualSecClock()
+            var cmds1: [[UInt8]] = []
+            var started1 = 0
+            var stopped1 = 0
+            let ka1 = ATVVBridge.KeepAliveController(
+                scheduleAfter: { s, w in c1.schedule(s, w) },
+                sendCommand: { cmds1.append($0) },
+                onVoiceStarted: { started1 += 1 },
+                onVoiceStopped: { stopped1 += 1 }
+            )
+            ka1.onAudioStart(version: 0x0100, sessionID: 0x05, codec: 0x02, micExtendEnabled: true)
+            c1.advance(10)
+            c1.advance(10)
+            let v1ExtendsOK = cmds1 == [[0x0E, 0x05], [0x0E, 0x05]] && started1 == 1 && stopped1 == 0
+            ka1.onAudioStop()
+            let cmdsAfterStop = cmds1.count
+            c1.advance(400) // 停麦后绝不再发保活或触发 300s 上限
+            let v1StopClean = stopped1 == 1 && cmds1.count == cmdsAfterStop && cmds1.last == [0x0D, 0x05]
+
+            // 2) v0.4 10s 保活回退 + 流内二次 0x04 防重入
+            let c2 = ManualSecClock()
+            var cmds2: [[UInt8]] = []
+            var started2 = 0
+            var stopped2 = 0
+            let ka2 = ATVVBridge.KeepAliveController(
+                scheduleAfter: { s, w in c2.schedule(s, w) },
+                sendCommand: { cmds2.append($0) },
+                onVoiceStarted: { started2 += 1 },
+                onVoiceStopped: { stopped2 += 1 }
+            )
+            ka2.onAudioStart(version: 0x0004, sessionID: 0x01, codec: 0x02, micExtendEnabled: true)
+            c2.advance(10)
+            // v0.4 发送 [0x0C, 0x00, 0x02] 后固件回响一次 0x04 AUDIO_START
+            let reentrant = ka2.onAudioStart(version: 0x0004, sessionID: 0x02, codec: 0x02, micExtendEnabled: true)
+            ka2.onAudioStop()
+            let v04OK = cmds2.first == [0x0C, 0x00, 0x02] && reentrant && started2 == 1 && stopped2 == 1
+
+            expect(ATVVBridge.microphoneExtendCommand(version: 0x0100, sessionID: 0x05, codec: 0x02) == [0x0E, 0x05]
+                   && ATVVBridge.microphoneExtendCommand(version: 0x0004, sessionID: 0x05, codec: 0x02) == [0x0C, 0x00, 0x02]
+                   && v1ExtendsOK && v1StopClean && v04OK,
+                   "v1.0 与 v0.4 的 10 秒保活及流内二次 AUDIO_START 防重入",
+                   "cmds1=\(cmds1) s1=\(started1)/\(stopped1) cmds2=\(cmds2) re=\(reentrant) s2=\(started2)/\(stopped2)")
+
+            // 3) 关闭保活开关 + 300s 无条件硬上限停麦 + BLE DIS 解析与融合
+            let c3 = ManualSecClock()
+            var cmds3: [[UInt8]] = []
+            var started3 = 0
+            var stopped3 = 0
+            let ka3 = ATVVBridge.KeepAliveController(
+                scheduleAfter: { s, w in c3.schedule(s, w) },
+                sendCommand: { cmds3.append($0) },
+                onVoiceStarted: { started3 += 1 },
+                onVoiceStopped: { stopped3 += 1 }
+            )
+            ka3.onAudioStart(version: 0x0100, sessionID: 0x09, codec: 0x02, micExtendEnabled: false)
+            c3.advance(60)
+            let zeroBeforeCap = cmds3.isEmpty && stopped3 == 0
+            c3.advance(240) // 总计 300s
+            let cappedAt300 = cmds3 == [[0x0D, 0x09]] && stopped3 == 1 && !ka3.streaming
+
+            let disTrimmed = ATVVBridge.parseDISModelNumber(Data("  GY3LE\0\n ".utf8))
+            let disEmpty = ATVVBridge.parseDISModelNumber(Data("  \0  ".utf8))
+            let hidGeneric = DetectedRemote(model: .generic, vendorID: 0x18D1, productID: 0x9999, productName: "Remote")
+            let fused = AppServices.fuseDetectedRemote(hid: hidGeneric, disModelNumber: disTrimmed)
+
+            let svc = AppServices(options: AppServices.Options())
+            var cfgOff = MappingConfig()
+            cfgOff.settings.micExtendKeepAlive = false
+            svc.applyConfig(cfgOff)
+            let liveOff = svc.bridge.micExtendEnabled == false
+            var cfgOn = MappingConfig()
+            cfgOn.settings.micExtendKeepAlive = true
+            svc.applyConfig(cfgOn)
+            let liveOn = svc.bridge.micExtendEnabled == true
+
+            expect(zeroBeforeCap && cappedAt300
+                   && disTrimmed == "GY3LE" && disEmpty == nil
+                   && fused.model == .gy3le
+                   && liveOff && liveOn,
+                   "关闭保活开关与 300 秒硬上限停麦及缺失 DIS 服务容错",
+                   "zero=\(zeroBeforeCap) cap=\(cappedAt300) dis=\(String(describing: disTrimmed)) fused=\(fused.model) live=\(liveOff)/\(liveOn)")
+        }
     }
 
     private static func runConfig(_ ctx: TestContext) {
