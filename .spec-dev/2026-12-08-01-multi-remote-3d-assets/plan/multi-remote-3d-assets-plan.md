@@ -243,31 +243,31 @@
   - `ATVVBridge.microphoneExtendCommand(version: UInt16, sessionID: UInt16, codec: UInt8) -> [UInt8]`
   - `ATVVBridge.KeepAliveController`（纯调度逻辑，支持 `ManualClock` 确定性测试）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`audio` 与 `config` 套件）新增测试：
   1. 「v1.0 与 v0.4 的 10 秒保活及流内二次 AUDIO_START 防重入」：推进 `ManualClock` 10s/20s 验证 `v1.0` 发 `[0x0E, 0x05]`、`v0.4` 发 `[0x0C, 0x00, 0x02]` 且二次 `0x04` 不重发 `atvvVoiceStarted()`，收到 `0x00` 立即停表。
   2. 「关闭保活开关与 300 秒硬上限停麦及缺失 DIS 服务容错」：`micExtendEnabled == false` 在 10s/60s 零发送、300s 触发 `MIC_CLOSE` + 一次 `atvvVoiceStopped()`；`parseDISModelNumber` 正确裁剪空白并拒绝空包；`AppServices.applyConfig` 实时更新 `bridge.micExtendEnabled` 与 DIS+HID 融合从 `.generic` 升级至 `.gy3le`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   推送触发 `xcode-27` CI `--self-test audio`，确认目标断言失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. `ATVVBridge.swift`：发现服务追加 `0x180A`（可选，缺失绝不断连），读取 `0x2A24` UTF-8 回调 `onModelNumber`；新增 `microphoneExtendCommand` 与基于时钟抽象的 10s 保活 + 300s 安全上限定时器，流内重复 `0x04` 仅刷新 `sessionID`/累加器不重复通知 `atvvVoiceStarted()`。
   2. `AppServices.swift` & `GUIAppDelegate.swift`：缓存 `cachedDISModel` 与 HID 设备融合识别并推给 `AppModel`；`init` 与 `applyConfig` 同步 `bridge.micExtendEnabled = config.settings.micExtendKeepAlive ?? true`。
   3. `GeneralPage.swift`：在既有分组中新增「ATVV 长语音自动保活 (MIC_EXTEND)」开关（零 Emoji）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   本地快检，推送确认 `xcode-27` CI `--self-test audio` / `config` 全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T05): add BLE DIS model probe, ATVV MIC_EXTEND keep-alive with 300s cap, and General toggle"`
 
-红转绿记录：[执行时填写]
+红转绿记录：T05 BLE DIS 与 ATVV MIC_EXTEND 保活 | `xcode-27` Run `47878502804` (`1099d7d`) 2 条 `FAIL [audio]` | `b3cef83` (`xcode-27` Run `47879276753` `test` 全绿)
 
 ---
 
