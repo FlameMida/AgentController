@@ -420,4 +420,7 @@
 
 ## 执行记录
 
-[执行时填写：工作区与分支、偏差、任务外发现、Requirement 对账、界面自查记录、交付方式]
+- **工作区**：`/Users/maverick/mi_remote_control/.worktrees/plan-2026-12-08-01-multi-remote-3d-assets`
+- **分支**：`plan/2026-12-08-01-multi-remote-3d-assets`（基线 `7c0c2af`）
+- **偏差与任务外发现**：暂无
+- **界面自查记录**：待 T08 CI `--snapshot` 完成后逐屏核对填写
