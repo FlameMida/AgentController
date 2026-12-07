@@ -2433,6 +2433,46 @@ enum SelfTest {
             expect(installedRC && rcHasMapping && switchedG9 && rcRestored && g9Installed && uninstalledG9 && g9Restored,
                    "跨遥控器切换时完整卸载旧设备 hidutil 快照并安装新设备规则",
                    "instRC=\(installedRC) rcMap=\(rcHasMapping) swG9=\(switchedG9) rcRest=\(rcRestored) g9Inst=\(g9Installed) unG9=\(uninstalledG9) g9Rest=\(g9Restored)")
+
+            // 终审回归 1（R1-H2）：设备 A --set 失败后切换设备 B，绝不把设备 A 的 savedForeign 串写到设备 B
+            var failSetFor: String? = rcMatch
+            let flakyRunner: KeyRemapper.HidutilRunner = { args, capture in
+                if let mIdx = args.firstIndex(of: "--matching"), mIdx + 1 < args.count,
+                   args.contains("--set"), args[mIdx + 1] == failSetFor {
+                    return (false, "")
+                }
+                return mockRunner(args, capture)
+            }
+            deviceTables[rcMatch] = [foreignRC]
+            deviceTables[g9Match] = [foreignG9]
+            RemoteIdentity.configure(vendorID: 0x2717, productID: 0x32B8)
+            let failedRC = KR.install(runner: flakyRunner)
+            failSetFor = nil
+            let switchedAfterFail = KR.switchDevice(vendorID: 0x18D1, productID: 0x9450, model: .g9n9n, runner: flakyRunner)
+            let g9KeepsOwnForeign = (deviceTables[g9Match]?.contains(where: { $0.src == foreignG9.src && $0.dst == foreignG9.dst }) ?? false)
+                && !(deviceTables[g9Match]?.contains(where: { $0.src == foreignRC.src && $0.dst == foreignRC.dst }) ?? false)
+            _ = KR.uninstall(runner: flakyRunner)
+            let g9CleanAfterFail = deviceTables[g9Match]?.count == 1
+                && deviceTables[g9Match]?[0].src == foreignG9.src
+                && deviceTables[g9Match]?[0].dst == foreignG9.dst
+            expect(!failedRC && switchedAfterFail && g9KeepsOwnForeign && g9CleanAfterFail,
+                   "设备 A 安装失败后切至设备 B 时 savedForeign 按设备隔离不串写",
+                   "failedRC=\(failedRC) sw=\(switchedAfterFail) own=\(g9KeepsOwnForeign) clean=\(g9CleanAfterFail)")
+
+            // 终审回归 2（R1-M6）：启动默认身份为 RC003 时，cleanResidualMapping 仍能清理 G9N9N 异常退出残留
+            RemoteIdentity.configure(vendorID: nil, productID: nil)
+            _ = KR.setModel(.rc003)
+            deviceTables = [
+                rcMatch: [],
+                g9Match: [foreignG9] + KR.expectedMappingPairs(for: .g9n9n),
+            ]
+            let cleanRes = KR.cleanResidualMapping(runner: mockRunner)
+            let g9ResidueCleaned = deviceTables[g9Match]?.count == 1
+                && deviceTables[g9Match]?[0].src == foreignG9.src
+                && deviceTables[g9Match]?[0].dst == foreignG9.dst
+            expect(cleanRes == .cleaned(KR.expectedMappingPairs(for: .g9n9n).count) && g9ResidueCleaned,
+                   "异常退出后 cleanResidualMapping 跨已知型号清理残留并保留第三方映射",
+                   "res=\(cleanRes) g9Count=\(deviceTables[g9Match]?.count ?? -1)")
         }
     }
 
@@ -3188,6 +3228,45 @@ enum SelfTest {
             expect(fallbackOK && onbOK && flashKey == .ok && flash3DOK && snapsOK,
                    "切换至未知第三方设备自动回退矢量图、配对只读强调与实时按键回显及快照清单完备",
                    "fb=\(fallbackOK) onb=\(onbOK) flash=\(String(describing: flashKey)) f3d=\(flash3DOK) snaps=\(snapsOK)")
+        }
+
+        // ===== 终审回归测试（R1-H3 / R2-H2 / R2-M7） =====
+        do {
+            let tmpCfg = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-review-nonatvv-\(ProcessInfo.processInfo.processIdentifier).json")
+            defer { try? FileManager.default.removeItem(at: tmpCfg) }
+            let (nonATVVGenericOK) = MainActor.assumeIsolated { () -> Bool in
+                let am = AppModel(configURL: tmpCfg)
+                // BLE ATVV 未连接（connected == false），接入不含 ATVV 的普通第三方 HID 遥控器
+                am.noteConnection(false, name: nil)
+                am.noteDetectedRemote(DetectedRemote(model: .generic, vendorID: 0x046D, productID: 0xC52B, productName: "USB Remote"))
+                return am.displayRemoteModel == .generic
+            }
+            expect(nonATVVGenericOK,
+                   "不含 ATVV 的未知第三方 HID 遥控器接入后立即回退通用矢量模型",
+                   "ok=\(nonATVVGenericOK)")
+
+            let ctrl = Remote3DController()
+            _ = ctrl.load(model: .rc003)
+            let items = RemoteStageView.buildCalloutItems(model: .rc003, config: defaultConfig(), profile: "global", layer: .base)
+            ctrl.updateAnnotations(items: items, selected: .ok, dark: false, showAll: true)
+            let shownBefore = ctrl.scene.rootNode.childNode(withName: "CoplanarAnnotationPlane", recursively: true).map { !$0.isHidden } ?? false
+            ctrl.updateAnnotations(items: [], selected: .ok, dark: false, showAll: false)
+            ctrl.updateBackfaceOpacity()
+            let annoAfter = ctrl.scene.rootNode.childNode(withName: "CoplanarAnnotationPlane", recursively: true)
+            let stayedHidden = (annoAfter == nil) || (annoAfter?.isHidden == true)
+            expect(shownBefore && stayedHidden,
+                   "窄态关闭共面标注后渲染帧 updateBackfaceOpacity 不得使其重新显形",
+                   "shownBefore=\(shownBefore) stayedHidden=\(stayedHidden)")
+
+            ctrl.setCameraPreset(.front, animated: false)
+            let cam = ctrl.scene.rootNode.childNodes.first { $0.camera != nil }
+            let yBefore = cam?.position.y ?? 0
+            ctrl.orbitBy(deltaX: 0, deltaY: 24)
+            let yAfter = cam?.position.y ?? 0
+            expect(yAfter < yBefore - 1.0,
+                   "3D 垂直向上拖拽遵循 AppKit 坐标系方向（正面向上抬转）",
+                   "yBefore=\(yBefore) yAfter=\(yAfter)")
         }
     }
 }
