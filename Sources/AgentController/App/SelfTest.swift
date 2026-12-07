@@ -2257,5 +2257,115 @@ enum SelfTest {
                    "DisplayBounds 多屏并集与跨屏光标夹紧不截断到主屏",
                    "union=\(union) inLeft=\(inLeft) outLeft=\(outLeft)")
         }
+
+        // ===== T08: Secure Input 四处非抢焦 Tips 与零 Emoji 校验 =====
+        do {
+            let baseBadge = SecureInputTips.badgeText(
+                secureInput: true, connected: true, suspended: false,
+                activeLayer: 0, frontAppName: "Ghostty",
+                mouseModeActive: false, voiceActive: false
+            )
+            expect(baseBadge == "安全输入 · 方向/OK原生 · 功能键与TV层可执行宏",
+                   "Secure Input 层 0 胶囊文案精确匹配",
+                   "actual=\(String(describing: baseBadge))")
+
+            let l2Badge = SecureInputTips.badgeText(
+                secureInput: true, connected: true, suspended: false,
+                activeLayer: 2, frontAppName: "Ghostty",
+                mouseModeActive: false, voiceActive: false
+            )
+            expect(l2Badge == "安全输入 · App 控制 · Ghostty",
+                   "Secure Input 层 2 胶囊文案精确匹配",
+                   "actual=\(String(describing: l2Badge))")
+
+            let clearedBadge = SecureInputTips.badgeText(
+                secureInput: false, connected: true, suspended: false,
+                activeLayer: 0, frontAppName: "Ghostty",
+                mouseModeActive: false, voiceActive: false
+            )
+            let pausedBadge = SecureInputTips.badgeText(
+                secureInput: true, connected: true, suspended: true,
+                activeLayer: 0, frontAppName: "Ghostty",
+                mouseModeActive: false, voiceActive: false
+            )
+            let discBadge = SecureInputTips.badgeText(
+                secureInput: true, connected: false, suspended: false,
+                activeLayer: 0, frontAppName: "Ghostty",
+                mouseModeActive: false, voiceActive: false
+            )
+            expect(clearedBadge == nil && pausedBadge == nil && discBadge == nil,
+                   "退出安全输入、暂停或未连接时胶囊自动收起")
+
+            let statusOn = SecureInputTips.statusParts(
+                connected: true, suspended: false, secureInput: true,
+                activeLayer: 0, frontAppName: "Ghostty",
+                mouseModeActive: false, voiceActive: false
+            ).joined(separator: " · ")
+            let statusOff = SecureInputTips.statusParts(
+                connected: true, suspended: false, secureInput: false,
+                activeLayer: 0, frontAppName: "Ghostty",
+                mouseModeActive: false, voiceActive: false
+            ).joined(separator: " · ")
+            expect(statusOn == "已连接 · 安全输入（支持宏）" && statusOff == "已连接 · 空闲",
+                   "菜单栏状态行在安全输入进入与退出时精确切换",
+                   "on=\(statusOn) off=\(statusOff)")
+
+            expect(HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: true) == true
+                   && HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: false) == false,
+                   "HintBarCatalog.visible 在安全输入基础态为 true、退出后为 false")
+
+            var cfg = defaultConfig()
+            cfg.profiles["global"]?["menu"]?.tap = .macro(steps: [.text("sudo\n")])
+            let hintsOn = SecureInputTips.hintBarItems(
+                secureInput: true, connected: true, suspended: false,
+                config: cfg, profile: "global"
+            )
+            let hintsOff = SecureInputTips.hintBarItems(
+                secureInput: false, connected: true, suspended: false,
+                config: cfg, profile: "global"
+            )
+            let hasNative = hintsOn.contains { $0.text.contains("原生") }
+            let hasFuncMacro = hintsOn.contains { $0.keys.contains(.menu) }
+            let hasTV = hintsOn.contains { $0.keys.contains(.tv) }
+            expect(hasNative && hasFuncMacro && hasTV && hintsOff.isEmpty,
+                   "Secure Input 屏底提示条包含原生键、功能键宏摘要与 TV 入口，退出后为空",
+                   "count=\(hintsOn.count) native=\(hasNative) func=\(hasFuncMacro) tv=\(hasTV)")
+
+            let issueOn = StatusIssue.current(degraded: false, missingPermission: nil,
+                                              connected: true, suspended: false, secureInput: true)
+            let issuePausedWins = StatusIssue.current(degraded: false, missingPermission: nil,
+                                                      connected: true, suspended: true, secureInput: true)
+            expect(issueOn == .secureInput
+                   && issuePausedWins == .paused
+                   && StatusIssue.secureInput.bannerKind == .info
+                   && StatusIssue.secureInput.bannerSymbol == "lock.shield"
+                   && !StatusIssue.secureInput.bannerTitle.isEmpty
+                   && !StatusIssue.secureInput.bannerDetail.isEmpty
+                   && StatusIssue.sidebarRow(.secureInput) == nil,
+                   "StatusIssue.secureInput 为 info/lock.shield/不占侧栏且优先级低于暂停",
+                   "on=\(String(describing: issueOn)) sym=\(StatusIssue.secureInput.bannerSymbol)")
+
+            // 严格零 Emoji（含鼠标模式与录音中胶囊文案）
+            let mouseBadge = SecureInputTips.badgeText(
+                secureInput: false, connected: true, suspended: false,
+                activeLayer: 0, frontAppName: nil,
+                mouseModeActive: true, voiceActive: false
+            )
+            let voiceBadge = SecureInputTips.badgeText(
+                secureInput: false, connected: true, suspended: false,
+                activeLayer: 0, frontAppName: nil,
+                mouseModeActive: false, voiceActive: true
+            )
+            let allTexts: [String] = [
+                baseBadge, l2Badge, mouseBadge, voiceBadge, statusOn, statusOff,
+                StatusIssue.secureInput.bannerTitle, StatusIssue.secureInput.bannerDetail,
+            ].compactMap { $0 } + hintsOn.map(\.text)
+            expect(mouseBadge == "鼠标模式" && voiceBadge == "录音中"
+                   && allTexts.allSatisfy { !SecureInputTips.containsEmoji($0) }
+                   && SecureInputTips.containsEmoji("\u{1F5B1} 鼠标模式")
+                   && SecureInputTips.containsEmoji("\u{1F399} 录音中"),
+                   "所有安全输入与模式胶囊文案严格零 Emoji",
+                   "mouse=\(String(describing: mouseBadge)) voice=\(String(describing: voiceBadge))")
+        }
     }
 }

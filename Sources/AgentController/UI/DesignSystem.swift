@@ -326,19 +326,23 @@ struct StatusBanner: View {
     let title: String
     /// 可选补充说明：与标题同行显示，标题加粗、说明常规字重（「标题 · 说明」）。
     let detail: String?
+    /// 可选自定义 SF Symbol 覆盖默认图标（如 Secure Input 使用 `lock.shield`）。
+    let customSymbol: String?
     let actionTitle: String?
     let action: (() -> Void)?
 
-    init(kind: Kind, title: String, detail: String? = nil,
+    init(kind: Kind, title: String, detail: String? = nil, symbol: String? = nil,
          actionTitle: String? = nil, action: (() -> Void)? = nil) {
         self.kind = kind
         self.title = title
         self.detail = detail
+        self.customSymbol = symbol
         self.actionTitle = actionTitle
         self.action = action
     }
 
     private var symbol: String {
+        if let customSymbol, !customSymbol.isEmpty { return customSymbol }
         switch kind {
         case .warning: return "exclamationmark.triangle"
         case .error:   return "xmark.octagon"

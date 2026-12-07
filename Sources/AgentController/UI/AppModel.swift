@@ -264,6 +264,8 @@ final class AppModel: ObservableObject {
     @Published var levelBars: [Float] = Array(repeating: 0, count: 12)
     /// 暂停遥控（镜像 services.isRemoteSuspended，供菜单栏面板响应式显示）
     @Published var remoteSuspended = false
+    /// 系统 Secure Input 是否激活（密码框 / 终端 sudo 等安全输入保护态）
+    @Published var secureInputActive = false
     /// 设置窗侧栏是否收起（不持久化）
     @Published var sidebarHidden = false
     /// 最近一次按下的遥控键（「按下即亮」回显），nil=无
@@ -490,13 +492,19 @@ final class AppModel: ObservableObject {
         if remoteSuspended != on { remoteSuspended = on }
     }
 
+    /// TapEngine 轮询回推的 Secure Input 激活态（主线程）。
+    func noteSecureInput(_ active: Bool) {
+        if secureInputActive != active { secureInputActive = active }
+    }
+
     /// 按键服务未运行时暂停开关置灰（快照模式无 services，按可用处理）。
     var canSuspendRemote: Bool { services.map { $0.canSuspendRemote } ?? true }
 
-    /// 面板出现时同步一次真实暂停态。
+    /// 面板出现时同步一次真实暂停态与 Secure Input 状态。
     func syncRemoteSuspended() {
         guard let services else { return }   // 快照模式由 SnapshotRunner 直接摆状态
         noteRemoteSuspended(services.isRemoteSuspended)
+        noteSecureInput(services.isSecureInputActive)
     }
 
     func runHealthRepair() -> String {

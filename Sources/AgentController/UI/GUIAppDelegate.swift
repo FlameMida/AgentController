@@ -223,7 +223,10 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let healthConnection = services.voiceApp.onConnection
         services.voiceApp.onConnection = { [weak self] ok, name in
             healthConnection?(ok, name)
-            DispatchQueue.main.async { self?.model.noteConnection(ok, name: name) }
+            DispatchQueue.main.async {
+                self?.model.noteConnection(ok, name: name)
+                self?.overlayCenter?.noteSecureInput(self?.model.secureInputActive ?? false)
+            }
         }
         services.voiceApp.onVoiceActive = { [weak self] active in
             DispatchQueue.main.async { self?.model.noteVoice(active) }
@@ -242,7 +245,16 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         services.onRemoteSuspendChanged = { [weak self] suspended in
-            DispatchQueue.main.async { self?.model.noteRemoteSuspended(suspended) }
+            DispatchQueue.main.async {
+                self?.model.noteRemoteSuspended(suspended)
+                self?.overlayCenter?.noteSecureInput(self?.model.secureInputActive ?? false)
+            }
+        }
+        services.onSecureInputChanged = { [weak self] active in
+            DispatchQueue.main.async {
+                self?.model.noteSecureInput(active)
+                self?.overlayCenter?.noteSecureInput(active)
+            }
         }
         // show_ui 事件（第二实例经 events.sock 请求弹设置窗口）：start() 里会重设 onEvent，
         // 延后一拍再包一层，拦截 show_ui、其余事件照旧走通知。

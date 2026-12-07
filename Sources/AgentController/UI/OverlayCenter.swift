@@ -264,14 +264,8 @@ final class OverlayCenter {
             closing?.orderOut(nil)
         }
         quickLook.setVisible(false, bundleID: nil, appName: nil)
-        // 若仍处于某个层，提示条回落为该层键表；否则收起
-        if let model, model.activeLayer != 0 {
-            showHintBar(HintBarCatalog.hints(forLayer: model.activeLayer,
-                                             config: model.config,
-                                             profile: frontApp?.bundleIdentifier ?? "global"))
-        } else {
-            hideHintBar()
-        }
+        // 若仍处于某个层或安全输入保护态，提示条回落对应键表；否则收起
+        refreshIdleHintBar()
     }
 
     /// 逃生键（长按菜单 1.5s）触发：关闭所有浮层与 HUD。层态由引擎自清，
@@ -558,15 +552,8 @@ final class OverlayCenter {
     /// 层变化钩子（GUIAppDelegate 接线）。进层 2 → 弹角落 HUD 列出当前 App 模式键位；
     /// 回层 0 或进入其他层 → 收起。音效由 AppModel.noteLayer（可选提示音）负责。
     func noteLayer(_ layer: Int) {
-        // 按键提示条：层激活时显示该层键表（浮层打开期间由浮层键表接管，不在此覆盖）
-        if active == nil {
-            if HintBarCatalog.visible(overlayActive: false, layer: layer), let model {
-                showHintBar(HintBarCatalog.hints(forLayer: layer, config: model.config,
-                                                 profile: frontApp?.bundleIdentifier ?? "global"))
-            } else {
-                hideHintBar()
-            }
-        }
+        // 按键提示条：层激活或安全输入时显示对应键表（浮层打开期间由浮层键表接管，不在此覆盖）
+        refreshIdleHintBar(overrideLayer: layer)
         guard layer == 2 else {
             hudPanel?.orderOut(nil)
             return
@@ -613,6 +600,44 @@ final class OverlayCenter {
         }
         rows.append(("TV", "退出控制模式"))
         return rows
+    }
+
+    /// Secure Input 状态变化钩子（GUIAppDelegate 接线）：进入安全输入且无浮层时展示非抢焦屏底提示条，
+    /// 退出（或暂停/断开）时自动收起不残留。
+    func noteSecureInput(_ active: Bool) {
+        refreshIdleHintBar(overrideSecureInput: active)
+    }
+
+    private func refreshIdleHintBar(overrideLayer: Int? = nil, overrideSecureInput: Bool? = nil) {
+        guard active == nil else { return }
+        guard let model else {
+            hideHintBar()
+            return
+        }
+        let layer = overrideLayer ?? model.activeLayer
+        let profile = frontApp?.bundleIdentifier ?? "global"
+        if layer != 0 {
+            if HintBarCatalog.visible(overlayActive: false, layer: layer) {
+                showHintBar(HintBarCatalog.hints(forLayer: layer, config: model.config, profile: profile))
+            } else {
+                hideHintBar()
+            }
+            return
+        }
+        let secureActive = (overrideSecureInput ?? model.secureInputActive)
+            && model.connected && !model.remoteSuspended
+        if HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: secureActive) {
+            let items = SecureInputTips.hintBarItems(
+                secureInput: secureActive,
+                connected: model.connected,
+                suspended: model.remoteSuspended,
+                config: model.config,
+                profile: profile
+            )
+            showHintBar(items)
+        } else {
+            hideHintBar()
+        }
     }
 
     // MARK: 按键提示条面板（屏底半透明横条，可点穿；通用页可关，默认开）
@@ -703,10 +728,9 @@ enum HintBarCatalog {
         }
     }
 
-    /// 提示条出现时机（规格：模式或浮层激活时）。基础态（层 0、无浮层）一律不显示，
-    /// 前台 App 切换不是出现理由。
-    static func visible(overlayActive: Bool, layer: Int) -> Bool {
-        overlayActive || layer != 0
+    /// 提示条出现时机（规格：模式、浮层或 Secure Input 安全输入保护态激活时）。
+    static func visible(overlayActive: Bool, layer: Int, secureInput: Bool = false) -> Bool {
+        overlayActive || layer != 0 || secureInput
     }
 
     /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示），数据与 HUD 同源。

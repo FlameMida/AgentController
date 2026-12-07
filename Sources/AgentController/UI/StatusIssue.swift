@@ -1,20 +1,23 @@
 import SwiftUI
 import AppKit
 
-/// 设置窗当前最需要处理的一个问题。优先级：通道故障 > 缺权限 > 未连接 > 已暂停。
+/// 设置窗当前最需要处理的一个问题。优先级：通道故障 > 缺权限 > 未连接 > 已暂停 > 安全输入。
 /// 侧栏问题行与四页横幅共用同一判定，保证两处说的是同一件事。
 enum StatusIssue: Equatable {
     case degraded
     case permission(String)
     case disconnected
     case paused
+    case secureInput
 
     static func current(degraded: Bool, missingPermission: String?,
-                        connected: Bool, suspended: Bool) -> StatusIssue? {
+                        connected: Bool, suspended: Bool,
+                        secureInput: Bool = false) -> StatusIssue? {
         if degraded { return .degraded }
         if let missingPermission { return .permission(missingPermission) }
         if !connected { return .disconnected }
         if suspended { return .paused }
+        if secureInput { return .secureInput }
         return nil
     }
 
@@ -37,9 +40,9 @@ enum StatusIssue: Equatable {
         }
     }
 
-    /// 侧栏问题行：已暂停不占侧栏（菜单栏与横幅已说明）。
+    /// 侧栏问题行：已暂停与安全输入不占侧栏（菜单栏与顶部横幅已说明）。
     static func sidebarRow(_ issue: StatusIssue?) -> StatusIssue? {
-        guard let issue, issue != .paused else { return nil }
+        guard let issue, issue != .paused, issue != .secureInput else { return nil }
         return issue
     }
 
@@ -49,6 +52,7 @@ enum StatusIssue: Equatable {
         case .degraded:             return "按键通道异常"
         case .disconnected:         return "遥控器未连接"
         case .paused:               return "遥控已暂停"
+        case .secureInput:          return "安全输入"
         }
     }
 
@@ -57,7 +61,7 @@ enum StatusIssue: Equatable {
         case .permission:   return "修复"
         case .degraded:     return "体检"
         case .disconnected: return "配对"
-        case .paused:       return ""
+        case .paused, .secureInput: return ""
         }
     }
 
@@ -67,6 +71,7 @@ enum StatusIssue: Equatable {
         case .degraded:     return "xmark.octagon"
         case .disconnected: return "antenna.radiowaves.left.and.right.slash"
         case .paused:       return "pause.circle"
+        case .secureInput:  return "lock.shield"
         }
     }
 
@@ -90,6 +95,7 @@ enum StatusIssue: Equatable {
         case .degraded:             return "按键通道异常"
         case .disconnected:         return "遥控器未连接"
         case .paused:               return "遥控已暂停"
+        case .secureInput:          return "安全输入保护中"
         }
     }
 
@@ -99,6 +105,7 @@ enum StatusIssue: Equatable {
         case .degraded:     return "事件注入通道失效，映射暂不生效。"
         case .disconnected: return "可以继续编辑映射，连上后即时生效。长按「主页 + 返回」进入配对。"
         case .paused:       return "按键与手势暂不生效，真实键盘不受影响。"
+        case .secureInput:  return "方向/OK/音量维持系统原生，功能键与 TV 控制层可执行宏，退出密码框后自动恢复。"
         }
     }
 
@@ -107,7 +114,7 @@ enum StatusIssue: Equatable {
         case .permission:   return "一键体检与修复"
         case .degraded:     return "打开体检"
         case .disconnected: return "配对引导"
-        case .paused:       return nil
+        case .paused, .secureInput: return nil
         }
     }
 
@@ -115,7 +122,16 @@ enum StatusIssue: Equatable {
         switch self {
         case .degraded:                   return .error
         case .permission, .disconnected:  return .warning
-        case .paused:                     return .info
+        case .paused, .secureInput:       return .info
+        }
+    }
+
+    var bannerSymbol: String {
+        switch self {
+        case .degraded:                  return "xmark.octagon"
+        case .permission, .disconnected: return "exclamationmark.triangle"
+        case .paused:                    return "info.circle"
+        case .secureInput:               return "lock.shield"
         }
     }
 
@@ -203,6 +219,7 @@ struct PageStatusBanner: View {
             StatusBanner(kind: issue.bannerKind,
                          title: issue.bannerTitle,
                          detail: issue.bannerDetail,
+                         symbol: issue.bannerSymbol,
                          actionTitle: issue.bannerAction,
                          action: { statusFix(issue) })
         }

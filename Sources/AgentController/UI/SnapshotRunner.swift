@@ -16,6 +16,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
     private var assembly: SettingsWindowAssembly?
     private var backdrop: NSWindow?
     private var statusController: StatusItemController?
+    private var badgeController: FloatingBadgeController?
     private var overlayCenter: OverlayCenter?
     private var logLines: [String] = []
 
@@ -42,7 +43,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         Prefs.registerDefaults()
 
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("miremote-snapshot-\(getpid())")
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("agentcontroller-snapshot-\(getpid())")
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         model = AppModel(configURL: tmp.appendingPathComponent("config.json"), services: nil)
         nav = SettingsNav()
@@ -52,6 +53,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
 
         showBackdrop()
         statusController = StatusItemController(model: model)
+        badgeController = FloatingBadgeController(model: model)
         overlayCenter = OverlayCenter(model: model, services: nil)
         NSApp.activate(ignoringOtherApps: true)
         note("glassAvailable=\(GlassSurface.glassAvailable) reduceTransparency=\(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) screen=\(NSScreen.main?.frame ?? .zero)")
@@ -66,6 +68,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         model.batteryPercent = battery
         model.degraded = false
         model.remoteSuspended = false
+        model.secureInputActive = false
         model.activeLayer = 0
         permissions.setSnapshotMissing(nil)
     }
@@ -155,6 +158,13 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         win("mapping-paused-light") { [self] in
             setConnected(); model.remoteSuspended = true
         }
+        for dark in [false, true] {
+            win("mapping-secure-input-\(dark ? "dark" : "light")", delay: 1.4) { [self] in
+                closeSheets(); setTheme(dark: dark); setConnected()
+                model.secureInputActive = true
+                openSettings(page: .mapping)
+            }
+        }
         win("profiles-layer-light") { [self] in
             setConnected(); model.activeLayer = 2; nav.page = .profile
         }
@@ -212,6 +222,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             ("degraded", { [self] in setConnected(); model.degraded = true }),
             ("battery-low", { [self] in setConnected(battery: 12) }),
             ("layer", { [self] in setConnected(); model.activeLayer = 2 }),
+            ("secure-input", { [self] in setConnected(); model.secureInputActive = true }),
         ]
         for dark in [false, true] {
             for (state, apply) in panelStates where !dark || state == "connected" || state == "layer" {
@@ -264,6 +275,22 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
                     overlayCenter?.noteLayer(0)
                 }))
             }
+        }
+        // Secure Input 桌面非抢焦双提示（活跃屏右下角点穿胶囊 + 屏底提示条，浅/深双色）
+        for dark in [false, true] {
+            steps.append(Step(name: "secure-input-tips-\(dark ? "dark" : "light")", delay: 1.4, setup: { [self] in
+                closeSheets(); setTheme(dark: dark); setConnected()
+                assembly?.window.orderOut(nil)
+                model.secureInputActive = true
+                badgeController?.refresh()
+                overlayCenter?.noteSecureInput(true)
+            }, capture: {
+                NSScreen.main?.frame
+            }, teardown: { [self] in
+                model.secureInputActive = false
+                badgeController?.refresh()
+                overlayCenter?.noteSecureInput(false)
+            }))
         }
         return steps
     }

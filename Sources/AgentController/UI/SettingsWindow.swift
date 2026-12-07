@@ -468,7 +468,8 @@ private struct SettingsStatusEnvironment: ViewModifier {
             .environment(\.statusIssue, StatusIssue.current(degraded: model.degraded,
                                                              missingPermission: permissions.missing,
                                                              connected: model.connected,
-                                                             suspended: model.remoteSuspended))
+                                                             suspended: model.remoteSuspended,
+                                                             secureInput: model.secureInputActive))
             .environment(\.statusFix, { issue in
                 switch issue {
                 case .degraded, .permission:
@@ -476,7 +477,7 @@ private struct SettingsStatusEnvironment: ViewModifier {
                 case .disconnected:
                     nav.onboardingStep = 2
                     nav.showOnboarding = true
-                case .paused:
+                case .paused, .secureInput:
                     break
                 }
             })

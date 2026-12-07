@@ -100,6 +100,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func tooltipText() -> String {
         var parts: [String] = ["AgentController"]
         if model.degraded { parts.append("故障：按键通道异常，打开体检修复") }
+        if model.connected && !model.remoteSuspended && model.secureInputActive {
+            parts.append("安全输入（支持宏）")
+        }
         if model.voiceActive { parts.append("录音中") }
         if model.mouseModeActive { parts.append("鼠标模式") }
         if model.activeLayer != 0 {
@@ -465,20 +468,15 @@ struct StatusPanelView: View {
     }
 
     private var statusParts: [String] {
-        // 拼接结果与原文案逐字相同：「未连接 · 长按 主页+返回 配对」「已连接 · 已暂停遥控」
-        if !model.connected { return ["未连接", "长按 主页+返回 配对"] }
-        if model.remoteSuspended { return ["已连接", "已暂停遥控"] }
-        var parts = ["已连接"]
-        if model.activeLayer != 0 {
-            parts.append(layerBadgeText(model.activeLayer, frontAppName: model.frontAppNameForBadge))
-        } else if model.mouseModeActive {
-            parts.append("鼠标模式")
-        } else if model.voiceActive {
-            parts.append("录音中")
-        } else {
-            parts.append("空闲")
-        }
-        return parts
+        SecureInputTips.statusParts(
+            connected: model.connected,
+            suspended: model.remoteSuspended,
+            secureInput: model.secureInputActive,
+            activeLayer: model.activeLayer,
+            frontAppName: model.frontAppNameForBadge,
+            mouseModeActive: model.mouseModeActive,
+            voiceActive: model.voiceActive
+        )
     }
 }
 
@@ -702,33 +700,45 @@ final class FloatingBadgeController {
         }
     }
 
-    /// 模式态（层/鼠标/语音）常驻显示语义名（P3/P9：屏幕角落胶囊是模式可见性的主渠道，
-    /// 不再只做菜单栏图标关闭后的兜底——20px 小图标瞟一眼分不清在哪个模式）。
-    private func refresh() {
+    /// 模式态（安全输入/层/鼠标/语音）常驻显示语义名（纯文字 + SF Symbol，严格零 Emoji）。
+    func refresh() {
         // 闪现期间不被常规状态刷新覆盖
         if let until = flashUntil, Date() < until { return }
-        var texts: [String] = []
-        if model.activeLayer != 0 {
-            texts.append(layerBadgeText(model.activeLayer, frontAppName: model.frontAppNameForBadge))
-        }
-        if model.mouseModeActive { texts.append("🖱 鼠标模式") }
-        if model.voiceActive { texts.append("🎙 录音中") }
-        if !texts.isEmpty {
-            show(text: texts.joined(separator: " · "))
+        if let text = SecureInputTips.badgeText(
+            secureInput: model.secureInputActive,
+            connected: model.connected,
+            suspended: model.remoteSuspended,
+            activeLayer: model.activeLayer,
+            frontAppName: model.frontAppNameForBadge,
+            mouseModeActive: model.mouseModeActive,
+            voiceActive: model.voiceActive
+        ) {
+            let symbol = (model.secureInputActive && model.connected && !model.remoteSuspended)
+                ? "lock.shield" : nil
+            show(text: text, symbol: symbol)
         } else {
             hide()
         }
     }
 
-    private func show(text: String) {
+    private func show(text: String, symbol: String? = nil) {
         let content = NSHostingView(rootView:
-            Text(text)
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .glassSurface(.overlay, in: Capsule())
-                .overlay(Capsule().stroke(Color(nsColor: .separatorColor), lineWidth: 1))
+            HStack(spacing: 6) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+                Text(text)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .noWrap()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .glassSurface(.overlay, in: Capsule())
+            .overlay(Capsule().stroke(Color(nsColor: .separatorColor), lineWidth: 1))
         )
         content.frame.size = content.fittingSize
 
@@ -749,7 +759,10 @@ final class FloatingBadgeController {
         let size = content.fittingSize
         if let screen = ActiveScreen.current() {
             let f = screen.visibleFrame
-            panel.setFrame(NSRect(x: f.maxX - size.width - 24, y: f.minY + 24,
+            let hintBarVisible = model.showHintBar && (model.activeLayer != 0
+                || (model.secureInputActive && model.connected && !model.remoteSuspended))
+            let bottomOffset: CGFloat = hintBarVisible ? 68 : 24
+            panel.setFrame(NSRect(x: f.maxX - size.width - 24, y: f.minY + bottomOffset,
                                   width: size.width, height: size.height), display: true)
         }
         // 进入模式：淡入（已在前台则只换内容不重播动画）
