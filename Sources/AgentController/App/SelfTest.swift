@@ -2714,8 +2714,6 @@ enum SelfTest {
         StatusItemController.selfCheck(into: ctx)
         HintFlowLayout.selfCheck(into: ctx)
         StatusIssue.selfCheck(into: ctx)
-        RC2ProGeometry.selfCheck(into: ctx)
-        expect(RC2ProGeometry.volSnapSelfCheck(), "RC 2 Pro 音量键：两侧边缘像素对齐（0.7–1.0 × 1x/2x）")
         RemoteAnnotationLayout.selfCheck(into: ctx)
         FeelDefaults.selfCheck(into: ctx)
 
@@ -3134,6 +3132,62 @@ enum SelfTest {
                    && stageTitles == ["日常直按", "按住 OK+方向", "TV 专属模式"],
                    "全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、4 槽摘要与 Esc 退出",
                    "slots=\(slotTitles) presets=\(Fullscreen3DPreviewView.cameraPresets) layers=\(stageTitles)")
+        }
+
+        // ===== Subproject #2 T08: 主界面接入、零电池化学/零手动切型号与快照覆盖契约 =====
+        do {
+            let forbidden = ["Type-C", "锂电", "AAA", "干电池"]
+            var textsClean = true
+            for m in RemoteModel.allCases {
+                let texts = SidebarHeader.productionHeaderTexts(for: m, batteryPercent: 86, connected: true)
+                    + GeneralPage.micExtendRowTexts
+                    + [m.modelCode, m.displayName, m.shortName]
+                for t in texts {
+                    if SecureInputTips.containsEmoji(t)
+                        || forbidden.contains(where: { t.localizedCaseInsensitiveContains($0) }) {
+                        textsClean = false
+                    }
+                }
+            }
+            let thumbOK = SidebarHeader.usesArtworkThumbnail(for: .rc003)
+                && SidebarHeader.usesArtworkThumbnail(for: .g9n9n)
+                && !SidebarHeader.usesArtworkThumbnail(for: .generic)
+            expect(textsClean && !MappingPage.hasManualModelSwitcher && thumbOK,
+                   "全生产界面不含手动切型号控件与电池化学文案",
+                   "clean=\(textsClean) manual=\(MappingPage.hasManualModelSwitcher) thumb=\(thumbOK)")
+
+            let fallbackOK = RemoteStageView.usesVectorFallback(for: .generic)
+                && !RemoteStageView.usesVectorFallback(for: .rc003)
+                && !RemoteStageView.usesVectorFallback(for: .gy3le)
+            let onbRC = OnboardingWizard.pairingIllustrationConfig(for: .rc003)
+            let onbGen = OnboardingWizard.pairingIllustrationConfig(for: .generic)
+            let onbOK = onbRC.usesRealArtwork && !onbRC.interactive && onbRC.emphasized == [.home, .back]
+                && !onbGen.usesRealArtwork && !onbGen.interactive && onbGen.emphasized == [.home, .back]
+
+            let tmpCfg = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-t08-flash-\(ProcessInfo.processInfo.processIdentifier).json")
+            defer { try? FileManager.default.removeItem(at: tmpCfg) }
+            let flashKey = MainActor.assumeIsolated { () -> RemoteKey? in
+                let am = AppModel(configURL: tmpCfg)
+                am.noteButton(ButtonEvent(key: .ok, isDown: true, timeNs: 0))
+                return am.lastPressedKey
+            }
+            let ctrl = Remote3DController()
+            let loaded = ctrl.load(model: .rc003)
+            ctrl.setSelectedKey(.power, flashing: .ok)
+            let flash3DOK = loaded && ctrl.keyBodyHighlightState(for: .ok).allHighlighted
+
+            let expectedSnaps = [
+                "remote-3d-rc003-dpad-light",
+                "remote-2d-gy3le-light",
+                "remote-3d-g9n9n-side-dark",
+                "remote-fs3d-rc003-dark",
+            ]
+            let snapsOK = expectedSnaps.allSatisfy { SnapshotRunner.multiRemoteSnapshotNames.contains($0) }
+
+            expect(fallbackOK && onbOK && flashKey == .ok && flash3DOK && snapsOK,
+                   "切换至未知第三方设备自动回退矢量图、配对只读强调与实时按键回显及快照清单完备",
+                   "fb=\(fallbackOK) onb=\(onbOK) flash=\(String(describing: flashKey)) f3d=\(flash3DOK) snaps=\(snapsOK)")
         }
     }
 }

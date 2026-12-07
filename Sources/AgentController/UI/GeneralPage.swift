@@ -2,6 +2,10 @@ import SwiftUI
 
 @MainActor
 struct GeneralPage: View {
+    nonisolated static let micExtendRowTexts: [String] = [
+        "ATVV 长语音自动保活 (MIC_EXTEND)",
+        "每 10 秒向遥控器续期，避免 15–30 秒断麦；单次最长 5 分钟自动停麦",
+    ]
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var nav: SettingsNav
     var onShowOnboarding: () -> Void

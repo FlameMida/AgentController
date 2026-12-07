@@ -22,6 +22,10 @@ final class SettingsNav: ObservableObject {
     @Published var mappingLayerExpanded = false
     @Published var generalAdvancedExpanded = false
     @Published var generalUninstallExpanded = false
+    /// 3D / 静态平面 / 侧键舞台状态与全屏 3D 预览叠层状态
+    @Published var remoteViewMode: RemoteViewMode = .threeD
+    @Published var remoteAnnotationLayer: AnnotationLayer = .base
+    @Published var showFullscreen3D = false
 }
 
 /// 设置窗尺寸常量（定稿原型：窗 1120×700；侧栏 216 / 窄窗 176，玻璃开启时另加左右各 8 的外边距）。
@@ -211,14 +215,20 @@ final class SettingsSplitViewController: NSSplitViewController {
     }
 }
 
-/// 窗口内容根：玻璃开启时垫一层半透明窗底，分栏控制器作为子控制器铺满。
+/// 窗口内容根：玻璃开启时垫一层半透明窗底，分栏控制器作为子控制器铺满，支持全视口全屏 3D 预览叠层。
 @MainActor
 final class SettingsContainerViewController: NSViewController {
     let split: SettingsSplitViewController
+    private let model: AppModel
+    private let nav: SettingsNav
     private let translucent: Bool
+    private var fullscreenOverlayView: NSView?
+    private var cancellables: Set<AnyCancellable> = []
 
-    init(split: SettingsSplitViewController, translucent: Bool) {
+    init(split: SettingsSplitViewController, model: AppModel, nav: SettingsNav, translucent: Bool) {
         self.split = split
+        self.model = model
+        self.nav = nav
         self.translucent = translucent
         super.init(nibName: nil, bundle: nil)
     }
@@ -243,6 +253,39 @@ final class SettingsContainerViewController: NSViewController {
             v.topAnchor.constraint(equalTo: view.topAnchor),
             v.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+
+        nav.$showFullscreen3D
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] show in
+                self?.syncFullscreen3DOverlay(show)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func syncFullscreen3DOverlay(_ show: Bool) {
+        if show {
+            guard fullscreenOverlayView == nil else { return }
+            let navRef = nav
+            let root = Fullscreen3DPreviewView(
+                isPresented: Binding(get: { navRef.showFullscreen3D }, set: { navRef.showFullscreen3D = $0 }),
+                layer: Binding(get: { navRef.remoteAnnotationLayer }, set: { navRef.remoteAnnotationLayer = $0 })
+            )
+            .environmentObject(model)
+            let host = NSHostingView(rootView: root)
+            host.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(host)
+            NSLayoutConstraint.activate([
+                host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                host.topAnchor.constraint(equalTo: view.topAnchor),
+                host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+            fullscreenOverlayView = host
+        } else {
+            fullscreenOverlayView?.removeFromSuperview()
+            fullscreenOverlayView = nil
+        }
     }
 }
 
@@ -319,7 +362,7 @@ final class SettingsWindowAssembly {
             reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) == .liquidGlass
         let split = SettingsSplitViewController(model: model, nav: nav, permissions: permissions)
         self.split = split
-        let container = SettingsContainerViewController(split: split, translucent: translucent)
+        let container = SettingsContainerViewController(split: split, model: model, nav: nav, translucent: translucent)
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                          backing: .buffered, defer: false)

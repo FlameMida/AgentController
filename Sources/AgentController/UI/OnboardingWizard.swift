@@ -68,6 +68,11 @@ struct PermissionDivider: View {
 
 @MainActor
 struct OnboardingWizard: View {
+    nonisolated static func pairingIllustrationConfig(for model: RemoteModel)
+        -> (usesRealArtwork: Bool, interactive: Bool, emphasized: Set<RemoteKey>) {
+        (model != .generic, false, [.home, .back])
+    }
+
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
@@ -294,14 +299,13 @@ struct OnboardingWizard: View {
                 }
             } else {
                 HStack(alignment: .top, spacing: 16) {
-                    // 可视化：示意图上高亮 主页+返回 两键并脉动（N-05/N-06 配对无图）
-                    RemoteDiagram(selected: .constant(.ok),
-                                  flashing: nil,
-                                  connected: false,
-                                  emphasized: (reduceMotion || pairingPulse) ? [.home, .back] : [],
-                                  interactive: false,
-                                  model: model.remoteModel)
-                        .frame(width: 84)
+                    // 可视化：真实 2D 立绘（未知设备回退矢量）只读脉动高亮 主页+返回 两键
+                    RemoteArtwork2DView(model: model.displayRemoteModel,
+                                        selected: .constant(.ok),
+                                        flashing: nil,
+                                        emphasized: (reduceMotion || pairingPulse) ? [.home, .back] : [],
+                                        interactive: false)
+                        .frame(width: 88, height: 234)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("同时长按左侧高亮的两个键——「主页 ⌂」和「返回 ←」——约 3 秒")
                             .font(.callout)

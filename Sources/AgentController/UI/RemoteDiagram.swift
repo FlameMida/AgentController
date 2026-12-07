@@ -127,7 +127,7 @@ struct RemoteDiagram: View {
     var emphasized: Set<RemoteKey> = []
     /// false = 纯展示（不可点选、不画选中高亮），供向导等只读场景
     var interactive: Bool = true
-    /// 示意图型号：.rc003 临时沿用旧画法（T08 切至真实 3D/2D 资产），.generic 用下方通用画法
+    /// 通用矢量兜底示意图（供未识别第三方 VID/PID 设备使用）。
     var model: RemoteModel = .generic
 
     private typealias G = RemoteDiagramGeometry
@@ -152,7 +152,7 @@ struct RemoteDiagram: View {
                                      y: (geo.size.height - G.canvas.height * scale) / 2)
                 let logical = CGPoint(x: (location.x - origin.x) / scale,
                                       y: (location.y - origin.y) / scale)
-                let hit = model == .rc003 ? RC2ProGeometry.key(at: logical) : G.key(at: logical)
+                let hit = G.key(at: logical)
                 if let key = hit {
                     withAnimation(Motion.select) { selected = key }
                 }
@@ -167,7 +167,7 @@ struct RemoteDiagram: View {
 
     /// 引线锚点（逻辑坐标）：按型号取专用坐标。
     nonisolated static func anchor(of key: RemoteKey, model: RemoteModel) -> CGPoint {
-        if model == .rc003 { return RC2ProGeometry.anchor(of: key) }
+        _ = model
         typealias G = RemoteDiagramGeometry
         if let c = G.circles[key] { return c.center }
         if let d = G.sectorDot[key] { return d }
@@ -179,21 +179,9 @@ struct RemoteDiagram: View {
         }
     }
 
-    private func rc2ProState(_ key: RemoteKey) -> RC2ProKeyState {
-        RC2ProKeyState(selected: interactive && selected == key,
-                       pulse: emphasized.contains(key),
-                       hovered: false,
-                       pressed: flashing == key)
-    }
-
     @ViewBuilder
     private func canvasView(scale: CGFloat) -> some View {
-        if model == .rc003 {
-            RC2ProCanvas(scale: scale, connected: connected, interactive: interactive,
-                         state: { rc2ProState($0) })
-        } else {
-            genericCanvasView(scale: scale)
-        }
+        genericCanvasView(scale: scale)
     }
 
     @ViewBuilder

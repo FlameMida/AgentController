@@ -125,17 +125,38 @@ struct BatteryGlyph: View {
 struct SidebarHeader: View {
     @EnvironmentObject var model: AppModel
 
+    nonisolated static func usesArtworkThumbnail(for model: RemoteModel) -> Bool {
+        model.artworkDirectory != nil
+    }
+
+    nonisolated static func productionHeaderTexts(for model: RemoteModel,
+                                                  batteryPercent: Int?,
+                                                  connected: Bool) -> [String] {
+        ["遥控器控制台", model.displayName, SidebarHeaderLayout.batteryText(percent: batteryPercent, connected: connected)]
+    }
+
     var body: some View {
         let rows = SidebarHeaderLayout.rowHeights
         let reading = model.batteryPercent == nil && model.connected
         HStack(spacing: Spacing.intra) {
             ZStack {
-                RoundedRectangle(cornerRadius: Radius.badge)
-                    .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.04)],
-                                         startPoint: .top, endPoint: .bottom))
-                Image(systemName: "av.remote")
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(.white)
+                if Self.usesArtworkThumbnail(for: model.displayRemoteModel) {
+                    RoundedRectangle(cornerRadius: Radius.badge, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                    RoundedRectangle(cornerRadius: Radius.badge, style: .continuous)
+                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+                    RemoteArtwork2DView(model: model.displayRemoteModel,
+                                        selected: .constant(.ok),
+                                        interactive: false)
+                        .padding(.vertical, 3)
+                } else {
+                    RoundedRectangle(cornerRadius: Radius.badge)
+                        .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.04)],
+                                             startPoint: .top, endPoint: .bottom))
+                    Image(systemName: "av.remote")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(.white)
+                }
             }
             .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: SidebarHeaderLayout.rowSpacing) {

@@ -100,19 +100,15 @@ enum RemoteAnnotationLayout {
         .power: 46, .voice: 46, .up: 112, .ok: 112, .left: 168, .right: 168, .down: 222,
         .back: 271, .home: 317, .menu: 363, .volUp: 264, .volDown: 318, .tv: 372,
     ]
-    private static let rc2ProLabelY: [RemoteKey: CGFloat] = [
-        .power: 37, .voice: 37, .up: 75, .ok: 80, .left: 113, .right: 122, .down: 164,
-        .back: 175, .home: 222, .menu: 268, .volUp: 206, .volDown: 248, .tv: 290,
-    ]
 
     static func radius(of key: RemoteKey, model: RemoteModel) -> CGFloat {
-        let rc2 = model == .rc003
+        _ = model
         switch key {
-        case .power, .voice:              return rc2 ? 12.6 : 17
+        case .power, .voice:              return 17
         case .up, .down, .left, .right:   return 6
-        case .ok:                         return rc2 ? 23.6 : 33
-        case .back, .home, .menu, .tv:    return rc2 ? 18 : 19
-        case .volUp, .volDown:            return rc2 ? 18.6 : 22
+        case .ok:                         return 33
+        case .back, .home, .menu, .tv:    return 19
+        case .volUp, .volDown:            return 22
         default:                          return 6
         }
     }
@@ -126,7 +122,7 @@ enum RemoteAnnotationLayout {
     }
 
     static func labels(model: RemoteModel) -> [Label] {
-        let ys = model == .rc003 ? rc2ProLabelY : genericLabelY
+        let ys = genericLabelY
         return order.map { key in
             let s = side(of: key)
             let a = RemoteDiagram.anchor(of: key, model: model)
@@ -185,32 +181,27 @@ enum RemoteAnnotationLayout {
                    && panelLayout(contentWidth: 688).annotated
                    && !panelLayout(contentWidth: 520).annotated,
                    "RemoteAnnotationLayout 响应式缩放与窄窗回退")
-        for model in [RemoteModel.generic, .rc003] {
-            let expectedY = model == .rc003 ? rc2ProLabelY : genericLabelY
-            let ls = labels(model: model)
-            ctx.expect(ls.count == 13 && Set(ls.map(\.key)).count == 13
-                       && Set(ls.filter { $0.side == .left }.map(\.key)) == [.power, .up, .left, .back, .home, .menu],
-                       "RemoteAnnotationLayout 13 键分组 (\(model))")
-            var geometryOK = true
-            for l in ls {
-                if let y = expectedY[l.key], abs(l.labelY - y) > 0.5 { geometryOK = false }
-                if l.labelX != (l.side == .left ? 158 : 342) || l.elbowX != (l.side == .left ? 166 : 334) { geometryOK = false }
-                let a = RemoteDiagram.anchor(of: l.key, model: model)
-                let r = radius(of: l.key, model: model)
-                let ex = a.x + diagramOrigin.x + (l.side == .left ? -r : r)
-                if abs(l.end.x - ex) > 0.5 || abs(l.end.y - (a.y + diagramOrigin.y)) > 0.5 { geometryOK = false }
-            }
-            for s in [Side.left, .right] {
-                let ys = ls.filter { $0.side == s }.map(\.labelY).sorted()
-                for (a, b) in zip(ys, ys.dropFirst()) where b - a < 30 { geometryOK = false }
-            }
-            ctx.expect(geometryOK, "RemoteAnnotationLayout 坐标与间距无冲突 (\(model))")
+        let model = RemoteModel.generic
+        let ls = labels(model: model)
+        ctx.expect(ls.count == 13 && Set(ls.map(\.key)).count == 13
+                   && Set(ls.filter { $0.side == .left }.map(\.key)) == [.power, .up, .left, .back, .home, .menu],
+                   "RemoteAnnotationLayout 13 键分组 (generic)")
+        var geometryOK = true
+        for l in ls {
+            if let y = genericLabelY[l.key], abs(l.labelY - y) > 0.5 { geometryOK = false }
+            if l.labelX != (l.side == .left ? 158 : 342) || l.elbowX != (l.side == .left ? 166 : 334) { geometryOK = false }
+            let a = RemoteDiagram.anchor(of: l.key, model: model)
+            let r = radius(of: l.key, model: model)
+            let ex = a.x + diagramOrigin.x + (l.side == .left ? -r : r)
+            if abs(l.end.x - ex) > 0.5 || abs(l.end.y - (a.y + diagramOrigin.y)) > 0.5 { geometryOK = false }
         }
+        for s in [Side.left, .right] {
+            let ys = ls.filter { $0.side == s }.map(\.labelY).sorted()
+            for (a, b) in zip(ys, ys.dropFirst()) where b - a < 30 { geometryOK = false }
+        }
+        ctx.expect(geometryOK, "RemoteAnnotationLayout 坐标与间距无冲突 (generic)")
         if let p = labels(model: .generic).first(where: { $0.key == .power }) {
             ctx.expect(abs(p.end.x - 200) <= 0.5 && abs(p.end.y - 46) <= 0.5, "RemoteAnnotationLayout generic power 坐标")
-        }
-        if let p = labels(model: .rc003).first(where: { $0.key == .tv }) {
-            ctx.expect(abs(p.end.x - 290.6) <= 0.5 && abs(p.end.y - 264.3) <= 0.5, "RemoteAnnotationLayout rc2Pro tv 坐标")
         }
         ctx.expect(next(after: .power, direction: .down) == .voice
                    && next(after: .ok, direction: .up) == .left

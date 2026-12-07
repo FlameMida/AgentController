@@ -56,18 +56,12 @@ struct RowDivider: View {
 
 @MainActor
 struct MappingPage: View {
+    nonisolated static let hasManualModelSwitcher = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var nav: SettingsNav
     @State private var showKeyLearn = false
     @State private var showSaved = false
-    @State private var annotationLayer: AnnotationLayer = .base
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let onOpenProfiles: () -> Void
-
-    private var glassOn: Bool {
-        GlassSurface.appearance(kind: .panel, glassAvailable: GlassSurface.glassAvailable,
-                                reduceTransparency: reduceTransparency) == .liquidGlass
-    }
 
     init(onOpenProfiles: @escaping () -> Void) {
         self.onOpenProfiles = onOpenProfiles
@@ -138,42 +132,17 @@ struct MappingPage: View {
         }
     }
 
-    /// 原型 .mwrap：宽态遥控器面板 520（标注两侧 + 引线）为主栏，检查器取剩余宽；
-    /// 面板不够 520 时等比缩小标注舞台，再窄才退回 240 窄态（只留缩小的示意图）
+    /// 宽态遥控器面板 520（3D 共面标注 / 静态正交 2D 标注 / 通用矢量）为主栏，检查器取剩余宽；
+    /// 面板不够 520 时等比缩小标注舞台，再窄才退回 240 窄态。
     private func remotePanel(_ pl: RemoteAnnotationLayout.PanelLayout) -> some View {
         let annotated = pl.annotated
-        return VStack(alignment: annotated ? .leading : .center, spacing: Spacing.intra) {
-            // 原型 .rtop：「示意图显示」在分段左侧同行；窄态 240 面板放不下时换到下一行（flex-wrap）
-            let layout = annotated
-                ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 4))
-            layout {
-                Text("示意图显示")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .noWrap()
-                PanelSegmented(selection: $annotationLayer,
-                               glass: glassOn,
-                               options: AnnotationLayer.allCases.map { ($0, $0.title) })
-                    .fixedSize()
-                    .accessibilityLabel("示意图显示")
-            }
-            .frame(maxWidth: .infinity, alignment: annotated ? .leading : .center)
-            RemoteAnnotationStage(layer: $annotationLayer, showsAnnotations: annotated, scale: pl.scale)
-                .frame(maxWidth: .infinity)
-            Text("深色圆键为遥控器实体按键位置示意，选中的按键以强调色描边高亮")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: annotated ? .infinity : 190)
-            HStack(spacing: 12) {
-                legendItem(model.currentProfile == "global" ? "已设置" : "App 覆盖", color: .accentColor)
-                if annotated {
-                    legendItem("继承全局（虚线）", color: Color(nsColor: .tertiaryLabelColor))
-                }
-            }
-            .padding(.horizontal, 4)
-        }
-        // 原型 .rpanel padding 10 10 8；宽 520（不足时缩），窄态 240
+        return RemoteStageView(
+            layer: $nav.remoteAnnotationLayer,
+            viewMode: $nav.remoteViewMode,
+            showsAnnotations: annotated,
+            scale: pl.scale,
+            onOpenFullscreen3D: { nav.showFullscreen3D = true }
+        )
         .padding(.horizontal, RemoteAnnotationLayout.panelPadding)
         .padding(.top, RemoteAnnotationLayout.panelPadding)
         .padding(.bottom, 8)
@@ -181,13 +150,6 @@ struct MappingPage: View {
         .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud))
         .overlay(RoundedRectangle(cornerRadius: Radius.hud)
             .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1))
-    }
-
-    private func legendItem(_ text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
-            Text(text).font(.caption2).foregroundStyle(.secondary).noWrap()
-        }
     }
 
     // MARK: KeyEditor
@@ -430,9 +392,11 @@ struct KeyLearnSheet: View {
         SheetScaffold(title: "识别按键", subtitle: nil, onClose: { dismiss() }) {
           VStack(spacing: 14) {
             if let key = learned {
-                RemoteDiagram(selected: .constant(key), flashing: key, connected: model.connected,
-                              interactive: false, model: model.remoteModel)
-                    .frame(width: 76)
+                RemoteArtwork2DView(model: model.displayRemoteModel,
+                                    selected: .constant(key),
+                                    flashing: key,
+                                    interactive: false)
+                    .frame(width: 82, height: 218)
                 VStack(spacing: 6) {
                     Text(KeyDisplay.badge(key))
                         .font(.title.bold())

@@ -37,6 +37,11 @@ struct RemoteStageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var presetTrigger = 0
 
+    /// .generic 未知第三方遥控器自动回退至通用矢量示意图。
+    nonisolated static func usesVectorFallback(for model: RemoteModel) -> Bool {
+        model == .generic
+    }
+
     /// 按遥控器型号返回允许的视图模式（仅 G9N9N 暴露侧键视角，.generic 仅静态矢量）。
     nonisolated static func availableViewModes(for model: RemoteModel) -> [RemoteViewMode] {
         switch model {

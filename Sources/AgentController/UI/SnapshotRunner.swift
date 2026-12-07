@@ -9,6 +9,12 @@ import SwiftUI
 
 @MainActor
 final class SnapshotRunner: NSObject, NSApplicationDelegate {
+    nonisolated static let multiRemoteSnapshotNames: [String] = [
+        "remote-3d-rc003-dpad-light",
+        "remote-2d-gy3le-light",
+        "remote-3d-g9n9n-side-dark",
+        "remote-fs3d-rc003-dark",
+    ]
     private let outDir: URL
     private var model: AppModel!
     private var nav: SettingsNav!
@@ -66,12 +72,14 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
 
     private func setConnected(battery: Int? = 82) {
         model.connected = true
-        model.deviceName = "小米蓝牙语音遥控器"
+        model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "小米蓝牙语音遥控器"))
         model.batteryPercent = battery
         model.degraded = false
         model.remoteSuspended = false
         model.secureInputActive = false
         model.activeLayer = 0
+        nav.remoteViewMode = .threeD
+        nav.remoteAnnotationLayer = .base
         permissions.setSnapshotMissing(nil)
     }
 
@@ -106,6 +114,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         nav.showOnboarding = false
         nav.showHealthCheck = false
         nav.showReauth = false
+        nav.showFullscreen3D = false
     }
 
     private var windowRect: CGRect? {
@@ -293,6 +302,40 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
                 badgeController?.refresh()
                 overlayCenter?.noteSecureInput(false)
             }))
+        }
+        // 多遥控器真实 3D / 静态 2D / G9N9N 侧键 / 全屏 3D 交互预览快照（子项目 #2 验收图集）
+        win("remote-3d-rc003-dpad-light", delay: 2.0) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected()
+            model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "MI RC"))
+            nav.remoteAnnotationLayer = .base
+            nav.remoteViewMode = .threeD
+            model.selectedKey = .up
+            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+        }
+        win("remote-2d-gy3le-light", delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected()
+            model.noteDetectedRemote(DetectedRemote(model: .gy3le, vendorID: 0x18D1, productID: 0x9999, productName: "Google TV Streamer Remote"))
+            nav.remoteAnnotationLayer = .base
+            nav.remoteViewMode = .flat2D
+            model.selectedKey = .star
+            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+        }
+        win("remote-3d-g9n9n-side-dark", delay: 2.0) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected()
+            model.noteDetectedRemote(DetectedRemote(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450, productName: "Chromecast Remote"))
+            nav.remoteAnnotationLayer = .base
+            nav.remoteViewMode = .sideKeys
+            model.selectedKey = .volUp
+            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+        }
+        win("remote-fs3d-rc003-dark", delay: 2.2) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected()
+            model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "MI RC"))
+            nav.remoteAnnotationLayer = .base
+            nav.remoteViewMode = .threeD
+            model.selectedKey = .ok
+            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+            nav.showFullscreen3D = true
         }
         return steps
     }
