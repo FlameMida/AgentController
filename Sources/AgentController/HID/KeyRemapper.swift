@@ -61,23 +61,29 @@ enum KeyRemapper {
     /// hidutil 映射形态。relay = 正常中转表（tap 接管）；Secure Input 期间 tap 收不到事件，
     /// 改用不依赖 tap 的形态，杜绝中转键直通前台。
     enum MappingMode: Equatable {
-        case relay              // 正常：全部中转，tap 吞键喂引擎
-        case secureInput        // Secure Input：方向/OK/音量回原生，其余键静默
-        case secureInputPaused  // Secure Input + 暂停遥控：遥控键全部静默（保持 D9 暂停语义）
+        case relay                // 正常：全部中转，tap 吞键喂引擎
+        case secureInputBase      // Secure Input 基础态：方向/OK/音量回原生，其余功能键静默（经 IOHID 路由）
+        case secureInputCaptured  // Secure Input 捕获态（层2/浮层/鼠标模式）：全 11 主控键静默，非语音键经 IOHID 路由
+        case secureInputPaused    // Secure Input + 暂停遥控：遥控键全部静默（保持 D9 暂停语义）
     }
 
     /// 无系统行为的静默目标：F21（macOS 无虚拟键码，系统不产键盘事件，见 silentTable）。
     static let inertUsage: UInt32 = 0x70
 
-    /// Secure Input 期间回到原生的键：基础态本来就是原生语义（光标/回车/系统音量），
-    /// 不依赖 tap 也不会出错。其余键（Home/菜单/TV/电源）的原生 usage 有副作用
-    /// （Home 键、Application 键、` 字符、电源键），只能静默。
+    /// Secure Input 基础态回到原生的键：方向/OK/音量维持系统原生语义，
+    /// 其余键（Home/菜单/TV/电源）的原生 usage 有副作用，改映 F21 静默并由 IOHID 监听接管。
     static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .volUp, .volDown]
 
-    /// 由 Secure Input 与暂停状态决定映射形态（纯函数，self-test 直接测）。
-    static func mappingMode(secureInput: Bool, suspended: Bool) -> MappingMode {
+    /// 由 Secure Input、暂停态与捕获态决定映射形态（纯函数，self-test 直接测）。
+    static func mappingMode(secureInput: Bool, suspended: Bool, captured: Bool = false) -> MappingMode {
         guard secureInput else { return .relay }
-        return suspended ? .secureInputPaused : .secureInput
+        if suspended { return .secureInputPaused }
+        return captured ? .secureInputCaptured : .secureInputBase
+    }
+
+    /// 分流快照是否处于非基础捕获态（锁定/瞬时层、浮层捕获、鼠标模式）。
+    static func isCaptured(route: TapRoute) -> Bool {
+        route.effectiveLayer != 0 || route.uiCapture || route.mouseCapture
     }
 
     /// 某形态下本程序应写入的 (src,dst) 对（usage 低 16 位）。未列出的本程序源键 = 不映射（原生）。
@@ -85,10 +91,10 @@ enum KeyRemapper {
         switch mode {
         case .relay:
             return mappingTable
-        case .secureInput:
+        case .secureInputBase:
             return table.compactMap { nativeInSecureInput.contains($0.key) ? nil : ($0.src, inertUsage) }
                 + silentTable
-        case .secureInputPaused:
+        case .secureInputCaptured, .secureInputPaused:
             return table.map { ($0.src, inertUsage) } + silentTable
         }
     }
@@ -343,6 +349,10 @@ final class TapEngine: @unchecked Sendable {
     /// hidutil 映射在位状态回调（HealthMonitor.setMappingInstalled 接线）。
     /// tap 存活与映射在位是两个独立健康源，不再经 hidSeizeState 合并上报。
     var onMappingState: ((Bool) -> Void)?
+    /// 映射形态或暂停态变化回调（IOHIDOnlyFilter 动态路由接线）。
+    var onMappingModeChanged: ((KeyRemapper.MappingMode, Bool) -> Void)?
+    /// Secure Input 激活态变化回调（UI Tips 接线）。
+    var onSecureInputChanged: ((Bool) -> Void)?
     /// tap 与 run-loop source：生命周期操作（start/stop/暂停/重装/健康检查）全部
     /// 串行在 healthQueue 上执行（start/stop 用 sync 投递），杜绝 stop 后残留重装。
     private var tap: CFMachPort?
@@ -359,8 +369,10 @@ final class TapEngine: @unchecked Sendable {
         var mappingInstalled = false
         /// 暂停遥控位：true 期间 hidutil 映射保持在位，tap 吞掉全部中转键（遥控器完全惰性）。
         var suspended = false
-        /// Secure Input 是否生效（轮询结果；期间 tap 收不到按键，映射切 secureInput 形态）。
+        /// Secure Input 是否生效（轮询结果；期间 tap 收不到按键，映射切安全形态）。
         var secureInput = false
+        /// 引擎是否处于非基础捕获态（层2/浮层/鼠标模式）；Secure Input 期间用于热切全键静默。
+        var captured = false
     }
     private let stateLock = OSAllocatedUnfairLock(initialState: PressState())
 
@@ -425,27 +437,35 @@ final class TapEngine: @unchecked Sendable {
             delegate?.hidSeizeState(false)
             return
         }
-        let installed: Bool = healthQueue.sync {
+        let startResult: (installed: Bool, mode: KeyRemapper.MappingMode, suspended: Bool, secure: Bool) = healthQueue.sync {
             self.tap = tap
             self.runLoopSource = rls
             // 启动时就处于 Secure Input（如锁屏/密码框聚焦中启动）：直接装安全形态，不留中转窗口
             let secure = secureInputProbe()
-            let suspended = stateLock.withLock { st -> Bool in st.secureInput = secure; return st.suspended }
-            KeyRemapper.setMode(KeyRemapper.mappingMode(secureInput: secure, suspended: suspended))
+            let captured = router.map { KeyRemapper.isCaptured(route: $0.tapRoute) } ?? false
+            let suspended = stateLock.withLock { st -> Bool in
+                st.secureInput = secure
+                st.captured = captured
+                return st.suspended
+            }
+            let mode = KeyRemapper.mappingMode(secureInput: secure, suspended: suspended, captured: captured)
+            KeyRemapper.setMode(mode)
             let ok = KeyRemapper.install()
             stateLock.withLock { $0.mappingInstalled = ok }
             startHealthTimerOnce()
             startSecureTimerOnce()
-            return ok
+            return (ok, mode, suspended, secure)
         }
-        onMappingState?(installed)
+        onMappingModeChanged?(startResult.mode, startResult.suspended)
+        if startResult.secure { onSecureInputChanged?(true) }
+        onMappingState?(startResult.installed)
         delegate?.hidSeizeState(true)
-        delegate?.hidLog(installed ? "TAP 就绪，hidutil 中转映射已安装"
-                                   : "TAP 就绪，但 hidutil 映射安装失败（中转键位不生效）")
+        delegate?.hidLog(startResult.installed ? "TAP 就绪，hidutil 中转映射已安装"
+                                               : "TAP 就绪，但 hidutil 映射安装失败（中转键位不生效）")
     }
 
     func stop() {
-        healthQueue.sync {
+        let wasSecure: Bool = healthQueue.sync {
             healthTimer?.cancel()
             healthTimer = nil
             secureTimer?.cancel()
@@ -462,8 +482,14 @@ final class TapEngine: @unchecked Sendable {
             KeyRemapper.uninstall()
             KeyRemapper.setMode(.relay)
             releaseNativeHeld()
-            stateLock.withLock { $0 = PressState() }
+            return stateLock.withLock { st -> Bool in
+                let prev = st.secureInput
+                st = PressState()
+                return prev
+            }
         }
+        onMappingModeChanged?(.relay, false)
+        if wasSecure { onSecureInputChanged?(false) }
         onMappingState?(false)
     }
 
@@ -501,22 +527,25 @@ final class TapEngine: @unchecked Sendable {
     /// 不能卸载映射：卸载后遥控键以原生 HID 键（方向/回车/Home/音量/F5…）直通系统，暂停形同虚设。
     /// 恢复=映射在位即直接生效。串行在 healthQueue 上执行，与健康检查天然互斥。
     func setSuspended(_ suspended: Bool) {
+        let transition: (secure: Bool, captured: Bool)? = stateLock.withLock { st in
+            guard st.suspended != suspended else { return nil }
+            st.suspended = suspended
+            if suspended { st.okDown = false }
+            return (st.secureInput, st.captured)
+        }
+        guard let transition else { return }
+        // 立即切换形态并更新 IOHIDOnlyFilter 路由（零竞态），慢速 hidutil 重装投递到 healthQueue。
+        let newMode = KeyRemapper.mappingMode(secureInput: transition.secure,
+                                              suspended: suspended,
+                                              captured: transition.captured)
+        let modeChanged = KeyRemapper.setMode(newMode)
+        onMappingModeChanged?(newMode, suspended)
         healthQueue.async { [weak self] in
             guard let self else { return }
-            let changed = self.stateLock.withLock { st -> Bool in
-                guard st.suspended != suspended else { return false }
-                st.suspended = suspended
-                return true
-            }
-            guard changed else { return }
             if suspended {
                 // 已原生放行、仍按住的方向键补发 keyUp，防止系统卡键
                 self.releaseNativeHeld()
-                self.stateLock.withLock { $0.okDown = false }
             }
-            // Secure Input 期间暂停/恢复要换映射形态（方向/OK/音量原生 ↔ 全部静默）
-            let secure = self.stateLock.withLock { $0.secureInput }
-            let modeChanged = KeyRemapper.setMode(KeyRemapper.mappingMode(secureInput: secure, suspended: suspended))
             var ok = self.stateLock.withLock { $0.mappingInstalled }
             if self.tap != nil, !ok || modeChanged {
                 let installed = KeyRemapper.install()
@@ -606,15 +635,21 @@ final class TapEngine: @unchecked Sendable {
     /// 退出：切回中转表，引擎输入态复位（期间的按压引擎全没见过）。
     /// 映射未在位（tap 死亡已卸载 / 安装失败）时只记录形态，等健康检查按新形态重装。
     func applySecureInput(_ secure: Bool) {
-        let suspended: Bool? = stateLock.withLock { st in
+        let state: (suspended: Bool, captured: Bool)? = stateLock.withLock { st in
             guard st.secureInput != secure else { return nil }
             st.secureInput = secure
-            return st.suspended
+            return (st.suspended, st.captured)
         }
-        guard let suspended else { return }
+        guard let state else { return }
         resetPressState()
         router?.resetInputState(reason: secure ? "进入 Secure Input" : "退出 Secure Input")
-        KeyRemapper.setMode(KeyRemapper.mappingMode(secureInput: secure, suspended: suspended))
+        let capturedNow = stateLock.withLock { $0.captured }
+        let newMode = KeyRemapper.mappingMode(secureInput: secure,
+                                              suspended: state.suspended,
+                                              captured: capturedNow)
+        KeyRemapper.setMode(newMode)
+        onMappingModeChanged?(newMode, state.suspended)
+        onSecureInputChanged?(secure)
         guard tap != nil, stateLock.withLock({ $0.mappingInstalled }) else {
             delegate?.hidLog(secure ? "Secure Input 开启（映射未在位，健康检查按安全形态重装）"
                                     : "Secure Input 结束（映射未在位，健康检查按中转表重装）")
@@ -624,11 +659,41 @@ final class TapEngine: @unchecked Sendable {
         stateLock.withLock { $0.mappingInstalled = ok }
         onMappingState?(ok)
         if secure {
-            delegate?.hidLog(ok ? (suspended ? "Secure Input 开启：遥控键全部静默（已暂停）"
-                                             : "Secure Input 开启：方向/OK/音量回原生，Home/菜单/TV/电源静默")
+            delegate?.hidLog(ok ? (state.suspended ? "Secure Input 开启：遥控键全部静默（已暂停）"
+                                                   : (capturedNow ? "Secure Input 开启：捕获态全 11 键静默（经 IOHID 路由）"
+                                                                  : "Secure Input 开启：方向/OK/音量回原生，功能键经 IOHID 路由"))
                                 : "Secure Input 开启，但切换安全映射失败")
         } else {
             delegate?.hidLog(ok ? "Secure Input 结束：已恢复中转映射" : "Secure Input 结束，但恢复中转映射失败")
+        }
+    }
+
+    /// 捕获态变化入口（MappingEngine.onTapRouteChanged 接线）：
+    /// Secure Input 期间切入/退出层 2（或浮层/鼠标模式）自动热切全键静默与 IOHID 动态路由。
+    func setCaptured(_ captured: Bool) {
+        let transition: (secure: Bool, suspended: Bool)? = stateLock.withLock { st in
+            guard st.captured != captured else { return nil }
+            st.captured = captured
+            return (st.secureInput, st.suspended)
+        }
+        guard let transition else { return }
+        let newMode = KeyRemapper.mappingMode(secureInput: transition.secure,
+                                              suspended: transition.suspended,
+                                              captured: captured)
+        let modeChanged = KeyRemapper.setMode(newMode)
+        guard modeChanged else { return }
+        onMappingModeChanged?(newMode, transition.suspended)
+        guard transition.secure else { return }
+        healthQueue.async { [weak self] in
+            guard let self, self.tap != nil,
+                  self.stateLock.withLock({ $0.mappingInstalled }) else { return }
+            let ok = KeyRemapper.install()
+            self.stateLock.withLock { $0.mappingInstalled = ok }
+            self.onMappingState?(ok)
+            self.delegate?.hidLog(ok
+                ? (captured ? "Secure Input 切入捕获态：全 11 键静默并转交 IOHID 路由"
+                            : "Secure Input 还原基础态：方向/OK/音量回原生")
+                : "Secure Input 切换捕获态映射失败")
         }
     }
 

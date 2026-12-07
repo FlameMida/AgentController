@@ -731,19 +731,45 @@ private final class VoiceRuleStore: @unchecked Sendable {
     }
 }
 
-/// IOHID 监听通道的过滤器：只放行"系统天然忽略"的键（如 back 0xF1），
-/// 其余键由 hidutil 中转 + CGEventTap 处理，这里放行会造成双触发。
-final class IOHIDOnlyFilter: HIDEngineDelegate {
-    let target: KeyMapperApp
-    let allowed: Set<RemoteKey> = [.back]
+/// IOHID 监听通道的动态路由器：按当前 MappingMode 与暂停态决定放行哪些键进入 MappingEngine。
+final class IOHIDOnlyFilter: HIDEngineDelegate, @unchecked Sendable {
+    let target: HIDEngineDelegate
+    private let allowedLock = NSLock()
+    private var allowed: Set<RemoteKey> = [.back]
     /// 所有原始按键事件（含被过滤不进引擎的），GUI「识别按键」学习模式用。
     var onRawButton: ((ButtonEvent) -> Void)?
-    init(_ target: KeyMapperApp) { self.target = target }
+    init(_ target: HIDEngineDelegate) { self.target = target }
+
+    static func allowedKeys(mode: KeyRemapper.MappingMode, suspended: Bool) -> Set<RemoteKey> {
+        if suspended { return [] }
+        switch mode {
+        case .relay:
+            return [.back]
+        case .secureInputBase:
+            return [.back, .home, .menu, .tv, .power]
+        case .secureInputCaptured:
+            return Set(RemoteKey.allCases).subtracting([.voice])
+        case .secureInputPaused:
+            return []
+        }
+    }
+
+    func updateRouting(mode: KeyRemapper.MappingMode, suspended: Bool) {
+        let next = Self.allowedKeys(mode: mode, suspended: suspended)
+        allowedLock.lock()
+        allowed = next
+        allowedLock.unlock()
+    }
+
     func hidLog(_ message: String) { target.hidLog(message) }
     func hidButton(_ event: ButtonEvent) {
         target.hidLog("IOHID读到 \(event.key.rawValue) \(event.isDown ? "↓" : "↑")")
         onRawButton?(event)
-        if allowed.contains(event.key) { target.hidButton(event) }
+        let shouldForward: Bool = {
+            allowedLock.lock(); defer { allowedLock.unlock() }
+            return allowed.contains(event.key)
+        }()
+        if shouldForward { target.hidButton(event) }
     }
     func hidSeizeState(_ exclusive: Bool) {} // 监听模式，无独占概念
 }
@@ -871,6 +897,16 @@ final class AppServices {
             tap.router = km.engine  // 方向键三态分流的快照来源
             let filter = IOHIDOnlyFilter(km)
             let hid = HIDEngine(delegate: filter)
+            // Secure Input 四态双向接线：引擎捕获态 -> TapEngine 形态 -> IOHIDOnlyFilter 动态路由
+            km.engine.onTapRouteChanged = { [weak tap] route in
+                tap?.setCaptured(KeyRemapper.isCaptured(route: route))
+            }
+            tap.onMappingModeChanged = { [weak filter] mode, suspended in
+                filter?.updateRouting(mode: mode, suspended: suspended)
+            }
+            tap.onSecureInputChanged = { [weak self] active in
+                self?.onSecureInputChanged?(active)
+            }
             keyMapper = km
             tapEngine = tap
             hidFilter = filter
@@ -964,6 +1000,10 @@ final class AppServices {
 
     /// 暂停态变化通知（引擎执行上下文回调，接线方自行切主线程）。接线期设置，之后只读。
     var onRemoteSuspendChanged: ((Bool) -> Void)?
+    /// Secure Input 状态变化通知（TapEngine 回调，接线方自行切主线程）。
+    var onSecureInputChanged: ((Bool) -> Void)?
+    /// 只读：系统是否处于 Secure Input 激活态。
+    var isSecureInputActive: Bool { tapEngine?.isSecureInputActive ?? false }
 
     /// 按键服务是否在跑（未启动时暂停开关无意义，UI 置灰）。
     var canSuspendRemote: Bool { keyMapper != nil }

@@ -443,36 +443,36 @@
   - `TapEngine.setCaptured(_ captured: Bool)`、`TapEngine.onMappingModeChanged: ((KeyRemapper.MappingMode, Bool) -> Void)?`、`TapEngine.onSecureInputChanged: ((Bool) -> Void)?`
   - `AppServices.onSecureInputChanged: ((Bool) -> Void)?`、`AppServices.isSecureInputActive: Bool`
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `SelfTest.swift` 的 `hid` 套件中编写以下全部 3 个 Scenario 测试（替代原旧版 3 态 D11 测试并保持原有不引入新源键/在位判据测试）：
   1. `密码框基础态下原生回车与功能键触发宏并存`：构造 `MappingEngine`（层 0 `menu.tap = .macro(steps: [.text("sudo\n")])`）+ `TapEngine` + `IOHIDOnlyFilter` 接线；触发 `tap.applySecureInput(true)`，断言 `KeyRemapper.mode == .secureInputBase`、`pairs(for: .secureInputBase)` 中 `menu/home/tv/power/voice` 全映 `0x70(F21)` 且 `up/down/left/right/ok/volUp/volDown` 不在映射表中（保持内核原生）；经 `IOHIDOnlyFilter` 依次送入 `.menu`（down/up）与 `.ok`（down/up），断言 `MappingEngine` 执行了 `.menu` 宏动作，而 `.ok` 被 `IOHIDOnlyFilter` 过滤不进入 `MappingEngine`（由内核原生发回车）。
   2. `Secure Input 期间切入层 2 使用方向键或 OK 键触发宏并退出还原`：在 Secure Input 开启态下配置层 2 `up = .macro(steps: [.text("A")])` 与 `tv.tap = .layerToggle(2)`；经 `IOHIDOnlyFilter` 送入 `.tv` 单击，断言引擎进入层 2、`KeyRemapper.mode` 自动切到 `.secureInputCaptured`（全部 11 主控键映 `0x70`）、`IOHIDOnlyFilter` 放行 `.up`；送入 `.up` 单击断言宏 A 精确执行 1 次；再送入 `.tv` 单击退出层 2，断言 `KeyRemapper.mode` 立即还原为 `.secureInputBase`（方向/OK/音量回原生）且 `IOHIDOnlyFilter` 不再放行 `.up`。
   3. `暂停遥控期间进入或处于 Secure Input 全键完全静默`：设置 `suspended = true` 与 `secureInput = true`，断言 `KeyRemapper.mode == .secureInputPaused`（全部 11 主控键 + `voice` 映 `0x70`）且 `IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty`（同时验证常规态暂停 `IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty`）；经 `IOHIDOnlyFilter` 依次送入 `.ok`、`.left`、`.menu`、`.back`，断言 `MappingEngine` 产出动作列表为空。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先声明新枚举 case/函数签名桩（保持旧 3 态行为，`IOHIDOnlyFilter` 仍硬编码 `[.back]`），运行：
   `./build.sh && .build/AgentController --self-test hid`
   预期：Scenario 1 中 `.menu` 被 `IOHIDOnlyFilter` 过滤未执行宏；Scenario 2 中进层 2 后模式未切到 `.secureInputCaptured` 且 `.up` 未执行宏 A；Scenario 3 中暂停态 `.back` 仍被放行。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `KeyRemapper.swift` 将 `MappingMode` 改为四态并更新 `mappingMode(secureInput:suspended:captured:)`、`isCaptured(route:)`、`pairs(for:)` 与 `mappingSatisfied(_:mode:)`。
   2. 在 `TapEngine` 中于 `PressState` 新增 `captured: Bool = false`，新增 `setCaptured(_:)`（在 `healthQueue` 上同步检查 `modeChanged`，若处于 Secure Input 且 `tap != nil && mappingInstalled` 则立即 `KeyRemapper.install()` 并回调 `onMappingModeChanged`）；在 `start()`、`stop()`、`setSuspended(_:)`、`applySecureInput(_:)` 中统一计算新模式并触发 `onMappingModeChanged` 与 `onSecureInputChanged`。
   3. 在 `AppServices.swift` 将 `IOHIDOnlyFilter` 升级为锁保护的动态路由集合（`allowedKeys(mode:suspended:)` + `updateRouting(mode:suspended:)`），在 `AppServices.start()` 完成 `MappingEngine` <-> `TapEngine` <-> `IOHIDOnlyFilter` 接线，并暴露 `onSecureInputChanged` 与 `isSecureInputActive`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test hid && .build/AgentController --self-test mapping`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T07): implement 4-state Secure Input hybrid takeover and dynamic IOHID routing"`
 
-红转绿记录：
+红转绿记录：有效红经 `xcode-27` CI Run `47837208597` 确认（`hid` 套件 9 条 Secure Input 四态与动态路由断言全部精准报 `FAIL`）；实现后经 `xcode-27` CI Run `47837784454` `test` 作业全绿（Debug/Release 构建与全部 7 个自检套件通过）。
 
 ---
 

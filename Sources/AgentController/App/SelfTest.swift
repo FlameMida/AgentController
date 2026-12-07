@@ -1700,54 +1700,158 @@ enum SelfTest {
                    "映射在位：同源冲突重复条目 → false")
         }
 
-        // D11. Secure Input 映射形态：期间 tap 收不到按键，映射切到不依赖 tap 的安全形态。
+        // ===== T07: Secure Input 四态混合安全接管与 IOHIDOnlyFilter 动态路由 =====
         do {
             typealias KR = KeyRemapper
-            expect(KR.mappingMode(secureInput: false, suspended: false) == .relay
-                   && KR.mappingMode(secureInput: false, suspended: true) == .relay
-                   && KR.mappingMode(secureInput: true, suspended: false) == .secureInput
-                   && KR.mappingMode(secureInput: true, suspended: true) == .secureInputPaused,
-                   "Secure Input 形态判据：非安全输入=中转；安全输入=安全形态；安全输入+暂停=全静默")
+            expect(KR.mappingMode(secureInput: false, suspended: false, captured: false) == .relay
+                   && KR.mappingMode(secureInput: false, suspended: true, captured: false) == .relay
+                   && KR.mappingMode(secureInput: false, suspended: false, captured: true) == .relay
+                   && KR.mappingMode(secureInput: true, suspended: false, captured: false) == .secureInputBase
+                   && KR.mappingMode(secureInput: true, suspended: false, captured: true) == .secureInputCaptured
+                   && KR.mappingMode(secureInput: true, suspended: true, captured: false) == .secureInputPaused
+                   && KR.mappingMode(secureInput: true, suspended: true, captured: true) == .secureInputPaused,
+                   "Secure Input 四态映射判据：relay / secureInputBase / secureInputCaptured / secureInputPaused")
+
+            expect(!KR.isCaptured(route: TapRoute())
+                   && KR.isCaptured(route: TapRoute(effectiveLayer: 2))
+                   && KR.isCaptured(route: TapRoute(uiCapture: true))
+                   && KR.isCaptured(route: TapRoute(mouseCapture: true)),
+                   "KeyRemapper.isCaptured 识别层2 / 浮层捕获 / 鼠标模式")
+
             let relay = KR.pairs(for: .relay)
-            let secure = KR.pairs(for: .secureInput)
+            let base = KR.pairs(for: .secureInputBase)
+            let captured = KR.pairs(for: .secureInputCaptured)
             let paused = KR.pairs(for: .secureInputPaused)
             let srcOf: (RemoteKey) -> UInt32 = { k in KR.table.first { $0.key == k }!.src }
             let nativeSrcs = Set(KR.nativeInSecureInput.map(srcOf))
-            expect(secure.allSatisfy { !nativeSrcs.contains($0.src) }
-                   && Set(secure.map(\.src)) == Set(relay.map(\.src)).subtracting(nativeSrcs),
-                   "Secure Input：方向/OK/音量不映射（回原生），其余本程序源键仍被接管")
-            expect(secure.filter { $0.src != 0x3E }.allSatisfy { $0.dst == KR.inertUsage }
-                   && secure.contains { $0.src == 0x3E && $0.dst == 0x70 },
-                   "Secure Input：Home/菜单/TV/电源 → F21 静默；语音 F5 仍静默")
-            expect([RemoteKey.home, .menu, .tv, .power].allSatisfy { k in secure.contains { $0.src == srcOf(k) } },
-                   "Secure Input：有副作用的原生键（Home/Application/`/电源）不放行")
-            expect(Set(paused.map(\.src)) == Set(relay.map(\.src)) && paused.allSatisfy { $0.dst == KR.inertUsage },
-                   "Secure Input + 暂停：遥控键全部静默（D9 暂停语义不破）")
-            // 真键盘不受影响：所有形态只触碰本程序源键（与正常中转表同一源集合的子集）
+            expect(base.allSatisfy { !nativeSrcs.contains($0.src) }
+                   && Set(base.map(\.src)) == Set(relay.map(\.src)).subtracting(nativeSrcs)
+                   && base.allSatisfy { $0.dst == KR.inertUsage },
+                   "Secure Input 基础态：方向/OK/音量回原生，Home/菜单/TV/电源/语音全映 F21 静默")
+            expect(Set(captured.map(\.src)) == Set(relay.map(\.src))
+                   && captured.allSatisfy { $0.dst == KR.inertUsage },
+                   "Secure Input 捕获态：全 11 主控键 + 语音全映 F21 静默")
+            expect(Set(paused.map(\.src)) == Set(relay.map(\.src))
+                   && paused.allSatisfy { $0.dst == KR.inertUsage },
+                   "Secure Input 暂停态：全部遥控键静默")
+            // 真键盘不受影响：所有形态只触碰本程序源键
             let ours = Set(relay.map(\.src))
-            expect([secure, paused].allSatisfy { Set($0.map(\.src)).isSubset(of: ours) },
-                   "Secure Input 形态不引入新源键（真键盘与残留清理口径不变）")
+            expect([base, captured, paused].allSatisfy { Set($0.map(\.src)).isSubset(of: ours) },
+                   "Secure Input 四态均不引入新源键（真键盘与残留清理口径不变）")
+
             let wide: ([(src: UInt32, dst: UInt32)]) -> [(src: UInt64, dst: UInt64)] = { ps in
                 ps.map { (0x700000000 + UInt64($0.src), 0x700000000 + UInt64($0.dst)) }
             }
-            expect(KR.mappingSatisfied(wide(secure), mode: .secureInput)
-                   && !KR.mappingSatisfied(wide(relay), mode: .secureInput)
-                   && !KR.mappingSatisfied(wide(secure), mode: .relay)
-                   && KR.mappingSatisfied(wide(paused), mode: .secureInputPaused)
-                   && !KR.mappingSatisfied(wide(secure), mode: .secureInputPaused),
-                   "在位判据按形态校验：Secure Input 期间中转表算不在位（健康检查不会修回中转表），反之亦然")
-            // 状态迁移（无 tap：只切形态不写 hidutil）
-            let saved = KR.mode
-            let eng = TapEngine(delegate: nil)
-            eng.applySecureInput(true)
-            let m1 = KR.mode
-            eng.applySecureInput(true)
-            let m2 = KR.mode
-            eng.applySecureInput(false)
-            let m3 = KR.mode
-            expect(m1 == .secureInput && m2 == .secureInput && m3 == .relay && !eng.isSecureInputActive,
-                   "Secure Input 迁移：进入切安全形态、重复进入幂等、退出恢复中转表", "\(m1) \(m2) \(m3)")
-            KR.setMode(saved)
+            expect(KR.mappingSatisfied(wide(base), mode: .secureInputBase)
+                   && !KR.mappingSatisfied(wide(relay), mode: .secureInputBase)
+                   && !KR.mappingSatisfied(wide(base), mode: .relay)
+                   && KR.mappingSatisfied(wide(captured), mode: .secureInputCaptured)
+                   && !KR.mappingSatisfied(wide(base), mode: .secureInputCaptured)
+                   && KR.mappingSatisfied(wide(paused), mode: .secureInputPaused),
+                   "在位判据按四态严格校验")
+
+            // 端到端接线：MappingEngine <-> TapEngine <-> IOHIDOnlyFilter
+            final class T07Runner: ActionRunning {
+                var actions: [Action] = []
+                func run(_ action: Action) { actions.append(action) }
+            }
+            final class T07Forwarder: HIDEngineDelegate {
+                let engine: MappingEngine
+                init(_ engine: MappingEngine) { self.engine = engine }
+                func hidLog(_ message: String) {}
+                func hidButton(_ event: ButtonEvent) { engine.handle(event) }
+                func hidSeizeState(_ exclusive: Bool) {}
+            }
+
+            let savedMode = KR.mode
+            defer { KR.setMode(savedMode) }
+
+            var cfg = MappingConfig()
+            cfg.settings.holdMs = 350
+            cfg.settings.doubleMs = 0
+            let sudoMacro = Action.macro(steps: [.text("sudo\n")])
+            let macroA = Action.macro(steps: [.text("A")])
+            cfg.profiles["global"] = [
+                "menu": KeyBinding(tap: sudoMacro),
+                "tv": KeyBinding(tap: .layerToggle(2)),
+                "up": KeyBinding(tap: .keyStroke(key: "up_arrow", mods: []),
+                                 layers: ["2": macroA]),
+                "ok": KeyBinding(tap: .keyStroke(key: "return", mods: [])),
+                "back": KeyBinding(tap: .keyStroke(key: "delete", mods: [])),
+            ]
+            let runner = T07Runner()
+            let engine = MappingEngine(
+                config: cfg, runner: runner, delegate: nil,
+                dispatch: { $0() }, scheduleAfter: { _, _ in }, mainDispatch: { $0() },
+                isMouseActive: { false }, handleMouseKey: { _, _ in false }, deactivateMouse: {}
+            )
+            let forwarder = T07Forwarder(engine)
+            let filter = IOHIDOnlyFilter(forwarder)
+            let tap = TapEngine(delegate: nil)
+            tap.router = engine
+            engine.onTapRouteChanged = { route in
+                tap.setCaptured(KR.isCaptured(route: route))
+            }
+            tap.onMappingModeChanged = { mode, suspended in
+                filter.updateRouting(mode: mode, suspended: suspended)
+            }
+            var secureChanges: [Bool] = []
+            tap.onSecureInputChanged = { secureChanges.append($0) }
+
+            func clickViaIOHID(_ key: RemoteKey) {
+                filter.hidButton(ButtonEvent(key: key, isDown: true, timeNs: 0))
+                filter.hidButton(ButtonEvent(key: key, isDown: false, timeNs: 10))
+            }
+
+            // Scenario 1: 密码框基础态下原生回车与功能键触发宏并存
+            tap.applySecureInput(true)
+            let modeAfterEnter = KR.mode
+            clickViaIOHID(.menu)
+            clickViaIOHID(.ok)
+            expect(modeAfterEnter == .secureInputBase
+                   && secureChanges == [true]
+                   && runner.actions == [sudoMacro],
+                   "Scenario 1：密码框基础态下 .menu 触发宏而 .ok 被 IOHIDOnlyFilter 过滤留给内核原生回车",
+                   "mode=\(modeAfterEnter) actions=\(runner.actions) changes=\(secureChanges)")
+
+            // Scenario 2: Secure Input 期间切入层 2 使用方向键触发宏并退出还原
+            runner.actions.removeAll()
+            clickViaIOHID(.tv) // 进入层 2
+            let modeInLayer2 = KR.mode
+            clickViaIOHID(.up) // 触发层 2 宏 A
+            let actionsInLayer2 = runner.actions
+            runner.actions.removeAll()
+            clickViaIOHID(.tv) // 退出层 2
+            let modeAfterExitLayer2 = KR.mode
+            clickViaIOHID(.up) // 退回基础态后 .up 不再经 IOHID 放行
+            expect(modeInLayer2 == .secureInputCaptured
+                   && actionsInLayer2 == [macroA]
+                   && modeAfterExitLayer2 == .secureInputBase
+                   && runner.actions.isEmpty,
+                   "Scenario 2：Secure Input 切入层 2 自动升为 secureInputCaptured 放行方向宏，退出层 2 还原为 secureInputBase",
+                   "inL2=\(modeInLayer2) acts=\(actionsInLayer2) after=\(modeAfterExitLayer2) post=\(runner.actions)")
+
+            // Scenario 3: 暂停遥控期间进入或处于 Secure Input 全键完全静默
+            runner.actions.removeAll()
+            expect(IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty
+                   && IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty,
+                   "Scenario 3：暂停态下不论常规或 Secure Input 放行集合均为空",
+                   "paused=\(IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true)) relaySusp=\(IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true))")
+
+            engine.setSuspended(true)
+            tap.setSuspended(true)
+            filter.updateRouting(mode: KR.mode, suspended: true)
+            clickViaIOHID(.ok); clickViaIOHID(.left); clickViaIOHID(.menu); clickViaIOHID(.back)
+            expect(KR.mode == .secureInputPaused && runner.actions.isEmpty,
+                   "Scenario 3：暂停遥控 + Secure Input 切至 secureInputPaused 且全键静默",
+                   "mode=\(KR.mode) actions=\(runner.actions)")
+
+            // 退出 Secure Input 恢复 .relay
+            tap.setSuspended(false)
+            tap.applySecureInput(false)
+            expect(KR.mode == .relay && !tap.isSecureInputActive && secureChanges == [true, false],
+                   "退出 Secure Input 恢复中转态并通知回调",
+                   "mode=\(KR.mode) active=\(tap.isSecureInputActive) changes=\(secureChanges)")
         }
 
         // 终审-4. 方向键分流：鼠标模式捕获态 → 吞给引擎（MouseMode 消费），autorepeat 吞弃。
