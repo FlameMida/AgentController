@@ -80,20 +80,26 @@ enum EnvironmentCheck {
 
     // MARK: - 遥控器连接
 
-    /// 只读枚举 IOHID 设备集，匹配小米遥控器 VID/PID（与 HIDEngine 一致）。
-    /// 注意：只 create + setDeviceMatching + copyDevices，**不调用 IOHIDManagerOpen**——
+    /// 只读枚举 IOHID 设备集，使用多遥控器匹配规则并通过 RemoteRegistry.acceptsHIDDevice 门控。
+    /// 注意：只 create + setDeviceMatchingMultiple + copyDevices，**不调用 IOHIDManagerOpen**——
     /// 枚举 device set 不需要 open，open 会触发输入监控权限判定且可能与
     /// 主 HIDEngine 的会话相互干扰。用完即弃（ARC 释放，无需 close）。
     static func remoteConnected(vendorID: Int = RemoteIdentity.vendorID,
                                 productID: Int = RemoteIdentity.productID) -> EnvCheckResult {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        IOHIDManagerSetDeviceMatching(manager, [
-            kIOHIDVendorIDKey as String: vendorID,
-            kIOHIDProductIDKey as String: productID,
-        ] as CFDictionary)
-        let count = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.count ?? 0
+        let criteria = RemoteRegistry.hidMatchingCriteria(configuredVendorID: vendorID,
+                                                          configuredProductID: productID)
+        IOHIDManagerSetDeviceMatchingMultiple(manager, criteria as CFArray)
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        let matched = devices.contains { dev in
+            let vid = (IOHIDDeviceGetProperty(dev, kIOHIDVendorIDKey as CFString) as? NSNumber)?.intValue ?? 0
+            let pid = (IOHIDDeviceGetProperty(dev, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue ?? 0
+            let name = IOHIDDeviceGetProperty(dev, kIOHIDProductKey as CFString) as? String
+            return RemoteRegistry.acceptsHIDDevice(vendorID: vid, productID: pid, productName: name,
+                                                   configuredVendorID: vendorID, configuredProductID: productID)
+        }
         return EnvCheckResult(
-            state: count > 0 ? .granted : .denied,
+            state: matched ? .granted : .denied,
             guideURL: URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings"))
     }
 }

@@ -992,6 +992,26 @@ enum SelfTest {
             expect(KeyDisplay.selfCheck() && !hasEmojiInKeyDisplay,
                    "KeyDisplay 覆盖全部 RemoteKey 且零 Emoji")
         }
+
+        // ===== Subproject #2 T02: Settings 可选字段编解码兼容 =====
+        do {
+            let legacyJSON = #"{"holdMs":350,"doubleMs":250}"#
+            let legacy = try? JSONDecoder().decode(MappingConfig.Settings.self, from: Data(legacyJSON.utf8))
+            expect(legacy?.remoteUsageOverrides == nil && legacy?.micExtendKeepAlive == nil,
+                   "旧版 Settings JSON 缺省 remoteUsageOverrides 与 micExtendKeepAlive 可直接解码")
+
+            var s = MappingConfig.Settings()
+            s.remoteUsageOverrides = ["star": "0x0C:0x0196"]
+            s.micExtendKeepAlive = false
+            if let data = try? JSONEncoder().encode(s),
+               let back = try? JSONDecoder().decode(MappingConfig.Settings.self, from: data) {
+                expect(back.remoteUsageOverrides == ["star": "0x0C:0x0196"]
+                       && back.micExtendKeepAlive == false,
+                       "Settings 编解码往返完整保留 remoteUsageOverrides 与 micExtendKeepAlive")
+            } else {
+                expect(false, "Settings 编解码往返完整保留 remoteUsageOverrides 与 micExtendKeepAlive")
+            }
+        }
     }
 
     private static func runMapping(_ ctx: TestContext) {
@@ -2000,6 +2020,71 @@ enum SelfTest {
                 expect(false, "构造合成 F13 CGEvent")
             }
         }
+
+        // ===== Subproject #2 T02: 四款目标遥控器与普通键盘的识别、安全过滤与 HIDUsage 解析 =====
+        do {
+            let rc003Accepted = RemoteRegistry.acceptsHIDDevice(
+                vendorID: 0x2717, productID: 0x32B8, productName: "MI RC")
+            let rc003Model = RemoteRegistry.identify(
+                vendorID: 0x2717, productID: 0x32B8, productName: "MI RC")
+            let rc001Accepted = RemoteRegistry.acceptsHIDDevice(
+                vendorID: 0x2717, productID: 0x32B9, productName: "MI RC")
+            let rc001Model = RemoteRegistry.identify(
+                vendorID: 0x2717, productID: 0x32B9, productName: "MI RC")
+            let g9n9nAccepted = RemoteRegistry.acceptsHIDDevice(
+                vendorID: 0x18D1, productID: 0x9450, productName: "Chromecast Remote")
+            let g9n9nModel = RemoteRegistry.identify(
+                vendorID: 0x18D1, productID: 0x9450, productName: "Chromecast Remote")
+            let g9n9nBTModel = RemoteRegistry.identify(
+                vendorID: 0x00E0, productID: 0x0110, productName: "Chromecast Remote")
+            let gy3leAccepted = RemoteRegistry.acceptsHIDDevice(
+                vendorID: 0x18D1, productID: 0x9999, productName: "Google TV Streamer Remote")
+            let gy3leModel = RemoteRegistry.identify(
+                vendorID: 0x18D1, productID: 0x9999, productName: "Google TV Streamer Remote", disModelNumber: "GY3LE")
+            let gy3leByName = RemoteRegistry.identify(
+                vendorID: 0x18D1, productID: 0x9999, productName: "Google TV Streamer Remote", disModelNumber: nil)
+            let keyboardAccepted = RemoteRegistry.acceptsHIDDevice(
+                vendorID: 0x18D1, productID: 0x5044, productName: "Google Magic Keyboard")
+            let mouseAccepted = RemoteRegistry.acceptsHIDDevice(
+                vendorID: 0x18D1, productID: 0x5045, productName: "Google Wireless Mouse")
+            let customAccepted = RemoteRegistry.acceptsHIDDevice(
+                vendorID: 0x046D, productID: 0xC52B, productName: "Third Party Remote",
+                configuredVendorID: 0x046D, configuredProductID: 0xC52B)
+            let customModel = RemoteRegistry.identify(
+                vendorID: 0x046D, productID: 0xC52B, productName: "Third Party Remote")
+
+            expect(rc003Accepted && rc003Model == .rc003
+                   && rc001Accepted && rc001Model == .rc001
+                   && g9n9nAccepted && g9n9nModel == .g9n9n && g9n9nModel != .gy3le && g9n9nBTModel == .g9n9n
+                   && gy3leAccepted && gy3leModel == .gy3le && gy3leByName == .gy3le
+                   && !keyboardAccepted && !mouseAccepted
+                   && customAccepted && customModel == .generic,
+                   "四款目标遥控器与普通键盘的识别与安全过滤",
+                   "rc003=\(rc003Model) rc001=\(rc001Model) g9=\(g9n9nModel) gy=\(gy3leModel) kb=\(keyboardAccepted)")
+
+            let parsedStar = HIDUsage.parse("0x0C:0x0196")
+            let parsedUp = HIDUsage.parse("0x07:0x52")
+            expect(parsedStar?.page == 0x0C && parsedStar?.usage == 0x0196
+                   && parsedStar?.hidutilValue == 0xC00000196
+                   && parsedUp?.hidutilValue == 0x700000052
+                   && HIDUsage.parse("invalid") == nil
+                   && HIDUsage.parse("0x0C:") == nil
+                   && HIDUsage.parse("0xZZ:0x01") == nil
+                   && HIDUsage.parse("12:34") == nil,
+                   "HIDUsage.parse 精确解析双页格式并拒绝非法字符串",
+                   "star=\(String(describing: parsedStar))")
+
+            let detectedG9 = DetectedRemote(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450,
+                                            productName: "Chromecast Remote")
+            RemoteIdentity.activateDetected(detectedG9)
+            let activatedOK = RemoteIdentity.vendorID == 0x18D1
+                && RemoteIdentity.productID == 0x9450
+                && RemoteIdentity.activeModel == .g9n9n
+                && RemoteIdentity.hidutilMatching == #"{"VendorID":0x18D1,"ProductID":0x9450}"#
+            RemoteIdentity.configure(vendorID: nil, productID: nil)
+            expect(activatedOK && RemoteIdentity.activeModel == .rc003,
+                   "RemoteIdentity.activateDetected 同步活跃型号与 hidutil matching 串")
+        }
     }
 
     private static func runHealth(_ ctx: TestContext) {
@@ -2499,6 +2584,54 @@ enum SelfTest {
             expect(g9?.keys.count == 15 && volHit == "volUp" && upHit == "up" && missHit == nil,
                    "g9n9n hotspots.json 奇偶多边形精确命中侧边 volUp 与方向 up、画布外返回 nil",
                    "keys=\(g9?.keys.count ?? 0) volHit=\(String(describing: volHit)) upHit=\(String(describing: upHit)) miss=\(String(describing: missHit))")
+        }
+
+        // ===== Subproject #2 T02: 休眠断连保留上次型号且仅连接未知设备时回退通用模型 =====
+        do {
+            let fresh = AppModel.resolveDisplayModel(connected: false, activeModel: .rc003, persistedModel: nil)
+            let sleepAfterG9 = AppModel.resolveDisplayModel(connected: false, activeModel: .g9n9n, persistedModel: .g9n9n)
+            let unknownConnected = AppModel.resolveDisplayModel(connected: true, activeModel: .generic, persistedModel: .g9n9n)
+            let unknownDisconnected = AppModel.resolveDisplayModel(connected: false, activeModel: .generic, persistedModel: .g9n9n)
+            expect(fresh == .rc003
+                   && sleepAfterG9 == .g9n9n
+                   && unknownConnected == .generic
+                   && unknownDisconnected == .g9n9n,
+                   "休眠断连保留上次型号且仅连接未知设备时回退通用模型",
+                   "fresh=\(fresh) sleep=\(sleepAfterG9) unkConn=\(unknownConnected) unkDisc=\(unknownDisconnected)")
+
+            let d = UserDefaults.standard
+            let savedRaw = d.object(forKey: Prefs.lastDetectedRemoteModel)
+            defer {
+                if let savedRaw { d.set(savedRaw, forKey: Prefs.lastDetectedRemoteModel) }
+                else { d.removeObject(forKey: Prefs.lastDetectedRemoteModel) }
+            }
+            d.removeObject(forKey: Prefs.lastDetectedRemoteModel)
+            let tmpCfg = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-t02-appmodel-\(ProcessInfo.processInfo.processIdentifier).json")
+            defer { try? FileManager.default.removeItem(at: tmpCfg) }
+            let (initialDisplay, persistedG9, afterSleep, whileGeneric, persistedStillG9) = MainActor.assumeIsolated {
+                let appModel = AppModel(configURL: tmpCfg)
+                let initialDisplay = appModel.displayRemoteModel
+                appModel.noteConnection(true, name: "Chromecast Remote")
+                appModel.noteDetectedRemote(DetectedRemote(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450,
+                                                           productName: "Chromecast Remote"))
+                let persistedG9 = d.string(forKey: Prefs.lastDetectedRemoteModel)
+                appModel.noteConnection(false, name: nil)
+                let afterSleep = appModel.displayRemoteModel
+                appModel.noteConnection(true, name: "Third Party")
+                appModel.noteDetectedRemote(DetectedRemote(model: .generic, vendorID: 0x046D, productID: 0xC52B,
+                                                           productName: "Third Party"))
+                let whileGeneric = appModel.displayRemoteModel
+                let persistedStillG9 = d.string(forKey: Prefs.lastDetectedRemoteModel)
+                return (initialDisplay, persistedG9, afterSleep, whileGeneric, persistedStillG9)
+            }
+            expect(initialDisplay == .rc003
+                   && persistedG9 == RemoteModel.g9n9n.rawValue
+                   && afterSleep == .g9n9n
+                   && whileGeneric == .generic
+                   && persistedStillG9 == RemoteModel.g9n9n.rawValue,
+                   "AppModel 休眠型号 UserDefaults 持久化且不因未知设备覆盖最近已知型号",
+                   "init=\(initialDisplay) persisted=\(String(describing: persistedG9)) sleep=\(afterSleep) gen=\(whileGeneric)")
         }
     }
 }

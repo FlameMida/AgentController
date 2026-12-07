@@ -94,7 +94,7 @@ enum RemoteAnnotationLayout {
     ]
 
     static func radius(of key: RemoteKey, model: RemoteModel) -> CGFloat {
-        let rc2 = model == .rc2Pro
+        let rc2 = model == .rc003
         switch key {
         case .power, .voice:              return rc2 ? 12.6 : 17
         case .up, .down, .left, .right:   return 6
@@ -114,7 +114,7 @@ enum RemoteAnnotationLayout {
     }
 
     static func labels(model: RemoteModel) -> [Label] {
-        let ys = model == .rc2Pro ? rc2ProLabelY : genericLabelY
+        let ys = model == .rc003 ? rc2ProLabelY : genericLabelY
         return order.map { key in
             let s = side(of: key)
             let a = RemoteDiagram.anchor(of: key, model: model)
@@ -168,8 +168,8 @@ enum RemoteAnnotationLayout {
                    && panelLayout(contentWidth: 688).annotated
                    && !panelLayout(contentWidth: 520).annotated,
                    "RemoteAnnotationLayout 响应式缩放与窄窗回退")
-        for model in [RemoteModel.generic, .rc2Pro] {
-            let expectedY = model == .rc2Pro ? rc2ProLabelY : genericLabelY
+        for model in [RemoteModel.generic, .rc003] {
+            let expectedY = model == .rc003 ? rc2ProLabelY : genericLabelY
             let ls = labels(model: model)
             ctx.expect(ls.count == 13 && Set(ls.map(\.key)).count == 13
                        && Set(ls.filter { $0.side == .left }.map(\.key)) == [.power, .up, .left, .back, .home, .menu],
@@ -192,7 +192,7 @@ enum RemoteAnnotationLayout {
         if let p = labels(model: .generic).first(where: { $0.key == .power }) {
             ctx.expect(abs(p.end.x - 200) <= 0.5 && abs(p.end.y - 46) <= 0.5, "RemoteAnnotationLayout generic power 坐标")
         }
-        if let p = labels(model: .rc2Pro).first(where: { $0.key == .tv }) {
+        if let p = labels(model: .rc003).first(where: { $0.key == .tv }) {
             ctx.expect(abs(p.end.x - 290.6) <= 0.5 && abs(p.end.y - 264.3) <= 0.5, "RemoteAnnotationLayout rc2Pro tv 坐标")
         }
         ctx.expect(next(after: .power, direction: .down) == .voice

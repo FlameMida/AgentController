@@ -11,10 +11,19 @@ enum RemoteIdentity {
 
     nonisolated(unsafe) private(set) static var vendorID  = defaultVendorID
     nonisolated(unsafe) private(set) static var productID = defaultProductID
+    nonisolated(unsafe) private(set) static var activeModel: RemoteModel = .rc003
 
     static func configure(vendorID: Int?, productID: Int?) {
         self.vendorID  = vendorID  ?? defaultVendorID
         self.productID = productID ?? defaultProductID
+        self.activeModel = RemoteRegistry.identify(vendorID: self.vendorID, productID: self.productID)
+    }
+
+    /// 运行时自动识别到新设备时更新活跃身份（断连时不清除，确保退出仍能卸载最后安装设备的 hidutil 映射）。
+    static func activateDetected(_ detected: DetectedRemote) {
+        self.vendorID = detected.vendorID
+        self.productID = detected.productID
+        self.activeModel = detected.model
     }
 
     /// hidutil --matching 串（纯函数，供自测）。与 VID/PID 始终同步生成。
@@ -224,6 +233,10 @@ struct MappingConfig: Codable {
         var voiceOutputDevice: String? = nil
         /// 追加的终端类 App bundle id（focus_input 一级兜底白名单，与内置列表合并）。
         var terminalApps: [String]? = nil
+        /// 可选按逻辑键覆盖 HID (page, usage)，如 {"star": "0x0C:0x0196"}。
+        var remoteUsageOverrides: [String: String]? = nil
+        /// ATVV 长语音 10 秒保活（MIC_EXTEND），nil 视为开启。
+        var micExtendKeepAlive: Bool? = nil
     }
     var version: Int = currentVersion
     var settings: Settings = Settings()

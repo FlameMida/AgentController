@@ -185,7 +185,7 @@ enum RC2ProGeometry {
         for k in RemoteKey.xiaomi13Keys {
             ctx.expect(key(at: anchor(of: k)) == k
                        && RemoteDiagramGeometry.key(at: RemoteDiagram.anchor(of: k, model: .generic)) == k
-                       && RemoteDiagram.anchor(of: k, model: .rc2Pro) == anchor(of: k),
+                       && RemoteDiagram.anchor(of: k, model: .rc003) == anchor(of: k),
                        "RC2ProGeometry 命中回环 \(k.rawValue)")
         }
         ctx.expect(key(at: CGPoint(x: 10, y: 10)) == nil && key(at: CGPoint(x: 90, y: 400)) == nil,

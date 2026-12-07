@@ -39,6 +39,8 @@ enum Prefs {
     /// 上次运行结束时两项核心权限的授权快照（升级失权检测，ux-flows 旅程 7）
     static let lastAxGranted = "com.agentcontroller.pref.lastAxGranted"
     static let lastImGranted = "com.agentcontroller.pref.lastImGranted"
+    /// 最近一次自动识别到的已知遥控器型号（蓝牙休眠断连时保持展示；首次安装默认 rc003）
+    static let lastDetectedRemoteModel = "com.agentcontroller.pref.lastDetectedRemoteModel"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -54,6 +56,7 @@ enum Prefs {
             closeNoticeAcknowledged: false,
             lastAxGranted: false,
             lastImGranted: false,
+            lastDetectedRemoteModel: RemoteModel.rc003.rawValue,
         ])
     }
 }
@@ -246,15 +249,43 @@ final class AppModel: ObservableObject {
     // 运行时状态（服务回调镜像，主线程更新）
     @Published var connected = false
     @Published var deviceName: String?
-    /// 遥控器型号（已连接 + 生效 VID/PID）：决定示意图画法。
-    var remoteModel: RemoteModel {
-        RemoteModel.resolve(connected: connected,
-                            vendorID: RemoteIdentity.vendorID, productID: RemoteIdentity.productID)
+    /// 当前活跃硬件识别型号（由 HID / BLE DIS 融合回推）。
+    @Published var activeRemoteModel: RemoteModel = .rc003
+    /// 最近一次已持久化的已知型号（休眠断连时保持展示，不落回通用模型）。
+    @Published private(set) var persistedRemoteModel: RemoteModel = .rc003
+
+    /// 纯函数：根据连接态、当前活跃型号与最近持久化型号解析展示型号。
+    nonisolated static func resolveDisplayModel(connected: Bool,
+                                                activeModel: RemoteModel,
+                                                persistedModel: RemoteModel?) -> RemoteModel {
+        if connected {
+            return activeModel
+        }
+        if let persistedModel, persistedModel != .generic {
+            return persistedModel
+        }
+        return .rc003
     }
-    /// 显示用型号名：RC 2 Pro 恒显示「MI RC 2 Pro」，其他型号用上报名（见 RemoteModel.displayName）。
+
+    /// 界面展示型号（休眠断连保留最近已知型号；仅已连接未知第三方设备时返回 .generic）。
+    var displayRemoteModel: RemoteModel {
+        Self.resolveDisplayModel(connected: connected,
+                                 activeModel: activeRemoteModel,
+                                 persistedModel: persistedRemoteModel)
+    }
+
+    /// 兼容旧视图调用的别名。
+    var remoteModel: RemoteModel { displayRemoteModel }
+
+    /// 侧栏头 / 菜单栏状态卡显示的型号名。
     var displayDeviceName: String {
-        RemoteModel.displayName(reported: deviceName, vendorID: RemoteIdentity.vendorID,
-                                productID: RemoteIdentity.productID)
+        if displayRemoteModel != .generic {
+            return displayRemoteModel.displayName
+        }
+        if let deviceName, !deviceName.isEmpty {
+            return deviceName
+        }
+        return RemoteModel.generic.displayName
     }
     @Published var activeLayer = 0
     @Published var voiceActive = false
@@ -312,6 +343,16 @@ final class AppModel: ObservableObject {
         self.showHintBar = d.object(forKey: Prefs.showHintBar) == nil ? true : d.bool(forKey: Prefs.showHintBar)
         self.statusItemCompact = d.bool(forKey: Prefs.statusItemCompact)
         self.hasCompletedOnboarding = d.bool(forKey: Prefs.onboardingDone)
+        let restoredModel: RemoteModel
+        if let rawModel = d.string(forKey: Prefs.lastDetectedRemoteModel),
+           let stored = RemoteModel(rawValue: rawModel),
+           stored != .generic {
+            restoredModel = stored
+        } else {
+            restoredModel = .rc003
+        }
+        self.persistedRemoteModel = restoredModel
+        self.activeRemoteModel = restoredModel
         if configURL == ConfigStore.defaultURL() {
             _ = ConfigStore.importLegacyIfNeeded(to: configURL)
         }
@@ -454,6 +495,18 @@ final class AppModel: ObservableObject {
         connected = ok
         deviceName = ok ? name : deviceName
         if !ok { batteryPercent = nil }
+    }
+
+    /// 更新自动识别到的遥控器型号；仅 4 款已知硬件写入 UserDefaults 持久化。
+    func noteDetectedRemote(_ detected: DetectedRemote) {
+        activeRemoteModel = detected.model
+        if detected.model != .generic {
+            persistedRemoteModel = detected.model
+            UserDefaults.standard.set(detected.model.rawValue, forKey: Prefs.lastDetectedRemoteModel)
+        }
+        if let name = detected.productName, !name.isEmpty {
+            deviceName = name
+        }
     }
 
     func noteLayer(_ layer: Int) {
