@@ -794,9 +794,50 @@ enum SelfTest {
                    "doubleMs 默认 250（有双击绑定时窗口必须 >0）", "\(cfg.settings.doubleMs)")
         }
 
-        // FX-2. 鼠标模式入口（P4）：默认配置电源长按 = mouse_mode。
-        expect(defaultConfig().profiles["global"]?["power"]?.hold == .mouseMode,
-               "默认配置：电源长按=鼠标模式入口")
+        // ===== T05: v9 电源键默认映射与旧配置平滑迁移 =====
+        do {
+            expect(MappingConfig.currentVersion == 9,
+                   "MappingConfig.currentVersion 升级至 9",
+                   "actual=\(MappingConfig.currentVersion)")
+            let defPower = defaultConfig().profiles["global"]?["power"]
+            expect(defPower?.tap == .mouseMode && defPower?.hold == .system("display_sleep"),
+                   "v9 默认电源键：tap=mouseMode, hold=display_sleep",
+                   "tap=\(String(describing: defPower?.tap)) hold=\(String(describing: defPower?.hold))")
+
+            // 迁移 A1：旧 v8 默认（tap=display_sleep, hold=mouseMode）
+            var v8a = MappingConfig()
+            v8a.version = 8
+            v8a.profiles["global"] = ["power": KeyBinding(tap: .system("display_sleep"), hold: .mouseMode)]
+            let mA = migrateConfigIfNeeded(v8a)
+            expect(mA.version == 9
+                   && mA.profiles["global"]?["power"]?.tap == .mouseMode
+                   && mA.profiles["global"]?["power"]?.hold == .system("display_sleep"),
+                   "v8 默认电源键(display_sleep/mouseMode)平滑迁移至 v9",
+                   "v=\(mA.version) power=\(String(describing: mA.profiles["global"]?["power"]))")
+
+            // 迁移 A2：旧默认（tap=display_sleep, hold=nil）
+            var v8a2 = MappingConfig()
+            v8a2.version = 8
+            v8a2.profiles["global"] = ["power": KeyBinding(tap: .system("display_sleep"), hold: nil)]
+            let mA2 = migrateConfigIfNeeded(v8a2)
+            expect(mA2.version == 9
+                   && mA2.profiles["global"]?["power"]?.tap == .mouseMode
+                   && mA2.profiles["global"]?["power"]?.hold == .system("display_sleep"),
+                   "v8 默认电源键(display_sleep/nil)平滑迁移至 v9",
+                   "v=\(mA2.version) power=\(String(describing: mA2.profiles["global"]?["power"]))")
+
+            // 迁移 B：用户自定义电源键保留不动
+            var v8b = MappingConfig()
+            v8b.version = 8
+            v8b.profiles["global"] = ["power": KeyBinding(tap: .openApp("com.mitchellh.ghostty"),
+                                                          hold: .system("lock_screen"))]
+            let mB = migrateConfigIfNeeded(v8b)
+            expect(mB.version == 9
+                   && mB.profiles["global"]?["power"]?.tap == .openApp("com.mitchellh.ghostty")
+                   && mB.profiles["global"]?["power"]?.hold == .system("lock_screen"),
+                   "v8 用户自定义电源键迁移至 v9 时原样保留",
+                   "v=\(mB.version) power=\(String(describing: mB.profiles["global"]?["power"]))")
+        }
 
         // FX-4. app_mru_back 是合法的 system 动作 JSON（可绑定）。
         do {
@@ -1113,6 +1154,245 @@ enum SelfTest {
                    "MappingEngine 经 mainDispatch 统一在主线程调用 ActionRunner",
                    "actions=\(runner.actions.count) flags=\(runner.inMainFlags) mainDispatch=\(mainDispatchCount)")
         }
+
+        // ===== T05: 逃生键门控、单模态互斥与基础态返回键长按连续退格 =====
+        do {
+            final class T05Clock {
+                private var now = 0
+                private var pending: [(at: Int, work: () -> Void)] = []
+                func schedule(_ ms: Int, _ work: @escaping () -> Void) {
+                    pending.append((now + max(0, ms), work))
+                }
+                func advance(_ ms: Int) {
+                    let target = now + ms
+                    while let idx = pending.enumerated()
+                        .filter({ $0.element.at <= target })
+                        .min(by: { $0.element.at < $1.element.at })?.offset {
+                        let item = pending.remove(at: idx)
+                        now = item.at
+                        item.work()
+                    }
+                    now = target
+                }
+            }
+            final class T05Runner: ActionRunning {
+                var actions: [Action] = []
+                var onAction: ((Action) -> Void)?
+                func run(_ action: Action) {
+                    actions.append(action)
+                    onAction?(action)
+                }
+            }
+            final class T05Delegate: MappingEngineDelegate {
+                var layers: [Int] = []
+                func mappingLog(_ message: String) {}
+                func layerChanged(_ layer: Int) { layers.append(layer) }
+            }
+
+            // 1) 基础态长按菜单键超过 1.5s 不会误关刚弹出的系统功能菜单
+            do {
+                let clock = T05Clock()
+                let runner = T05Runner()
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 350
+                cfg.settings.doubleMs = 0
+                cfg.profiles["global"] = [
+                    "menu": KeyBinding(tap: .overlay("window_picker"), hold: .overlay("system_menu")),
+                ]
+                var escapeCount = 0
+                let engine = MappingEngine(
+                    config: cfg, runner: runner, delegate: nil,
+                    dispatch: { $0() },
+                    scheduleAfter: { ms, w in clock.schedule(ms, w) },
+                    mainDispatch: { $0() },
+                    isMouseActive: { false },
+                    handleMouseKey: { _, _ in false },
+                    deactivateMouse: {}
+                )
+                engine.onEscapeHatch = { escapeCount += 1 }
+                runner.onAction = { action in
+                    if action == .overlay("system_menu") {
+                        engine.setOverlayCapture { _ in }
+                    }
+                }
+                engine.handle(ButtonEvent(key: .menu, isDown: true, timeNs: 0))
+                clock.advance(350)
+                let opened = engine.tapRoute.uiCapture
+                clock.advance(1450) // 累计 1800ms
+                engine.handle(ButtonEvent(key: .menu, isDown: false, timeNs: 1800))
+                expect(opened && escapeCount == 0 && engine.tapRoute.uiCapture,
+                       "基础态长按菜单键超过 1.5s 不误关刚弹出的系统功能菜单",
+                       "opened=\(opened) escape=\(escapeCount) uiCapture=\(engine.tapRoute.uiCapture)")
+            }
+
+            // 2) 层 2 与鼠标模式下长按菜单键 1.5s 触发全局逃生回到基础态
+            do {
+                let clock = T05Clock()
+                let runner = T05Runner()
+                let del = T05Delegate()
+                var mouseActive = false
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 350
+                cfg.settings.doubleMs = 0
+                cfg.profiles["global"] = ["tv": KeyBinding(tap: .layerToggle(2))]
+                var escapeCount = 0
+                let engine = MappingEngine(
+                    config: cfg, runner: runner, delegate: del,
+                    dispatch: { $0() },
+                    scheduleAfter: { ms, w in clock.schedule(ms, w) },
+                    mainDispatch: { $0() },
+                    isMouseActive: { mouseActive },
+                    handleMouseKey: { k, _ in
+                        guard mouseActive else { return false }
+                        return [.up, .down, .left, .right, .ok, .menu, .back].contains(k)
+                    },
+                    deactivateMouse: { mouseActive = false }
+                )
+                engine.onEscapeHatch = { escapeCount += 1 }
+                // 2a: 层 2 逃生
+                engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+                engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 10))
+                engine.handle(ButtonEvent(key: .menu, isDown: true, timeNs: 20))
+                clock.advance(1500)
+                engine.handle(ButtonEvent(key: .menu, isDown: false, timeNs: 1520))
+                let l2Escaped = engine.tapRoute.effectiveLayer == 0 && escapeCount == 1
+                // 2b: 鼠标模式逃生
+                mouseActive = true
+                engine.refreshTapRoute()
+                engine.handle(ButtonEvent(key: .menu, isDown: true, timeNs: 2000))
+                clock.advance(1500)
+                engine.handle(ButtonEvent(key: .menu, isDown: false, timeNs: 3500))
+                let mouseEscaped = !mouseActive && engine.tapRoute.effectiveLayer == 0 && escapeCount == 2
+                expect(l2Escaped && mouseEscaped,
+                       "在层 2 或鼠标模式下长按菜单键 1.5s 触发全局逃生回到基础态",
+                       "l2=\(l2Escaped) mouse=\(mouseEscaped) active=\(mouseActive) escapes=\(escapeCount)")
+            }
+
+            // 3) 单模态互斥：鼠标模式 <-> 层 2 <-> 浮层捕获
+            do {
+                let clock = T05Clock()
+                let runner = T05Runner()
+                let del = T05Delegate()
+                var mouseActive = true
+                var mouseConsumed: [RemoteKey] = []
+                var dismissCount = 0
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 350
+                cfg.settings.doubleMs = 0
+                cfg.profiles["global"] = [
+                    "tv": KeyBinding(tap: .layerToggle(2)),
+                    "power": KeyBinding(tap: .mouseMode),
+                    "up": KeyBinding(tap: .keyStroke(key: "up_arrow", mods: []),
+                                     layers: ["2": .tabJump(dir: 1, index: nil)]),
+                ]
+                let engine = MappingEngine(
+                    config: cfg, runner: runner, delegate: del,
+                    dispatch: { $0() },
+                    scheduleAfter: { ms, w in clock.schedule(ms, w) },
+                    mainDispatch: { $0() },
+                    isMouseActive: { mouseActive },
+                    handleMouseKey: { k, isDown in
+                        guard mouseActive else { return false }
+                        if [.up, .down, .left, .right, .ok, .menu, .back].contains(k) {
+                            if isDown { mouseConsumed.append(k) }
+                            return true
+                        }
+                        return false
+                    },
+                    deactivateMouse: { mouseActive = false }
+                )
+                engine.onDismissOverlay = { dismissCount += 1 }
+                runner.onAction = { action in
+                    if action == .mouseMode {
+                        mouseActive.toggle()
+                        engine.refreshTapRoute()
+                    }
+                }
+                // 3a: 鼠标模式下单击 TV -> 自动退鼠标模式并进层 2 -> 按方向键走层 2 绑定
+                engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+                engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 10))
+                let exitedMouseEnteredL2 = !mouseActive && engine.tapRoute.effectiveLayer == 2 && del.layers == [2]
+                engine.handle(ButtonEvent(key: .up, isDown: true, timeNs: 20))
+                engine.handle(ButtonEvent(key: .up, isDown: false, timeNs: 30))
+                let upUsedL2 = mouseConsumed.isEmpty && runner.actions.last == .tabJump(dir: 1, index: nil)
+
+                // 3b: 层 2 中触发 .mouseMode -> 自动退出层 2 并开启鼠标模式
+                engine.handle(ButtonEvent(key: .power, isDown: true, timeNs: 40))
+                engine.handle(ButtonEvent(key: .power, isDown: false, timeNs: 50))
+                let l2ToMouse = mouseActive && engine.tapRoute.effectiveLayer == 0
+
+                // 3c: 打开浮层 -> 自动退出鼠标模式；再进层 2 后打开浮层 -> 自动退出层 2
+                engine.setOverlayCapture { _ in }
+                let overlayClearedMouse = !mouseActive && engine.tapRoute.uiCapture
+                engine.setOverlayCapture(nil)
+                engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 60))
+                engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 70))
+                engine.setOverlayCapture { _ in }
+                let overlayClearedL2 = engine.tapRoute.effectiveLayer == 0 && engine.tapRoute.uiCapture
+
+                expect(exitedMouseEnteredL2 && upUsedL2 && l2ToMouse && overlayClearedMouse && overlayClearedL2,
+                       "单模态互斥：鼠标模式、层 2 与浮层捕获互相排他自动退出前态",
+                       "m2l=\(exitedMouseEnteredL2) upL2=\(upUsedL2) l2m=\(l2ToMouse) ovM=\(overlayClearedMouse) ovL=\(overlayClearedL2) dismiss=\(dismissCount)")
+            }
+
+            // 4) 层 0 基础态按住返回键连续退格（350/425/500/575ms 共 4 次），松开/暂停/切层即停
+            do {
+                let clock = T05Clock()
+                let runner = T05Runner()
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 350
+                cfg.settings.doubleMs = 0
+                cfg.settings.deleteAllOnHold = false
+                cfg.profiles["global"] = [
+                    "back": KeyBinding(tap: .keyStroke(key: "delete", mods: [])),
+                    "tv": KeyBinding(tap: .layerToggle(2)),
+                ]
+                let engine = MappingEngine(
+                    config: cfg, runner: runner, delegate: nil,
+                    dispatch: { $0() },
+                    scheduleAfter: { ms, w in clock.schedule(ms, w) },
+                    mainDispatch: { $0() },
+                    isMouseActive: { false },
+                    handleMouseKey: { _, _ in false },
+                    deactivateMouse: {}
+                )
+                engine.handle(ButtonEvent(key: .back, isDown: true, timeNs: 0))
+                clock.advance(580)
+                let countAt580 = runner.actions.count
+                engine.handle(ButtonEvent(key: .back, isDown: false, timeNs: 580))
+                clock.advance(300)
+                let stoppedAfterUp = runner.actions.count == countAt580
+                    && runner.actions.allSatisfy { $0 == .keyStroke(key: "delete", mods: []) }
+
+                // 按住中途暂停立即停止连发
+                runner.actions.removeAll()
+                engine.handle(ButtonEvent(key: .back, isDown: true, timeNs: 1000))
+                clock.advance(430) // 350 + 425 = 2 次
+                let beforeSuspend = runner.actions.count
+                engine.setSuspended(true)
+                clock.advance(300)
+                let stoppedOnSuspend = beforeSuspend == 2 && runner.actions.count == 2
+                engine.setSuspended(false)
+
+                // deleteAllOnHold == true 仍仅单发全选+删除宏
+                runner.actions.removeAll()
+                cfg.settings.deleteAllOnHold = true
+                engine.setConfig(cfg)
+                engine.handle(ButtonEvent(key: .back, isDown: true, timeNs: 2000))
+                clock.advance(600)
+                engine.handle(ButtonEvent(key: .back, isDown: false, timeNs: 2600))
+                let deleteAllSingle = runner.actions.count == 1
+                    && runner.actions[0] == .macro(steps: [
+                        .action(.keyStroke(key: "a", mods: ["left_cmd"])),
+                        .action(.keyStroke(key: "delete", mods: [])),
+                    ])
+
+                expect(MappingEngine.backRepeatIntervalMs == 75
+                       && countAt580 == 4 && stoppedAfterUp && stoppedOnSuspend && deleteAllSingle,
+                       "基础态按住返回键每 75ms 连续退格并在松手/暂停时立即停止",
+                       "at580=\(countAt580) stoppedUp=\(stoppedAfterUp) suspend=\(stoppedOnSuspend) delAll=\(deleteAllSingle)")
+            }
+        }
     }
 
     private static func runActions(_ ctx: TestContext) {
@@ -1213,16 +1493,6 @@ enum SelfTest {
         // v2-3. show_desktop 走 Mission Control 系统入口，不依赖用户 Fn/F11 快捷键偏好。
         expect(WorkspaceActions.shortcuts[.showDesktop] == nil,
                "show_desktop 使用直接系统入口而非易失效的 Fn+F11")
-        TransientSystemUI.markMissionControlEntered(nowNs: 100)
-        expect(TransientSystemUI.isMissionControlActive(nowNs: 101),
-               "Mission Control 进入后方向捕获态有效")
-        expect(TransientSystemUI.consumeMissionControlExit(nowNs: 101),
-               "Mission Control 进入后退出令牌可消费")
-        expect(!TransientSystemUI.consumeMissionControlExit(nowNs: 102),
-               "Mission Control 退出令牌只消费一次")
-        TransientSystemUI.markMissionControlEntered(nowNs: 100)
-        expect(!TransientSystemUI.consumeMissionControlExit(nowNs: 21_000_000_000),
-               "Mission Control 退出令牌超时自动作废")
 
         expect(WindowSwitcher.globalListOptions.rawValue == CGWindowListOption.excludeDesktopElements.rawValue
                && !WindowSwitcher.globalListOptions.contains(.optionOnScreenOnly)
@@ -1438,11 +1708,6 @@ enum SelfTest {
                    "鼠标模式：方向 → engine")
             expect(KeyRemapper.directionVerdict(key: .up, isRepeat: true, route: r) == .drop,
                    "鼠标模式：autorepeat → drop")
-            r.mouseCapture = false
-            r.systemUICapture = true
-            expect(KeyRemapper.directionVerdict(key: .left, isRepeat: false, route: r) == .engine
-                   && KeyRemapper.directionVerdict(key: .right, isRepeat: true, route: r) == .drop,
-                   "调度中心模式：方向 → engine，autorepeat → drop")
             var ui = r
             ui.uiCapture = true
             expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: ui) == .engine,

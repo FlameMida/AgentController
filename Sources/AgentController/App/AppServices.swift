@@ -243,6 +243,23 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
         Presets.apply(Presets.feishu, to: &cfg)
         cfg.version = 8
     }
+    if cfg.version < 9 {
+        // v9：电源键默认重整为短按鼠标模式、长按显示器睡眠。
+        // 仅迁移仍为旧默认（tap == display_sleep 且 hold == mouseMode 或 nil，或未设置 power）的配置；
+        // 用户自定义绑定一律保留。
+        var g = cfg.profiles["global"] ?? [:]
+        let power = g["power"]
+        let isLegacyDefault = power == nil
+            || (power?.tap == .system("display_sleep") && (power?.hold == .mouseMode || power?.hold == nil))
+        if isLegacyDefault {
+            var updated = power ?? KeyBinding()
+            updated.tap = .mouseMode
+            updated.hold = .system("display_sleep")
+            g["power"] = updated
+            cfg.profiles["global"] = g
+        }
+        cfg.version = 9
+    }
     return cfg
 }
 
@@ -338,9 +355,8 @@ func defaultConfig() -> MappingConfig {
         "tv":      KeyBinding(tap: .layerToggle(2),
                               hold: .overlay("app_wheel"),
                               layers: ["1": .system("app_expose")]),
-        // 电源长按 = 鼠标模式开关（P4：给 mouse_mode 一个开箱可达的默认入口；
-        // 方向键移动指针、OK=左键。tap 保持键帽语义的显示器睡眠）。
-        "power":   KeyBinding(tap: .system("display_sleep"), hold: .mouseMode),
+        // 电源短按 = 鼠标模式开关（开箱高频可达），长按 = 显示器睡眠（防误触熄屏）。
+        "power":   KeyBinding(tap: .mouseMode, hold: .system("display_sleep")),
         "volUp":   KeyBinding(tap: .system("volume_up")),
         "volDown": KeyBinding(tap: .system("volume_down")),
         "voice":   KeyBinding(tap: .voice),
@@ -849,6 +865,8 @@ final class AppServices {
             }
             // app_mru_back 动作出口：切到 MRU 栈里的上一个外部 App（P6 核心侧）。
             ActionRunner.onAppMRUBack = { [weak km] in km?.activateMRUBack() }
+            // 鼠标模式激活态变化时刷新 MappingEngine 的 TapRoute 快照（供单模态互斥与 Secure Input 监听）。
+            MouseMode.shared.onActiveChanged = { [weak km] _ in km?.engine.refreshTapRoute() }
             let tap = TapEngine(delegate: km)
             tap.router = km.engine  // 方向键三态分流的快照来源
             let filter = IOHIDOnlyFilter(km)
@@ -924,6 +942,7 @@ final class AppServices {
         workspaceObservers.removeAll()
         keyMapper?.invalidate()
         ActionRunner.onAppMRUBack = nil
+        MouseMode.shared.onActiveChanged = nil
         // shell 动作派生的活动进程组：TERM→KILL 清扫，超时承诺随服务生命周期兑现。
         ShellProcessRegistry.shared.terminateAll()
         log("服务已停止，hidutil 中转已恢复")

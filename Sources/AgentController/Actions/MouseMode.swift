@@ -43,7 +43,9 @@ final class MouseMode: @unchecked Sendable {
 
     // MARK: - 状态（全部由串行 q 保护）
 
-    private let q = DispatchQueue(label: "com.miremote.mousemode")
+    private let q = DispatchQueue(label: "com.agentcontroller.mousemode")
+    /// 激活状态变化回调（AppServices 接线刷新 MappingEngine TapRoute）。
+    var onActiveChanged: ((Bool) -> Void)?
     private var active = false
     private var timer: DispatchSourceTimer?
     private var held: Set<RemoteKey> = []
@@ -114,6 +116,7 @@ final class MouseMode: @unchecked Sendable {
         timer = t
         restartIdleTimerLocked()
         NSLog("[MouseMode] 进入鼠标模式")
+        onActiveChanged?(true)
     }
 
     private func deactivateLocked() {
@@ -125,6 +128,7 @@ final class MouseMode: @unchecked Sendable {
         held.removeAll()
         holdStartNs = 0
         NSLog("[MouseMode] 退出鼠标模式")
+        onActiveChanged?(false)
     }
 
     private func restartIdleTimerLocked() {

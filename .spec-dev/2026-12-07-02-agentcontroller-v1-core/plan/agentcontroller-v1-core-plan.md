@@ -319,7 +319,7 @@
   - `MappingEngine.refreshTapRoute()`（外部模态如 `MouseMode` 状态变化时刷新快照）
   - `MouseMode.onActiveChanged: ((Bool) -> Void)?`
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `MappingEngine` / `SelfTest.swift`（`mapping` 与 `config` 套件）编写以下全部 Scenario 测试（并移除过时的 `TransientSystemUI` / `FX-2` 旧断言）：
   1. `基础态长按菜单键超过 1.5 秒不会误关刚弹出的系统功能菜单`：层 0 基础态且 `menu.hold = .overlay("system_menu")`（`holdMs = 350`），当 `runner` 收到 `.overlay("system_menu")` 时回调 `engine.setOverlayCapture { _ in }`；模拟 `menu` 按下 -> 推进 `350ms`（确认打开浮层且 `uiCapture == true`）-> 再推进 `1450ms`（总计 `1800ms`）-> 松开 `menu`；断言 `onEscapeHatch` 调用次数为 `0` 且 `engine.tapRoute.uiCapture == true`。
@@ -328,13 +328,13 @@
   4. `按住返回键连续删除多个字符并在松手后立即停止`：层 0、`deleteAllOnHold == false`、`holdMs = 350`、`backRepeatIntervalMs = 75`；按下 `.back` 并推进 `580ms` 后松开，再推进 `300ms`；断言精准触发 4 次 `.keyStroke(key: "delete", mods: [])`（对应 `350 / 425 / 500 / 575ms`），松开后无额外触发；补充验证 `deleteAllOnHold == true` 仍只触发一次全选+删除，以及按住中途进入暂停或切层立即停止连发。
   5. `旧版默认电源键配置平滑迁移至 v9 且保留用户自定义绑定`：测试 `defaultConfig().profiles["global"]?["power"]` 为 `tap == .mouseMode && hold == .system("display_sleep")`；测试 `v8` 旧默认配置 A（`tap = display_sleep, hold = mouseMode` 或 `hold = nil`）迁移至 `v9` 后变为 `tap = .mouseMode, hold = .system("display_sleep")`；测试用户自定义配置 B（`tap = .openApp("com.mitchellh.ghostty")`）迁移至 `v9` 后保持 `.openApp("com.mitchellh.ghostty")` 不变。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：
   `./build.sh && .build/AgentController --self-test mapping && .build/AgentController --self-test config`
   预期：上述 5 组新 Scenario 测试全部在断言处明确报 `FAIL`（菜单长按 1800ms 触发逃生关掉浮层、鼠标模式下按 TV 没退鼠标模式、返回键长按 580ms 仅发 1 次 Delete、`currentVersion == 8` 且电源键默认仍为 `tap = display_sleep`）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 删除 `TransientSystemUI` 及全部调用点（`WorkspaceActions.swift`、`ActionRunner.swift`、`KeyRemapper.swift`、`MappingEngine.swift`），从 `TapRoute` 移除 `systemUICapture`。
   2. 在 `MouseMode.swift` 增加 `onActiveChanged` 回调，在 `activateLocked()` / `deactivateLocked()` 触发通知。
@@ -346,17 +346,17 @@
      - `onHoldTimer(.back, token)` 在 `effectiveLayer == 0 && config.settings.deleteAllOnHold != true` 时触发首击 Delete 后启动每 `75ms` 的 `onBackRepeatTimer(token)`，任意松键/切层/浮层/暂停/复位自动失效停止。
   4. 更新 `Contracts.swift`（`MappingConfig.currentVersion = 9`）与 `AppServices.swift`（`defaultConfig()` 电源键、`migrateConfigIfNeeded` `v8 -> v9` 逻辑、接线 `MouseMode.shared.onActiveChanged`），并在 `GUIAppDelegate.swift` 接线 `onDismissOverlay`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test mapping && .build/AgentController --self-test config`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T05): remove TransientSystemUI, add modal mutex, escape pre-gate, back repeat, and v9 power key"`
 
-红转绿记录：
+红转绿记录：有效红经 `xcode-27` CI Run `47833088607` 确认（`config` v9 与 `mapping` 逃生门控/单模态互斥/返回连发共 9 条新断言全部精准报 `FAIL`）；实现后经 `xcode-27` CI Run `47833907106` `test` 作业全绿（Debug/Release 构建与全部 7 个自检套件通过）。
 
 ---
 

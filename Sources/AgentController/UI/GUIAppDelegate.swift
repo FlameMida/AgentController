@@ -270,6 +270,10 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             km.engine.onEscapeHatch = { [weak self] in
                 MainActor.assumeIsolated { self?.overlayCenter?.escapeHatch() }
             }
+            // 单模态互斥：切入层或鼠标模式时同步关闭活跃浮层。
+            km.engine.onDismissOverlay = { [weak self] in
+                MainActor.assumeIsolated { self?.overlayCenter?.close() }
+            }
             // model.degraded 只经 services.health.onChange（下方已接线）单一来源写入——
             // 它汇总 tap/映射/权限/蓝牙四个健康源；km.onSeizeState 在 AppServices.start()
             // 里已接到 health.setTapAlive，这里不再叠加一层直接覆盖 degraded 的旁路，

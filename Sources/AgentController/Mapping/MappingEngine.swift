@@ -4,7 +4,7 @@ import os
 /// TapEngine 回调线程同步读取的原子分流快照（M3 方向键三态分流）。
 /// 写方在引擎串行 queue 内整体替换，读方（CGEventTap runloop 线程）无阻塞读；
 /// 允许毫秒级陈旧（见 MappingEngine.publishTapRoute 的竞争窗口注释），但保证不撕裂。
-struct TapRoute: Sendable {
+struct TapRoute: Sendable, Equatable {
     /// 生效层（0=基础层）。非 0 时方向键必须走引擎（层覆盖可能改语义）。
     var effectiveLayer: Int = 0
     /// ok 键是否物理按住（手势前置条件，按住期间方向键走引擎）。
@@ -18,11 +18,7 @@ struct TapRoute: Sendable {
     /// 由引擎转发给浮层的 OverlayKeyHandler，绝不透传原生方向键。
     var uiCapture: Bool = false
     /// 鼠标模式捕获态：true=方向键吞给引擎（MouseMode.handle 消费为光标移动）。
-    /// 引擎快照不维护此位——TapEngine 分流时实时读 MouseMode.shared.isActive 填充。
     var mouseCapture: Bool = false
-    /// 调度中心模式捕获态：true=方向键吞给引擎，用左右切换 Space。
-    /// 与 mouseCapture 一样由 TapEngine 在事件回调时实时填充。
-    var systemUICapture: Bool = false
 }
 
 /// 按键映射状态机（DESIGN.md §3.1-§3.3）。
@@ -117,9 +113,15 @@ final class MappingEngine: @unchecked Sendable {
     private static let escapeHoldMs = 1500
     /// 逃生定时器令牌：菜单键任何按下/松开都自增，作废在途回调（同 KeyState.seq 机制）。
     private var escapeSeq = 0
+    /// 基础态返回键长按连续退格间隔（ms）。
+    static let backRepeatIntervalMs = 75
     /// UI 侧接线钩子（主线程回调）：逃生触发时关闭所有浮层/HUD（OverlayCenter 全收）。
     /// 引擎自身已清捕获态与层，未接线（CLI 模式）也能自愈；接线期设置，之后只读。
     var onEscapeHatch: (() -> Void)?
+    /// 切入层或鼠标模式需要关闭当前浮层时于主线程回调（UI 侧接 `overlayCenter?.close()`）。
+    var onDismissOverlay: (() -> Void)?
+    /// TapRoute 快照发生变化时回调（供 T07 Secure Input 监听捕获态）。
+    var onTapRouteChanged: ((TapRoute) -> Void)?
 
     // MARK: - 暂停遥控（suspend）
 
@@ -148,7 +150,7 @@ final class MappingEngine: @unchecked Sendable {
             if suspended {
                 self.lockedLayer = 0
                 self.invalidateLockedLayerIdleTimer()
-                MouseMode.shared.deactivate()
+                self.deactivateMouse()
             }
             self._resetInputState(suspended ? "遥控暂停" : "遥控恢复")
             self.onSuspendChanged?(suspended)
@@ -178,8 +180,16 @@ final class MappingEngine: @unchecked Sendable {
         let route = TapRoute(effectiveLayer: effectiveLayer,
                              okDown: okPhysicallyDown,
                              nativeDirections: native,
-                             uiCapture: overlayHandler != nil)
-        tapRouteLock.withLock { $0 = route }
+                             uiCapture: overlayHandler != nil,
+                             mouseCapture: isMouseActive())
+        let changed = tapRouteLock.withLock { current -> Bool in
+            guard current != route else { return false }
+            current = route
+            return true
+        }
+        if changed {
+            onTapRouteChanged?(route)
+        }
     }
 
     private static let nativeArrowName: [RemoteKey: String] = [
@@ -194,6 +204,10 @@ final class MappingEngine: @unchecked Sendable {
     private let scheduleAfter: (Int, @escaping () -> Void) -> Void
     /// 浮层回调投递到主线程（生产=DispatchQueue.main.async；测试=同步就地执行）。
     private let mainDispatch: (@escaping () -> Void) -> Void
+    /// 可注入鼠标模式钩子（生产默认指向 MouseMode.shared；测试注入假鼠标态）。
+    private let isMouseActive: () -> Bool
+    private let handleMouseKey: (RemoteKey, Bool) -> Bool
+    private let deactivateMouse: () -> Void
 
     // MARK: - 初始化
 
@@ -216,15 +230,26 @@ final class MappingEngine: @unchecked Sendable {
          delegate: MappingEngineDelegate?,
          dispatch: @escaping (@escaping () -> Void) -> Void,
          scheduleAfter: @escaping (Int, @escaping () -> Void) -> Void,
-         mainDispatch: @escaping (@escaping () -> Void) -> Void = { $0() }) {
+         mainDispatch: @escaping (@escaping () -> Void) -> Void = { $0() },
+         isMouseActive: @escaping () -> Bool = { MouseMode.shared.isActive },
+         handleMouseKey: @escaping (RemoteKey, Bool) -> Bool = { MouseMode.shared.handle(key: $0, isDown: $1) },
+         deactivateMouse: @escaping () -> Void = { MouseMode.shared.deactivate() }) {
         self.config = config
         self.runner = runner
         self.delegate = delegate
         self.dispatch = dispatch
         self.scheduleAfter = scheduleAfter
         self.mainDispatch = mainDispatch
+        self.isMouseActive = isMouseActive
+        self.handleMouseKey = handleMouseKey
+        self.deactivateMouse = deactivateMouse
         self.globalProfile = config.profiles["global"] ?? [:]
         publishTapRoute()
+    }
+
+    /// 外部模态（如 MouseMode）状态变化时刷新分流快照。
+    func refreshTapRoute() {
+        dispatch { [weak self] in self?.publishTapRoute() }
     }
 
     // MARK: - 对外 API（均切到执行上下文）
@@ -251,10 +276,19 @@ final class MappingEngine: @unchecked Sendable {
     }
 
     /// M5 v2 浮层键捕获：handler 非 nil 时所有遥控键改喂浮层（主线程回调），
-    /// 置 nil 恢复正常动作分发。切换时复位输入运行态（清在途定时器/相位，防卡键）。
+    /// 置 nil 恢复正常动作分发。单模态互斥：进入浮层时退出锁定层与鼠标模式，并复位输入运行态。
     func setOverlayCapture(_ handler: ((ButtonEvent) -> Void)?) {
         dispatch { [weak self] in
             guard let self else { return }
+            if handler != nil {
+                if self.lockedLayer != 0 {
+                    self.lockedLayer = 0
+                    self.invalidateLockedLayerIdleTimer()
+                }
+                if self.isMouseActive() {
+                    self.deactivateMouse()
+                }
+            }
             self.overlayHandler = handler
             self._resetInputState(handler != nil ? "浮层打开" : "浮层关闭")
         }
@@ -310,13 +344,18 @@ final class MappingEngine: @unchecked Sendable {
         if suspendedLock.withLock({ $0 }) { return }
         // 锁定控制模式中的每次遥控操作都延后空闲退出。
         if lockedLayer != 0 { restartLockedLayerIdleTimer() }
-        // 全局逃生键跟踪必须在浮层捕获分支【之前】：浮层打开时事件不进状态机，
-        // 但长按菜单 1.5s 的逃生兜底在任何状态（含捕获态）都要生效。
+        // 全局逃生键跟踪必须在浮层捕获分支【之前】：仅在按下瞬间已处于非基础态
+        //（锁定层 / 瞬时层 / 浮层捕获 / 鼠标模式）时启动 1.5s 逃生定时器，避免基础态
+        // 长按菜单弹出的系统功能菜单在按住满 1.5s 时被误关。
         if event.key == .menu {
             escapeSeq &+= 1
             if event.isDown {
-                let token = escapeSeq
-                scheduleAfter(Self.escapeHoldMs) { [weak self] in self?.onEscapeTimer(token) }
+                let inNonBaseState = lockedLayer != 0 || momentaryLayer != nil
+                    || overlayHandler != nil || isMouseActive()
+                if inNonBaseState {
+                    let token = escapeSeq
+                    scheduleAfter(Self.escapeHoldMs) { [weak self] in self?.onEscapeTimer(token) }
+                }
             }
         }
         // 浮层捕获态：事件不进状态机，直接转交浮层（主线程）。
@@ -325,24 +364,8 @@ final class MappingEngine: @unchecked Sendable {
             return
         }
         // 鼠标模式：方向/OK/菜单/返回由 MouseMode 消费（方向=移动、OK=左键、菜单=右键、
-        // 返回=退出模式），消费后不再走普通映射；其余键（电源/音量/语音）照常。
-        if MouseMode.shared.handle(key: event.key, isDown: event.isDown) { return }
-        // Home 打开的调度中心模式：左右直接切 Space，并续期 20 秒状态窗口。
-        // 同一次按压的 keyUp 也在此吞掉，避免给普通按键状态机留下孤儿事件。
-        if TransientSystemUI.isMissionControlActive(), isDirection(event.key) {
-            if event.isDown {
-                switch event.key {
-                case .left:  runAction(.system("space_left"))
-                case .right: runAction(.system("space_right"))
-                case .up:    runAction(.keyStroke(key: "up_arrow", mods: []))
-                case .down:  runAction(.keyStroke(key: "down_arrow", mods: []))
-                default: break
-                }
-                TransientSystemUI.markMissionControlEntered()
-                log("MISSION CONTROL \(event.key)")
-            }
-            return
-        }
+        // 返回=退出模式），消费后不再走普通映射；其余键（TV/电源/音量/语音）照常。
+        if handleMouseKey(event.key, event.isDown) { return }
         if event.key == .ok, okPhysicallyDown != event.isDown {
             okPhysicallyDown = event.isDown
             publishTapRoute()
@@ -413,7 +436,7 @@ final class MappingEngine: @unchecked Sendable {
     /// UI 依此关 HUD/角标）→ 主线程通知 UI 侧关闭所有浮层。
     private func fireEscapeHatch() {
         overlayHandler = nil
-        MouseMode.shared.deactivate()   // 迷路兜底：鼠标模式一并退出
+        deactivateMouse()   // 迷路兜底：鼠标模式一并退出
         lockedLayer = 0
         invalidateLockedLayerIdleTimer()
         momentaryLayer = nil
@@ -438,7 +461,7 @@ final class MappingEngine: @unchecked Sendable {
         st.holdFired = true
         states[key] = st
         // 基础文字输入态保护删除键：Profile 的 hold 不能篡改它。用户明确打开开关时，
-        // 长按执行“全选 + 删除”；默认关闭时仍只发送普通 Delete。
+        // 长按执行“全选 + 删除”；默认关闭时每 75ms 连续发送退格并在松开/切层/暂停时停止。
         if key == .back, effectiveLayer == 0 {
             if config.settings.deleteAllOnHold == true {
                 runAction(.macro(steps: [
@@ -446,14 +469,30 @@ final class MappingEngine: @unchecked Sendable {
                     .action(.keyStroke(key: "delete", mods: [])),
                 ]))
             } else {
-                // 返回键的原始 HID usage 无法经 hidutil 直通；默认长按至少保持普通 Delete，
-                // 绝不执行 Profile 的自定义 hold。
                 runAction(.keyStroke(key: "delete", mods: []))
+                scheduleAfter(Self.backRepeatIntervalMs) { [weak self] in
+                    self?.onBackRepeatTimer(token)
+                }
             }
         } else {
             perform(binding(for: key)?.hold, key: key, isHold: true)
         }
         log("HOLD \(key)")
+    }
+
+    private func onBackRepeatTimer(_ token: Int) {
+        guard !suspendedLock.withLock({ $0 }),
+              overlayHandler == nil,
+              !isMouseActive(),
+              effectiveLayer == 0,
+              config.settings.deleteAllOnHold != true,
+              let st = states[.back], st.seq == token, st.phase == .down, st.holdFired else {
+            return
+        }
+        runAction(.keyStroke(key: "delete", mods: []))
+        scheduleAfter(Self.backRepeatIntervalMs) { [weak self] in
+            self?.onBackRepeatTimer(token)
+        }
     }
 
     // MARK: - 松开
@@ -520,14 +559,6 @@ final class MappingEngine: @unchecked Sendable {
 
     /// 短按分发：层激活时优先 `layers["\(层)"]`，缺失退回 `tap`。
     private func fireTap(_ key: RemoteKey) {
-        // 从 MiRemote 打开 Mission Control 后，Home/菜单的首要语义是退出该系统态。
-        // 发 Esc 比再次 open Mission Control.app 可靠，并且只消费一次。
-        if effectiveLayer == 0, (key == .menu || key == .home),
-           TransientSystemUI.consumeMissionControlExit() {
-            runAction(.keyStroke(key: "escape", mods: []))
-            log("\(key) 退出 Mission Control")
-            return
-        }
         let b = binding(for: key)
         let layer = effectiveLayer
         let action: Action?
@@ -562,6 +593,25 @@ final class MappingEngine: @unchecked Sendable {
             }
         case .layerToggle(let n):
             toggleLayer(n)
+        case .mouseMode:
+            if !isMouseActive() {
+                // 单模态互斥：即将开启鼠标模式前先退出锁定层、瞬时层与浮层。
+                if lockedLayer != 0 {
+                    lockedLayer = 0
+                    invalidateLockedLayerIdleTimer()
+                }
+                if momentaryLayer != nil {
+                    momentaryLayer = nil
+                    momentaryOwner = nil
+                }
+                if overlayHandler != nil {
+                    overlayHandler = nil
+                    if let hook = onDismissOverlay { mainDispatch { hook() } }
+                }
+                recomputeLayer()
+                publishTapRoute()
+            }
+            runAction(action)
         default:
             runAction(action)
         }
@@ -575,13 +625,23 @@ final class MappingEngine: @unchecked Sendable {
     // MARK: - 层管理
 
     private func toggleLayer(_ n: Int) {
-        lockedLayer = (lockedLayer == n) ? 0 : n
+        let nextLayer = (lockedLayer == n) ? 0 : n
+        if nextLayer != 0 {
+            // 单模态互斥：切入非 0 控制层时自动退出鼠标模式并关闭活跃浮层。
+            if isMouseActive() { deactivateMouse() }
+            if overlayHandler != nil {
+                overlayHandler = nil
+                if let hook = onDismissOverlay { mainDispatch { hook() } }
+            }
+        }
+        lockedLayer = nextLayer
         if lockedLayer == 0 {
             invalidateLockedLayerIdleTimer()
         } else {
             restartLockedLayerIdleTimer()
         }
         recomputeLayer()
+        publishTapRoute()
     }
 
     private func restartLockedLayerIdleTimer() {
@@ -855,19 +915,6 @@ extension MappingEngine {
             c.advance(1)
             expect(e.tapRoute.effectiveLayer == 0, "F1 idle timeout returns to base layer")
             expect(d.layers == [2, 0], "F1 idle timeout emits layerChanged(0)")
-        }
-
-        // 场景 F1b：调度中心内左右切 Space，Home/菜单短按发 Esc 退出。
-        do {
-            let (e, r, _, c) = makeEngine()
-            TransientSystemUI.markMissionControlEntered()
-            down(e, .left); up(e, .left)
-            down(e, .right); up(e, .right)
-            down(e, .home); c.advance(10); up(e, .home)
-            expect(r.actions == [.system("space_left"), .system("space_right"),
-                                 .keyStroke(key: "escape", mods: [])],
-                   "F1b directions switch Spaces and Home exits Mission Control")
-            TransientSystemUI.clearMissionControlExit()
         }
 
         // 场景 F2：基础态的覆盖规则——
