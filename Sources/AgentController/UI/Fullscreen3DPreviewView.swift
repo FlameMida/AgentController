@@ -48,7 +48,6 @@ struct Fullscreen3DPreviewView: View {
     @State private var activePreset: Remote3DCameraPreset = .threeQuarter
     @State private var presetTrigger = 0
     @State private var showAllAnnotations = true
-    @State private var escMonitor: Any?
 
     private var activeModel: RemoteModel { model.displayRemoteModel }
 
@@ -102,117 +101,33 @@ struct Fullscreen3DPreviewView: View {
         }
         .preferredColorScheme(.dark)
         .onExitCommand { isPresented = false }
-        .onAppear { installEscMonitor() }
-        .onDisappear { removeEscMonitor() }
     }
 
-    // MARK: - 顶栏
+    // MARK: - 顶栏（宽窗单行，中等/窄窗自动折为身份行 + 控件行防裁切）
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            // 型号身份（严格零电池化学文案、无手动切型号下拉）
-            HStack(spacing: 8) {
-                Text(activeModel.displayName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .noWrap()
-                Text(activeModel.modelCode)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.75))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.10), in: Capsule())
-                    .noWrap()
-                if let dims = dimensionBadgeText {
-                    Text(dims)
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.60))
-                        .noWrap()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                identityBadges
+                Spacer(minLength: 8)
+                layerControl
+                presetControl
+                annotationToggleButton
+                exitButton
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    identityBadges
+                    Spacer(minLength: 8)
+                    annotationToggleButton
+                    exitButton
+                }
+                HStack(spacing: 8) {
+                    layerControl
+                    Spacer(minLength: 6)
+                    presetControl
                 }
             }
-
-            Spacer(minLength: 8)
-
-            // 3 项直白层切换
-            HStack(spacing: 2) {
-                ForEach(AnnotationLayer.stageCases, id: \.self) { item in
-                    let isSel = layer == item
-                    Button {
-                        layer = item
-                    } label: {
-                        Text(item.stageTitle)
-                            .font(.system(size: 11, weight: isSel ? .semibold : .regular))
-                            .foregroundStyle(isSel ? .white : Color.white.opacity(0.65))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(isSel ? Color.white.opacity(0.16) : Color.clear)
-                            )
-                            .noWrap()
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            // 4 组相机视角预设
-            HStack(spacing: 2) {
-                ForEach(Self.cameraPresets, id: \.self) { preset in
-                    let isSel = activePreset == preset
-                    Button {
-                        activePreset = preset
-                        presetTrigger += 1
-                    } label: {
-                        Text(preset.title)
-                            .font(.system(size: 11, weight: isSel ? .semibold : .regular))
-                            .foregroundStyle(isSel ? .white : Color.white.opacity(0.68))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(isSel ? Color(red: 0.0, green: 0.40, blue: 0.84) : Color.clear)
-                            )
-                            .noWrap()
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            // 标注过滤开关
-            Button {
-                showAllAnnotations.toggle()
-            } label: {
-                Text(showAllAnnotations ? "显示全部标注" : "仅显当前键")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.85))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .noWrap()
-            }
-            .buttonStyle(.plain)
-
-            // 退出全屏
-            Button {
-                isPresented = false
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                    Text("退出全屏 (Esc)")
-                        .font(.system(size: 11, weight: .medium))
-                        .noWrap()
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -220,6 +135,114 @@ struct Fullscreen3DPreviewView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
         }
+    }
+
+    private var identityBadges: some View {
+        // 型号身份（严格零电池化学文案、无手动切型号下拉）
+        HStack(spacing: 8) {
+            Text(activeModel.displayName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .noWrap()
+            Text(activeModel.modelCode)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.10), in: Capsule())
+                .noWrap()
+            if let dims = dimensionBadgeText {
+                Text(dims)
+                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.60))
+                    .noWrap()
+            }
+        }
+    }
+
+    private var layerControl: some View {
+        HStack(spacing: 2) {
+            ForEach(AnnotationLayer.stageCases, id: \.self) { item in
+                let isSel = layer == item
+                Button {
+                    layer = item
+                } label: {
+                    Text(item.stageTitle)
+                        .font(.system(size: 11, weight: isSel ? .semibold : .regular))
+                        .foregroundStyle(isSel ? .white : Color.white.opacity(0.65))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSel ? Color.white.opacity(0.16) : Color.clear)
+                        )
+                        .noWrap()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var presetControl: some View {
+        HStack(spacing: 2) {
+            ForEach(Self.cameraPresets, id: \.self) { preset in
+                let isSel = activePreset == preset
+                Button {
+                    activePreset = preset
+                    presetTrigger += 1
+                } label: {
+                    Text(preset.title)
+                        .font(.system(size: 11, weight: isSel ? .semibold : .regular))
+                        .foregroundStyle(isSel ? .white : Color.white.opacity(0.68))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSel ? Color(red: 0.0, green: 0.40, blue: 0.84) : Color.clear)
+                        )
+                        .noWrap()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var annotationToggleButton: some View {
+        Button {
+            showAllAnnotations.toggle()
+        } label: {
+            Text(showAllAnnotations ? "显示全部标注" : "仅显当前键")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .noWrap()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var exitButton: some View {
+        Button {
+            isPresented = false
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                Text("退出全屏 (Esc)")
+                    .font(.system(size: 11, weight: .medium))
+                    .noWrap()
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 底栏（选中键信息 + 4 槽摘要胶囊）
@@ -296,24 +319,6 @@ struct Fullscreen3DPreviewView: View {
         .background(Color.black.opacity(0.32))
         .overlay(alignment: .top) {
             Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
-        }
-    }
-
-    private func installEscMonitor() {
-        removeEscMonitor()
-        escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 {
-                DispatchQueue.main.async { isPresented = false }
-                return nil
-            }
-            return event
-        }
-    }
-
-    private func removeEscMonitor() {
-        if let escMonitor {
-            NSEvent.removeMonitor(escMonitor)
-            self.escMonitor = nil
         }
     }
 }

@@ -19,6 +19,8 @@ final class HIDEngine: @unchecked Sendable {
     private let stateLock = NSLock()
     private var activeModel: RemoteModel = RemoteIdentity.activeModel
     private var usageOverrides: [String: String]?
+    /// 当前活跃的已通过门控的 HID 设备集合（同一物理遥控器可能暴露多个 HID collection，仅全部移除后才报断开）。
+    private var activeDevices: Set<ObjectIdentifier> = []
 
     /// 设备接入（带识别结果）/ 兼容无参接入 / 设备移除通知。
     /// 回调线程 = manager 调度的 runloop 线程。
@@ -81,6 +83,9 @@ final class HIDEngine: @unchecked Sendable {
         IOHIDManagerUnscheduleFromRunLoop(mgr, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         IOHIDManagerClose(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
         manager = nil
+        stateLock.lock()
+        activeDevices.removeAll()
+        stateLock.unlock()
     }
 
     // MARK: - 双页翻译纯函数
@@ -150,7 +155,10 @@ final class HIDEngine: @unchecked Sendable {
         let check = Self.isAcceptedDevice(device)
         guard check.accepted else { return }
         let model = RemoteRegistry.identify(vendorID: check.vid, productID: check.pid, productName: check.name)
-        setActiveModel(model)
+        stateLock.lock()
+        activeDevices.insert(ObjectIdentifier(device))
+        activeModel = model
+        stateLock.unlock()
         let detected = DetectedRemote(model: model, vendorID: check.vid, productID: check.pid, productName: check.name)
         delegate?.hidLog(String(format: "HID: 设备接入 %@ (0x%04X:0x%04X, %@)",
                                 model.modelCode, check.vid, check.pid, check.name ?? "未命名"))
@@ -160,8 +168,16 @@ final class HIDEngine: @unchecked Sendable {
 
     private func handleDeviceRemoved(_ device: IOHIDDevice) {
         guard Self.isAcceptedDevice(device).accepted else { return }
-        delegate?.hidLog("HID: 设备移除")
-        onDeviceRemoved?()
+        let allRemoved: Bool = {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            activeDevices.remove(ObjectIdentifier(device))
+            return activeDevices.isEmpty
+        }()
+        if allRemoved {
+            delegate?.hidLog("HID: 全部已接入遥控器设备已移除")
+            onDeviceRemoved?()
+        }
     }
 
     // MARK: - C 回调蹦床（无捕获，可转 @convention(c) 指针）

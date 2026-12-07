@@ -52,6 +52,7 @@ struct RemoteArtwork2DView: View {
     var flashing: RemoteKey? = nil
     var emphasized: Set<RemoteKey> = []
     var interactive: Bool = true
+    var connected: Bool = true
     var annotated: Bool = false
     var layer: AnnotationLayer = .base
     var resolveSlot: ((RemoteKey, MappingSlot) -> SlotResolution)? = nil
@@ -85,7 +86,7 @@ struct RemoteArtwork2DView: View {
         } else {
             RemoteDiagram(selected: $selected,
                           flashing: flashing,
-                          connected: true,
+                          connected: connected,
                           emphasized: emphasized,
                           interactive: interactive,
                           model: .generic)
@@ -97,10 +98,6 @@ struct RemoteArtwork2DView: View {
         let dark = colorScheme == .dark
         return RemoteArtworkCache.loadImage(directory: directory, dark: dark, scale: preferredScale)
             ?? RemoteArtworkCache.loadImage(directory: directory, dark: dark, scale: 2)
-    }
-
-    private func isHighlighted(_ key: RemoteKey) -> Bool {
-        (interactive && selected == key) || flashing == key || emphasized.contains(key)
     }
 
     // MARK: - 紧凑纯立绘（窄态 / 配对引导 / 学习模式 / 侧栏微缩图）
@@ -118,9 +115,16 @@ struct RemoteArtwork2DView: View {
                     .interpolation(.high)
                     .frame(width: drawW, height: drawH)
 
-                highlightOverlay(hotspots: hotspots, scale: s)
+                highlightOverlay(hotspots: hotspots, scale: s, emphasizedOnly: false)
                     .frame(width: drawW, height: drawH)
                     .allowsHitTesting(false)
+
+                if !emphasized.isEmpty {
+                    highlightOverlay(hotspots: hotspots, scale: s, emphasizedOnly: true)
+                        .frame(width: drawW, height: drawH)
+                        .opacity(reduceMotion ? 1.0 : (pulseOn ? 1.0 : 0.42))
+                        .allowsHitTesting(false)
+                }
             }
             .frame(width: drawW, height: drawH)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -154,14 +158,20 @@ struct RemoteArtwork2DView: View {
         }
     }
 
-    private func highlightOverlay(hotspots: RemoteArtworkHotspots, scale s: CGFloat) -> some View {
+    private func highlightOverlay(hotspots: RemoteArtworkHotspots, scale s: CGFloat, emphasizedOnly: Bool) -> some View {
         let accent = Palette.accent(colorScheme)
         return Canvas { ctx, _ in
             for spec in hotspots.keys {
-                guard let key = RemoteKey(rawValue: spec.key), isHighlighted(key) else { continue }
+                guard let key = RemoteKey(rawValue: spec.key) else { continue }
                 let isEmph = emphasized.contains(key)
+                let isBase = (interactive && selected == key) || flashing == key
+                if emphasizedOnly {
+                    guard isEmph else { continue }
+                } else {
+                    guard isBase && !isEmph else { continue }
+                }
                 let isFlash = flashing == key
-                let fillOpacity: Double = isFlash ? 0.36 : (isEmph ? (pulseOn ? 0.34 : 0.16) : 0.24)
+                let fillOpacity: Double = isFlash ? 0.36 : (isEmph ? 0.32 : 0.24)
                 let strokeWidth: CGFloat = isFlash ? 2.4 : (isEmph ? 2.2 : 1.8)
 
                 for ring in spec.hitPaths where ring.count >= 3 {

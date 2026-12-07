@@ -99,7 +99,7 @@ final class MouseMode: @unchecked Sendable {
             case .ok:
                 if isDown { click(.left) }
                 consumed = true
-            case .menu, .youtube:
+            case _ where Self.isRightClickKey(key):
                 if isDown { click(.right) }
                 consumed = true
             case .back:

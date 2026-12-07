@@ -3,31 +3,52 @@ import Foundation
 // 模块间契约。并行开发的各模块严格遵守此文件签名，不得改动。
 
 /// 遥控器 USB 识别信息（可在 config.json settings 里覆盖，换其他型号遥控器用）。
-/// 默认 = 小米蓝牙遥控器 2 Pro。启动早期由 AppServices 按配置 configure 一次，
-/// 之后 HIDEngine / KeyRemapper / EnvironmentCheck 只读——无并发写。
+/// 默认 = 小米蓝牙遥控器 2 Pro。跨线程访问全部经 lock 保护，杜绝多设备热切换时的数据竞争。
 enum RemoteIdentity {
     static let defaultVendorID  = 0x2717
     static let defaultProductID = 0x32B8
 
-    nonisolated(unsafe) private(set) static var vendorID  = defaultVendorID
-    nonisolated(unsafe) private(set) static var productID = defaultProductID
-    nonisolated(unsafe) private(set) static var configuredVendorID: Int?
-    nonisolated(unsafe) private(set) static var configuredProductID: Int?
-    nonisolated(unsafe) private(set) static var activeModel: RemoteModel = .rc003
+    private struct State {
+        var vendorID = RemoteIdentity.defaultVendorID
+        var productID = RemoteIdentity.defaultProductID
+        var configuredVendorID: Int?
+        var configuredProductID: Int?
+        var activeModel: RemoteModel = .rc003
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var state = State()
+
+    static var vendorID: Int { lock.withLock { state.vendorID } }
+    static var productID: Int { lock.withLock { state.productID } }
+    static var configuredVendorID: Int? { lock.withLock { state.configuredVendorID } }
+    static var configuredProductID: Int? { lock.withLock { state.configuredProductID } }
+    static var activeModel: RemoteModel { lock.withLock { state.activeModel } }
 
     static func configure(vendorID: Int?, productID: Int?) {
-        self.configuredVendorID = vendorID
-        self.configuredProductID = productID
-        self.vendorID  = vendorID  ?? defaultVendorID
-        self.productID = productID ?? defaultProductID
-        self.activeModel = RemoteRegistry.identify(vendorID: self.vendorID, productID: self.productID)
+        lock.withLock {
+            state.configuredVendorID = vendorID
+            state.configuredProductID = productID
+            state.vendorID  = vendorID  ?? defaultVendorID
+            state.productID = productID ?? defaultProductID
+            state.activeModel = RemoteRegistry.identify(vendorID: state.vendorID, productID: state.productID)
+        }
     }
 
     /// 运行时自动识别到新设备时更新活跃身份（断连时不清除，确保退出仍能卸载最后安装设备的 hidutil 映射）。
     static func activateDetected(_ detected: DetectedRemote) {
-        self.vendorID = detected.vendorID
-        self.productID = detected.productID
-        self.activeModel = detected.model
+        lock.withLock {
+            state.vendorID = detected.vendorID
+            state.productID = detected.productID
+            state.activeModel = detected.model
+        }
+    }
+
+    /// 原子快照（避免跨线程分别读 VID/PID/model 产生撕裂）。
+    static func snapshot() -> (vendorID: Int, productID: Int, configuredVendorID: Int?, configuredProductID: Int?, activeModel: RemoteModel) {
+        lock.withLock {
+            (state.vendorID, state.productID, state.configuredVendorID, state.configuredProductID, state.activeModel)
+        }
     }
 
     /// hidutil --matching 串（纯函数，供自测）。与 VID/PID 始终同步生成。
@@ -35,7 +56,8 @@ enum RemoteIdentity {
         "{\"VendorID\":\(String(format: "0x%X", vendorID)),\"ProductID\":\(String(format: "0x%X", productID))}"
     }
     static var hidutilMatching: String {
-        hidutilMatching(vendorID: vendorID, productID: productID)
+        let s = snapshot()
+        return hidutilMatching(vendorID: s.vendorID, productID: s.productID)
     }
 }
 

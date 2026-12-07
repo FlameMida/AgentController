@@ -369,7 +369,7 @@ final class OverlayCenter {
         case .right:
             pickerStep(1)
             startRepeat(key) { [weak self] in self?.pickerStep(1) }
-        case .menu, .youtube:
+        case _ where WindowPickerFlow.handlesScopeSwitch(key):
             // 菜单/YouTube 键固定三段：第一下已打开“全局跨桌面”；
             // 第二下切“当前 App”；第三下关闭。
             guard let next = WindowPickerFlow.nextAfterMenu(currentAppOnly: pickerCurrentAppOnly) else {
@@ -575,7 +575,7 @@ final class OverlayCenter {
         }
         guard let model else { return }
         let bundleID = frontApp?.bundleIdentifier ?? "global"
-        let rows = Self.controlModeRows(config: model.config, profile: bundleID)
+        let rows = Self.controlModeRows(config: model.config, profile: bundleID, model: model.displayRemoteModel)
         let view = ControlModeHUDView(appName: frontApp?.localizedName ?? "当前 App", rows: rows)
         let host = NSHostingView(rootView: view)
         host.frame.size = host.fittingSize
@@ -603,17 +603,22 @@ final class OverlayCenter {
         hudPanel.orderFrontRegardless()
     }
 
-    /// 当前 App 控制模式（层2）键位表：实际生效绑定（global+overlay 合并）。纯函数可测。
-    nonisolated static func controlModeRows(config: MappingConfig, profile: String) -> [(String, String)] {
+    /// 当前 App 控制模式（层2）键位表：实际生效绑定（global+overlay 合并），按活跃遥控器型号过滤键位与退出徽标。纯函数可测。
+    nonisolated static func controlModeRows(config: MappingConfig,
+                                            profile: String,
+                                            model: RemoteModel = .rc003) -> [(String, String)] {
+        let supported = Set(model.supportedKeys)
         let order: [RemoteKey] = [.ok, .back, .up, .down, .left, .right,
-                                  .volUp, .volDown, .menu, .home, .power]
+                                  .volUp, .volDown, .mute, .playPause,
+                                  .menu, .youtube, .netflix, .home, .power]
         var rows: [(String, String)] = []
-        for key in order {
+        for key in order where supported.contains(key) {
             guard let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
                   let action = binding.layers?["2"] else { continue }
             rows.append((KeyDisplay.badge(key), ActionSummary.describe(action)))
         }
-        rows.append(("TV", "退出控制模式"))
+        let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
+        rows.append((KeyDisplay.badge(exitKey), "退出控制模式"))
         return rows
     }
 

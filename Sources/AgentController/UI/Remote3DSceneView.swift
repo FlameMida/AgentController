@@ -129,7 +129,9 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
 
     private let cameraNode = SCNNode()
     private var modelContainer: SCNNode?
+    private let renderStateLock = NSLock()
     private var annotationNode: SCNNode?
+    private var annotationsActive = false
     private var annotationPlaneSize = CGSize(width: 148, height: 154)
     private var annotationSheetPixels = CGSize(width: 474, height: 493)
     private var placedCards: [CoplanarAnnotationLayout.PlacedCard] = []
@@ -150,10 +152,19 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
     private var flashingKey: RemoteKey?
     private var hoveredKey: RemoteKey?
 
+    private struct OrbitAnimation {
+        var startTime: TimeInterval?
+        let duration: TimeInterval
+        let fromR: Double, toR: Double
+        let fromTheta: Double, toTheta: Double
+        let fromPhi: Double, toPhi: Double
+    }
+
     // 球面轨道相机状态（角度单位：弧度）
     private var orbitRadius: Double = 350
     private var orbitTheta: Double = -0.22
     private var orbitPhi: Double = .pi / 2 - 0.11
+    private var activeOrbitAnim: OrbitAnimation?
     var distanceScale: Double = 2.55
 
     override init() {
@@ -256,8 +267,16 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         remoteNode.removeFromParentNode()
 
         modelContainer?.removeFromParentNode()
-        annotationNode?.removeFromParentNode()
-        annotationNode = nil
+        let oldAnnotation: SCNNode? = {
+            renderStateLock.lock()
+            defer { renderStateLock.unlock() }
+            let old = annotationNode
+            annotationNode = nil
+            annotationsActive = false
+            activeOrbitAnim = nil
+            return old
+        }()
+        oldAnnotation?.removeFromParentNode()
         keyBodyNodes.removeAll()
         hitNodeToKey.removeAll()
         origMaterials.removeAll()
@@ -366,11 +385,23 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
 
     // MARK: - 多材质键体高亮（保持丝印清晰）
 
-    func setSelectedKey(_ key: RemoteKey?, flashing: RemoteKey? = nil, hovered: RemoteKey? = nil) {
+    func setSelectedKey(_ key: RemoteKey?, flashing: RemoteKey? = nil) {
+        guard selectedKey != key || flashingKey != flashing else { return }
         selectedKey = key
         flashingKey = flashing
-        hoveredKey = hovered
         applyHighlights()
+    }
+
+    func setHoveredKey(_ key: RemoteKey?) {
+        guard hoveredKey != key else { return }
+        hoveredKey = key
+        applyHighlights()
+    }
+
+    func stopAnimations() {
+        renderStateLock.lock()
+        activeOrbitAnim = nil
+        renderStateLock.unlock()
     }
 
     private func applyHighlights() {
@@ -438,7 +469,15 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
 
     func updateAnnotations(items: [CoplanarCalloutItem], selected: RemoteKey?, dark: Bool, showAll: Bool) {
         guard let manifestEntry, !items.isEmpty else {
-            annotationNode?.isHidden = true
+            let old: SCNNode? = {
+                renderStateLock.lock()
+                defer { renderStateLock.unlock() }
+                let existing = annotationNode
+                annotationNode = nil
+                annotationsActive = false
+                return existing
+            }()
+            old?.removeFromParentNode()
             placedCards = []
             return
         }
@@ -538,16 +577,28 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         mat.readsFromDepthBuffer = true
         plane.materials = [mat]
 
-        if let existing = annotationNode {
+        let existingNode: SCNNode? = {
+            renderStateLock.lock()
+            defer { renderStateLock.unlock() }
+            return annotationNode
+        }()
+
+        if let existing = existingNode {
             existing.geometry = plane
             existing.position = SCNVector3(0, 0, modelFrontZ + 0.65)
+            renderStateLock.lock()
+            annotationsActive = true
+            renderStateLock.unlock()
         } else {
             let node = SCNNode(geometry: plane)
             node.name = "CoplanarAnnotationPlane"
             node.position = SCNVector3(0, 0, modelFrontZ + 0.65)
             node.renderingOrder = 10
             scene.rootNode.addChildNode(node)
+            renderStateLock.lock()
             annotationNode = node
+            annotationsActive = true
+            renderStateLock.unlock()
         }
         updateBackfaceOpacity()
     }
@@ -709,76 +760,134 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
     func setCameraPreset(_ preset: Remote3DCameraPreset, animated: Bool) {
         let dist = Double(max(modelSize.y, 138)) * distanceScale
         let sheetDist = Double(max(CGFloat(modelSize.y), expectedSheetHeightMm)) * distanceScale
+        let targetR: Double
+        let targetTheta: Double
+        let targetPhi: Double
         switch preset {
         case .threeQuarter:
-            orbitRadius = dist
-            orbitTheta = -0.22
-            orbitPhi = .pi / 2 - 0.11
+            targetR = dist
+            targetTheta = -0.22
+            targetPhi = .pi / 2 - 0.11
         case .front:
-            orbitRadius = dist
-            orbitTheta = 0.0
-            orbitPhi = .pi / 2
+            targetR = dist
+            targetTheta = 0.0
+            targetPhi = .pi / 2
         case .side:
-            orbitRadius = sheetDist * 1.14
-            orbitTheta = 0.76
-            orbitPhi = .pi / 2 - 0.09
+            targetR = sheetDist * 1.14
+            targetTheta = 0.76
+            targetPhi = .pi / 2 - 0.09
         case .back:
-            orbitRadius = dist * 0.96
-            orbitTheta = .pi - 0.24
-            orbitPhi = .pi / 2 - 0.08
+            targetR = dist * 0.96
+            targetTheta = .pi - 0.24
+            targetPhi = .pi / 2 - 0.08
         }
-        applyCameraTransform(animated: animated)
+
+        if animated {
+            renderStateLock.lock()
+            // 沿最短圆弧插值水平方位角，避免正面切背面时直线穿模遥控器机身
+            var deltaTheta = (targetTheta - orbitTheta).truncatingRemainder(dividingBy: 2 * .pi)
+            if deltaTheta > .pi { deltaTheta -= 2 * .pi }
+            if deltaTheta < -.pi { deltaTheta += 2 * .pi }
+            activeOrbitAnim = OrbitAnimation(
+                startTime: nil,
+                duration: 0.36,
+                fromR: orbitRadius,
+                toR: targetR,
+                fromTheta: orbitTheta,
+                toTheta: orbitTheta + deltaTheta,
+                fromPhi: orbitPhi,
+                toPhi: targetPhi
+            )
+            renderStateLock.unlock()
+        } else {
+            renderStateLock.lock()
+            activeOrbitAnim = nil
+            orbitRadius = targetR
+            orbitTheta = targetTheta
+            orbitPhi = targetPhi
+            renderStateLock.unlock()
+            applyCameraTransformImmediate(r: targetR, theta: targetTheta, phi: targetPhi)
+        }
     }
 
     func orbitBy(deltaX: CGFloat, deltaY: CGFloat) {
+        renderStateLock.lock()
+        activeOrbitAnim = nil
         orbitTheta -= Double(deltaX) * 0.0095
-        orbitPhi = min(.pi - 0.18, max(0.18, orbitPhi - Double(deltaY) * 0.0085))
-        applyCameraTransform(animated: false)
+        // AppKit 非翻转坐标系 Y 向上：向上拖拽 deltaY > 0 时增大 phi，遥控器正面随手势向上抬转
+        orbitPhi = min(.pi - 0.18, max(0.18, orbitPhi + Double(deltaY) * 0.0085))
+        let (r, th, ph) = (orbitRadius, orbitTheta, orbitPhi)
+        renderStateLock.unlock()
+        applyCameraTransformImmediate(r: r, theta: th, phi: ph)
     }
 
     func zoomBy(delta: CGFloat) {
         let minR = Double(max(modelSize.y, 110)) * 1.15
         let maxR = Double(max(modelSize.y, 110)) * 4.2
+        renderStateLock.lock()
+        activeOrbitAnim = nil
         orbitRadius = min(maxR, max(minR, orbitRadius * (1.0 - Double(delta) * 0.02)))
-        applyCameraTransform(animated: false)
+        let (r, th, ph) = (orbitRadius, orbitTheta, orbitPhi)
+        renderStateLock.unlock()
+        applyCameraTransformImmediate(r: r, theta: th, phi: ph)
     }
 
-    private func applyCameraTransform(animated: Bool) {
-        let x = CGFloat(orbitRadius * sin(orbitPhi) * sin(orbitTheta))
-        let y = CGFloat(orbitRadius * cos(orbitPhi))
-        let z = CGFloat(orbitRadius * sin(orbitPhi) * cos(orbitTheta))
+    private func applyCameraTransformImmediate(r: Double, theta: Double, phi: Double) {
+        let x = CGFloat(r * sin(phi) * sin(theta))
+        let y = CGFloat(r * cos(phi))
+        let z = CGFloat(r * sin(phi) * cos(theta))
         let pos = SCNVector3(x, y, z)
-
-        if animated {
-            SCNTransaction.begin()
-            SCNTransaction.animationDuration = 0.36
-            SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            cameraNode.position = pos
-            cameraNode.look(at: SCNVector3Zero)
-            updateBackfaceOpacity(cameraPosition: pos)
-            SCNTransaction.commit()
-        } else {
-            SCNTransaction.begin()
-            SCNTransaction.disableActions = true
-            cameraNode.position = pos
-            cameraNode.look(at: SCNVector3Zero)
-            updateBackfaceOpacity(cameraPosition: pos)
-            SCNTransaction.commit()
-        }
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        cameraNode.position = pos
+        cameraNode.look(at: SCNVector3Zero)
+        updateBackfaceOpacity(cameraPosition: pos)
+        SCNTransaction.commit()
     }
 
     func updateBackfaceOpacity(cameraPosition: SCNVector3? = nil) {
-        guard let annotationNode else { return }
+        let (node, active): (SCNNode?, Bool) = {
+            renderStateLock.lock()
+            defer { renderStateLock.unlock() }
+            return (annotationNode, annotationsActive)
+        }()
+        guard active, let node else { return }
         let p = cameraPosition ?? cameraNode.presentation.position
         let len = sqrt(Double(p.x * p.x + p.y * p.y + p.z * p.z))
         let frontDot = len > 0.0001 ? Double(p.z) / len : 1.0
         let op = CoplanarAnnotationLayout.backfaceOpacity(frontDot: frontDot)
-        annotationNode.opacity = CGFloat(op)
-        annotationNode.isHidden = op <= 0.01
+        node.opacity = CGFloat(op)
+        node.isHidden = op <= 0.01
     }
 
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        updateBackfaceOpacity()
+        let step: (r: Double, theta: Double, phi: Double)? = {
+            renderStateLock.lock()
+            defer { renderStateLock.unlock() }
+            guard var anim = activeOrbitAnim else { return nil }
+            let start = anim.startTime ?? time
+            if anim.startTime == nil {
+                anim.startTime = start
+                activeOrbitAnim = anim
+            }
+            let rawT = anim.duration > 0 ? min(1.0, max(0.0, (time - start) / anim.duration)) : 1.0
+            let eased = 1.0 - pow(1.0 - rawT, 3.0)
+            let r = anim.fromR + (anim.toR - anim.fromR) * eased
+            let th = anim.fromTheta + (anim.toTheta - anim.fromTheta) * eased
+            let ph = anim.fromPhi + (anim.toPhi - anim.fromPhi) * eased
+            orbitRadius = r
+            orbitTheta = th
+            orbitPhi = ph
+            if rawT >= 1.0 {
+                activeOrbitAnim = nil
+            }
+            return (r, th, ph)
+        }()
+        if let s = step {
+            applyCameraTransformImmediate(r: s.r, theta: s.theta, phi: s.phi)
+        } else {
+            updateBackfaceOpacity()
+        }
     }
 
     // MARK: - 双向点击命中（优先共面标注卡 UV -> 3D 按键网格/丝印层，Body 遮挡截断）
@@ -789,8 +898,14 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             .ignoreHiddenNodes: true,
         ])
 
+        let annoNode: SCNNode? = {
+            renderStateLock.lock()
+            defer { renderStateLock.unlock() }
+            return annotationsActive ? annotationNode : nil
+        }()
+
         // 1. 优先命中可见共面标注卡
-        if let anno = annotationNode, !anno.isHidden, anno.opacity > 0.1 {
+        if let anno = annoNode, !anno.isHidden, anno.opacity > 0.1 {
             if let annoHit = hits.first(where: { $0.node === anno }) {
                 let u = (CGFloat(annoHit.localCoordinates.x) / annotationPlaneSize.width) + 0.5
                 let v = 0.5 - (CGFloat(annoHit.localCoordinates.y) / annotationPlaneSize.height)
@@ -806,7 +921,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
 
         // 2. 透传命中下方 3D Key_* / Silk_·_* 网格；遇到外壳 Body 即截断（不穿模选中背面键）
         for hit in hits {
-            if hit.node === annotationNode { continue }
+            if let anno = annoNode, hit.node === anno { continue }
             var cur: SCNNode? = hit.node
             while let node = cur {
                 if let key = hitNodeToKey[ObjectIdentifier(node)] {
@@ -921,15 +1036,12 @@ final class Remote3DSCNView: SCNView {
         guard dragStartPoint == nil else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let hovered = controller?.hitTestKey(in: self, at: pt)
-        controller?.setSelectedKey(controllerSelectedFallback, flashing: controllerFlashingFallback, hovered: hovered)
+        controller?.setHoveredKey(hovered)
     }
 
     override func mouseExited(with event: NSEvent) {
-        controller?.setSelectedKey(controllerSelectedFallback, flashing: controllerFlashingFallback, hovered: nil)
+        controller?.setHoveredKey(nil)
     }
-
-    var controllerSelectedFallback: RemoteKey?
-    var controllerFlashingFallback: RemoteKey?
 
     override func scrollWheel(with event: NSEvent) {
         if Self.shouldForwardScrollWheel(enableZoom: enableScrollZoom) {
@@ -1008,6 +1120,15 @@ struct Remote3DSceneView: NSViewRepresentable {
         sync(view: nsView, coordinator: context.coordinator, initial: false)
     }
 
+    static func dismantleNSView(_ nsView: Remote3DSCNView, coordinator: Coordinator) {
+        coordinator.controller.stopAnimations()
+        nsView.stop(nil)
+        nsView.delegate = nil
+        nsView.controller = nil
+        nsView.onSelectKey = nil
+        nsView.scene = nil
+    }
+
     private func sync(view: Remote3DSCNView, coordinator: Coordinator, initial: Bool) {
         let ctrl = coordinator.controller
         ctrl.distanceScale = enableZoom ? 2.35 : 2.55
@@ -1028,8 +1149,6 @@ struct Remote3DSceneView: NSViewRepresentable {
             ctrl.setCameraPreset(preset, animated: !initial)
         }
 
-        view.controllerSelectedFallback = selected
-        view.controllerFlashingFallback = flashing
         ctrl.setSelectedKey(selected, flashing: flashing)
 
         let annotationsChanged = coordinator.lastItems != calloutItems

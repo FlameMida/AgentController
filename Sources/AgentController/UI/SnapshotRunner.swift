@@ -303,8 +303,9 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
                 overlayCenter?.noteSecureInput(false)
             }))
         }
-        // 多遥控器真实 3D / 静态 2D / G9N9N 侧键 / 全屏 3D 交互预览快照（子项目 #2 验收图集）
-        win("remote-3d-rc003-dpad-light", delay: 2.0) { [self] in
+        // 多遥控器真实 3D / 静态 2D / G9N9N 侧键 / 全屏 3D 交互预览快照（子项目 #2 验收图集，直接消费唯一清单）
+        let snaps = Self.multiRemoteSnapshotNames
+        win(snaps[0], delay: 2.0) { [self] in
             closeSheets(); setTheme(dark: false); setConnected()
             model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "MI RC"))
             nav.remoteAnnotationLayer = .base
@@ -312,7 +313,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             model.selectedKey = .up
             openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
         }
-        win("remote-2d-gy3le-light", delay: 1.6) { [self] in
+        win(snaps[1], delay: 1.6) { [self] in
             closeSheets(); setTheme(dark: false); setConnected()
             model.noteDetectedRemote(DetectedRemote(model: .gy3le, vendorID: 0x18D1, productID: 0x9999, productName: "Google TV Streamer Remote"))
             nav.remoteAnnotationLayer = .base
@@ -320,7 +321,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             model.selectedKey = .star
             openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
         }
-        win("remote-3d-g9n9n-side-dark", delay: 2.0) { [self] in
+        win(snaps[2], delay: 2.0) { [self] in
             closeSheets(); setTheme(dark: true); setConnected()
             model.noteDetectedRemote(DetectedRemote(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450, productName: "Chromecast Remote"))
             nav.remoteAnnotationLayer = .base
@@ -328,7 +329,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             model.selectedKey = .volUp
             openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
         }
-        win("remote-fs3d-rc003-dark", delay: 2.2) { [self] in
+        win(snaps[3], delay: 2.2) { [self] in
             closeSheets(); setTheme(dark: true); setConnected()
             model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "MI RC"))
             nav.remoteAnnotationLayer = .base

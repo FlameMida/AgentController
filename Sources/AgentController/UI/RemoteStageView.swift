@@ -55,7 +55,7 @@ struct RemoteStageView: View {
     }
 
     /// 构造 3D 共面标注数据项（供内嵌舞台与全屏 3D 预览共用同一事实源）。
-    static func buildCalloutItems(
+    nonisolated static func buildCalloutItems(
         model: RemoteModel,
         config: MappingConfig,
         profile: String,
@@ -125,14 +125,22 @@ struct RemoteStageView: View {
     @ViewBuilder
     private var toolbar: some View {
         if showsAnnotations {
-            HStack(spacing: 8) {
-                layerTabBar
-                Spacer(minLength: 4)
-                viewModeBar
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    layerTabBar(compact: false)
+                    Spacer(minLength: 4)
+                    viewModeBar
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    layerTabBar(compact: false)
+                    if activeModel != .generic {
+                        viewModeBar
+                    }
+                }
             }
         } else {
             VStack(spacing: 6) {
-                layerTabBar
+                layerTabBar(compact: true)
                 if activeModel != .generic {
                     viewModeBar
                 }
@@ -140,7 +148,7 @@ struct RemoteStageView: View {
         }
     }
 
-    private var layerTabBar: some View {
+    private func layerTabBar(compact: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(AnnotationLayer.stageCases, id: \.self) { item in
                 let isSelected = layer == item
@@ -148,9 +156,9 @@ struct RemoteStageView: View {
                     layer = item
                 } label: {
                     Text(item.stageTitle)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: compact ? 10.5 : 11.5, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(isSelected ? .primary : .secondary)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, compact ? 5.5 : 8)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -231,7 +239,7 @@ struct RemoteStageView: View {
 
     @ViewBuilder
     private var stageBody: some View {
-        if activeModel == .generic {
+        if Self.usesVectorFallback(for: activeModel) {
             RemoteAnnotationStage(layer: $layer, showsAnnotations: showsAnnotations, scale: scale)
                 .frame(maxWidth: .infinity)
         } else if effectiveMode == .threeD || effectiveMode == .sideKeys {

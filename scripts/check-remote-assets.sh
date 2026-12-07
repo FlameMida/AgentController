@@ -14,8 +14,8 @@ FAIL=0
 
 check_file() {
     local rel="$1"
-    if [ ! -f "$RES_DIR/$rel" ]; then
-        echo "FAIL  缺少运行时遥控器资产: $RES_DIR/$rel" >&2
+    if [ ! -s "$RES_DIR/$rel" ]; then
+        echo "FAIL  缺少或空文件运行时遥控器资产: $RES_DIR/$rel" >&2
         FAIL=1
     fi
 }
@@ -30,7 +30,7 @@ for dir in rc003-xiaomi-2-pro rc001-xiaomi-2 g9n9n-chromecast gy3le-google-strea
     done
 done
 
-JUNK="$(find "$RES_DIR/RemoteModels" "$RES_DIR/RemoteArtwork" \( -name '.DS_Store' -o -name '._*' \) 2>/dev/null || true)"
+JUNK="$(find "$RES_DIR/RemoteModels" "$RES_DIR/RemoteArtwork" \( -name '.DS_Store' -o -name '._*' -o -name '*.blend' -o -name '*.blend[0-9]*' -o -name '*.glb' -o -name '*.jpg' -o -name '*.jpeg' -o -name 'photos' \) 2>/dev/null || true)"
 if [ -n "$JUNK" ]; then
     echo "FAIL  发现旁车污染文件: $JUNK" >&2
     FAIL=1

@@ -396,6 +396,50 @@ enum SelfTest {
                    && liveOff && liveOn,
                    "关闭保活开关与 300 秒硬上限停麦及缺失 DIS 服务容错",
                    "zero=\(zeroBeforeCap) cap=\(cappedAt300) dis=\(String(describing: disTrimmed)) fused=\(fused.model) live=\(liveOff)/\(liveOn)")
+
+            // 终审补强（R1-H1 / R1-M7 / R1-L8）：BLE/HID 断连清缓存不误判、流中途关保活即时生效、v0.4 重入不重置 300s 上限
+            let svc2 = AppServices(options: AppServices.Options())
+            var detectedEvents: [DetectedRemote] = []
+            var displayOnlyEvents: [RemoteModel] = []
+            svc2.onRemoteDetected = { detectedEvents.append($0) }
+            svc2.onDISDisplayModel = { displayOnlyEvents.append($0) }
+            // 场景 A：GY3LE BLE 断连后清空 cachedDISModel，随后接入第三方 HID 绝不误判为 GY3LE
+            svc2.handleDISModelNumber("GY3LE")
+            svc2.handleBLEDisconnected()
+            let thirdParty = DetectedRemote(model: .generic, vendorID: 0x046D, productID: 0xC52B, productName: "ThirdParty")
+            let fusedAfterBLELoss = svc2.recordHIDAndFuse(thirdParty)
+            // 场景 B：未知 HID 移除后清空 lastHIDRemote，随后 GY3LE DIS 仅推展示态绝不升级旧设备
+            svc2.handleHIDDisconnected()
+            detectedEvents.removeAll()
+            displayOnlyEvents.removeAll()
+            svc2.handleDISModelNumber("GY3LE")
+            let fusionCleanOK = fusedAfterBLELoss.model == .generic
+                && detectedEvents.isEmpty
+                && displayOnlyEvents == [.gy3le]
+
+            // 场景 C：v0.4 二次 0x04 不重置 300s 硬上限 + 流中途关闭保活立即停发
+            let c4 = ManualSecClock()
+            var cmds4: [[UInt8]] = []
+            var liveFlag = true
+            let ka4 = ATVVBridge.KeepAliveController(
+                scheduleAfter: { s, w in c4.schedule(s, w) },
+                sendCommand: { cmds4.append($0) },
+                onVoiceStarted: {},
+                onVoiceStopped: {},
+                isMicExtendEnabled: { liveFlag }
+            )
+            ka4.onAudioStart(version: 0x0004, sessionID: 0x01, codec: 0x02, micExtendEnabled: true)
+            c4.advance(10) // 发送第 1 次 v0.4 extend
+            _ = ka4.onAudioStart(version: 0x0004, sessionID: 0x02, codec: 0x02, micExtendEnabled: true) // 流内回响
+            liveFlag = false // 流中途关闭保活开关
+            c4.advance(20) // 不得再发送第 2 次 extend
+            let stoppedExtendMidStream = cmds4.count == 1
+            c4.advance(270) // 累计满 300s（从首次 0x04 起算，未因 t=10s 二次 0x04 重置到 310s）
+            let capNotResetOK = !ka4.streaming && cmds4.last == [0x0D]
+
+            expect(fusionCleanOK && stoppedExtendMidStream && capNotResetOK,
+                   "BLE/HID 断连清缓存不跨设备误判、流中途停保活即时生效且 v0.4 二次 0x04 不重置 300s 上限",
+                   "fusion=\(fusionCleanOK) midStop=\(stoppedExtendMidStream) cap=\(capNotResetOK) cmds4=\(cmds4)")
         }
     }
 
@@ -3269,6 +3313,62 @@ enum SelfTest {
             expect(yAfter < yBefore - 1.0,
                    "3D 垂直向上拖拽遵循 AppKit 坐标系方向（正面向上抬转）",
                    "yBefore=\(yBefore) yAfter=\(yAfter)")
+
+            // 终审补强（R1-M5 / R1-M7 / R2-M6 / R2-M8 / R1-H3 断连恢复）
+            let allHotspotSpecs: [(RemoteModel, Int)] = [(.rc003, 13), (.rc001, 13), (.g9n9n, 15), (.gy3le, 15)]
+            var totalHotspotKeys = 0
+            var allPressPointsHit = true
+            for (rm, wantCount) in allHotspotSpecs {
+                guard let dir = rm.artworkDirectory, let hs = RemoteAssetBundle.loadHotspots(directory: dir),
+                      hs.keys.count == wantCount else {
+                    allPressPointsHit = false
+                    continue
+                }
+                totalHotspotKeys += hs.keys.count
+                for k in hs.keys {
+                    guard k.pressPoint.count == 2,
+                          hs.hitTest(point: CGPoint(x: k.pressPoint[0], y: k.pressPoint[1])) == k.key else {
+                        allPressPointsHit = false
+                        break
+                    }
+                }
+            }
+
+            let g9Rows = OverlayCenter.controlModeRows(config: defaultConfig(), profile: "global", model: .g9n9n)
+            let gyRows = OverlayCenter.controlModeRows(config: defaultConfig(), profile: "global", model: .gy3le)
+            let rowsOK = g9Rows.last?.0 == KeyDisplay.badge(.inputSource)
+                && gyRows.last?.0 == KeyDisplay.badge(.star)
+                && !g9Rows.contains(where: { $0.0 == KeyDisplay.badge(.menu) })
+                && !gyRows.contains(where: { $0.0 == KeyDisplay.badge(.menu) })
+
+            // setHoveredKey 与 setSelectedKey 解耦：SwiftUI 刷新不抹除悬停态
+            ctrl.setSelectedKey(.ok, flashing: nil)
+            ctrl.setHoveredKey(.power)
+            ctrl.setSelectedKey(.ok, flashing: nil)
+            let hoverPreserved = ctrl.keyBodyHighlightState(for: .power).allHighlighted
+            ctrl.setHoveredKey(nil)
+            let hoverCleared = !ctrl.keyBodyHighlightState(for: .power).allHighlighted
+
+            let manifestCachedOK = RemoteAssetBundle.loadManifest()?.count == 4
+            let savedPrefModel = UserDefaults.standard.object(forKey: Prefs.lastDetectedRemoteModel)
+            defer {
+                if let savedPrefModel { UserDefaults.standard.set(savedPrefModel, forKey: Prefs.lastDetectedRemoteModel) }
+                else { UserDefaults.standard.removeObject(forKey: Prefs.lastDetectedRemoteModel) }
+            }
+            let hidDisconnectRestoresOK = MainActor.assumeIsolated { () -> Bool in
+                let am = AppModel(configURL: tmpCfg)
+                am.noteDetectedRemote(DetectedRemote(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450, productName: "G9"))
+                am.noteDetectedRemote(DetectedRemote(model: .generic, vendorID: 0x046D, productID: 0xC52B, productName: "USB"))
+                let duringGeneric = am.displayRemoteModel == .generic
+                am.noteHIDDisconnected()
+                let afterDisconnect = am.displayRemoteModel == .g9n9n
+                return duringGeneric && afterDisconnect
+            }
+
+            expect(totalHotspotKeys == 56 && allPressPointsHit && rowsOK
+                   && hoverPreserved && hoverCleared && manifestCachedOK && hidDisconnectRestoresOK,
+                   "四款 56 键 hotspots 全命中、角落 HUD 多型号适配、3D 悬停独立保持与 HID 断连恢复",
+                   "keys=\(totalHotspotKeys) hit=\(allPressPointsHit) rows=\(rowsOK) hover=\(hoverPreserved)/\(hoverCleared) man=\(manifestCachedOK) disc=\(hidDisconnectRestoresOK)")
         }
     }
 }

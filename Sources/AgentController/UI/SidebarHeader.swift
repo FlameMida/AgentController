@@ -129,10 +129,12 @@ struct SidebarHeader: View {
         model.artworkDirectory != nil
     }
 
+    nonisolated static let consoleTitle = "遥控器控制台"
+
     nonisolated static func productionHeaderTexts(for model: RemoteModel,
                                                   batteryPercent: Int?,
                                                   connected: Bool) -> [String] {
-        ["遥控器控制台", model.displayName, SidebarHeaderLayout.batteryText(percent: batteryPercent, connected: connected)]
+        [consoleTitle, model.displayName, SidebarHeaderLayout.batteryText(percent: batteryPercent, connected: connected)]
     }
 
     var body: some View {
@@ -160,7 +162,7 @@ struct SidebarHeader: View {
             }
             .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: SidebarHeaderLayout.rowSpacing) {
-                Text("遥控器控制台")
+                Text(Self.consoleTitle)
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.tail)

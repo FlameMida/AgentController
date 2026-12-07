@@ -214,7 +214,8 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // 关窗不退出：Dock/菜单栏入口保留，服务照跑。
+        // 关窗不退出：Dock/菜单栏入口保留，服务照跑；同步收起全屏 3D 预览，避免隐藏窗口残留。
+        settingsAssembly?.nav.showFullscreen3D = false
     }
 
     // MARK: 服务事件接线
@@ -253,6 +254,11 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         services.onRemoteDetected = { [weak self] detected in
             DispatchQueue.main.async {
                 self?.model.noteDetectedRemote(detected)
+            }
+        }
+        services.onHIDDisconnected = { [weak self] in
+            DispatchQueue.main.async {
+                self?.model.noteHIDDisconnected()
             }
         }
         services.onDISDisplayModel = { [weak self] disModel in

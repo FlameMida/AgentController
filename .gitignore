@@ -18,9 +18,11 @@ dist/
 
 # 本地 3D 建模母工程、原型 GLB 与官方参考实拍图（仅生产运行时资产入库至 Resources/RemoteModels 与 Resources/RemoteArtwork）
 .spec-dev/remote-references/**/*.blend
+.spec-dev/remote-references/**/*.blend[0-9]
 .spec-dev/remote-references/**/*.glb
 .spec-dev/remote-references/**/*.usdz
 .spec-dev/remote-references/**/photos/
 .spec-dev/remote-references/**/*.jpg
+.spec-dev/remote-references/**/*.jpeg
 .spec-dev/remote-references/README.md
 .idea/

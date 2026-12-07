@@ -909,8 +909,11 @@ final class AppServices {
             self?.handleDISModelNumber(modelNumber)
         }
         health.log = { log("健康 \($0)") }
-        voiceApp.onConnection = { [weak health] connected, _ in
+        voiceApp.onConnection = { [weak self, weak health] connected, _ in
             health?.setBLEConnected(connected)
+            if !connected {
+                self?.handleBLEDisconnected()
+            }
         }
     }
 
@@ -991,9 +994,11 @@ final class AppServices {
                 tap?.switchRemoteDevice(fused, reason: "设备接入/重连")
                 self.onRemoteDetected?(fused)
             }
-            hid.onDeviceRemoved = { [weak km, weak tap] in
+            hid.onDeviceRemoved = { [weak self, weak km, weak tap] in
+                self?.handleHIDDisconnected()
                 km?.engine.resetInputState(reason: "设备移除")
                 tap?.resetPressState()
+                self?.onHIDDisconnected?()
             }
             let wsnc = NSWorkspace.shared.notificationCenter
             workspaceObservers.append(wsnc.addObserver(
@@ -1031,6 +1036,7 @@ final class AppServices {
         voiceApp.forceEndSessionIfActive()   // 同步松触发键、还原输入法/麦克风
         tapEngine?.stop() // 恢复 hidutil 映射
         hidEngine?.stop()
+        clearFusionState()
         // observer / 回调解除：旧服务对象可释放，重新 start 不叠加回调。
         let wsnc = NSWorkspace.shared.notificationCenter
         workspaceObservers.forEach { wsnc.removeObserver($0) }
@@ -1056,7 +1062,7 @@ final class AppServices {
                               productID: hid.productID, productName: hid.productName)
     }
 
-    private func recordHIDAndFuse(_ detected: DetectedRemote) -> DetectedRemote {
+    func recordHIDAndFuse(_ detected: DetectedRemote) -> DetectedRemote {
         remoteFusionLock.lock()
         defer { remoteFusionLock.unlock() }
         let fused = Self.fuseDetectedRemote(hid: detected, disModelNumber: cachedDISModel)
@@ -1064,7 +1070,26 @@ final class AppServices {
         return fused
     }
 
-    private func handleDISModelNumber(_ modelNumber: String) {
+    func handleHIDDisconnected() {
+        remoteFusionLock.lock()
+        lastHIDRemote = nil
+        remoteFusionLock.unlock()
+    }
+
+    func handleBLEDisconnected() {
+        remoteFusionLock.lock()
+        cachedDISModel = nil
+        remoteFusionLock.unlock()
+    }
+
+    private func clearFusionState() {
+        remoteFusionLock.lock()
+        cachedDISModel = nil
+        lastHIDRemote = nil
+        remoteFusionLock.unlock()
+    }
+
+    func handleDISModelNumber(_ modelNumber: String) {
         let result: (upgraded: DetectedRemote?, displayOnly: RemoteModel?) = {
             remoteFusionLock.lock()
             defer { remoteFusionLock.unlock() }
@@ -1110,6 +1135,8 @@ final class AppServices {
     var onSecureInputChanged: ((Bool) -> Void)?
     /// 自动识别到遥控器硬件通知（HID / BLE DIS 融合后回调，接线方自行切主线程）。
     var onRemoteDetected: ((DetectedRemote) -> Void)?
+    /// 全部已匹配 HID 遥控器移除通知（不清除 RemoteIdentity，仅更新 UI 连接态与融合缓存）。
+    var onHIDDisconnected: (() -> Void)?
     /// BLE DIS 先于 HID 到达时仅更新展示型号（不触发 hidutil 切换）。
     var onDISDisplayModel: ((RemoteModel) -> Void)?
     /// 只读：系统是否处于 Secure Input 激活态。

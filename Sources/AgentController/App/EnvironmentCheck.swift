@@ -84,11 +84,14 @@ enum EnvironmentCheck {
     /// 注意：只 create + setDeviceMatchingMultiple + copyDevices，**不调用 IOHIDManagerOpen**——
     /// 枚举 device set 不需要 open，open 会触发输入监控权限判定且可能与
     /// 主 HIDEngine 的会话相互干扰。用完即弃（ARC 释放，无需 close）。
-    static func remoteConnected(vendorID: Int = RemoteIdentity.vendorID,
-                                productID: Int = RemoteIdentity.productID) -> EnvCheckResult {
+    static func remoteConnected(vendorID: Int? = nil,
+                                productID: Int? = nil) -> EnvCheckResult {
+        let snap = RemoteIdentity.snapshot()
+        let cfgVID = vendorID ?? snap.configuredVendorID
+        let cfgPID = productID ?? snap.configuredProductID
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        let criteria = RemoteRegistry.hidMatchingCriteria(configuredVendorID: vendorID,
-                                                          configuredProductID: productID)
+        let criteria = RemoteRegistry.hidMatchingCriteria(configuredVendorID: cfgVID,
+                                                          configuredProductID: cfgPID)
         IOHIDManagerSetDeviceMatchingMultiple(manager, criteria as CFArray)
         let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
         let matched = devices.contains { dev in
@@ -96,7 +99,7 @@ enum EnvironmentCheck {
             let pid = (IOHIDDeviceGetProperty(dev, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue ?? 0
             let name = IOHIDDeviceGetProperty(dev, kIOHIDProductKey as CFString) as? String
             return RemoteRegistry.acceptsHIDDevice(vendorID: vid, productID: pid, productName: name,
-                                                   configuredVendorID: vendorID, configuredProductID: productID)
+                                                   configuredVendorID: cfgVID, configuredProductID: cfgPID)
         }
         return EnvCheckResult(
             state: matched ? .granted : .denied,

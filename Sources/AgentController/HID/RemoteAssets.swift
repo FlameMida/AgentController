@@ -181,10 +181,26 @@ enum RemoteAssetBundle {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    private static let manifestLock = NSLock()
+    nonisolated(unsafe) private static var cachedManifest: [String: Remote3DManifestEntry]?
+
     static func loadManifest() -> [String: Remote3DManifestEntry]? {
+        manifestLock.lock()
+        if let cached = cachedManifest {
+            manifestLock.unlock()
+            return cached
+        }
+        manifestLock.unlock()
+
         guard let url = manifestURL(),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode([String: Remote3DManifestEntry].self, from: data)
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: Remote3DManifestEntry].self, from: data) else {
+            return nil
+        }
+        manifestLock.lock()
+        cachedManifest = decoded
+        manifestLock.unlock()
+        return decoded
     }
 
     static func loadHotspots(directory: String) -> RemoteArtworkHotspots? {

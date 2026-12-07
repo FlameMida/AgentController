@@ -215,6 +215,25 @@ final class SettingsSplitViewController: NSSplitViewController {
     }
 }
 
+/// 观察 SettingsNav 的全屏 3D 宿主视图（确保切换顶栏 3 项层标签立即刷新叠层；热切为 .generic 时自动退出全屏）。
+@MainActor
+private struct Fullscreen3DOverlayHost: View {
+    @ObservedObject var nav: SettingsNav
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Fullscreen3DPreviewView(
+            isPresented: $nav.showFullscreen3D,
+            layer: $nav.remoteAnnotationLayer
+        )
+        .onChange(of: model.displayRemoteModel) { _, next in
+            if next == .generic {
+                nav.showFullscreen3D = false
+            }
+        }
+    }
+}
+
 /// 窗口内容根：玻璃开启时垫一层半透明窗底，分栏控制器作为子控制器铺满，支持全视口全屏 3D 预览叠层。
 @MainActor
 final class SettingsContainerViewController: NSViewController {
@@ -223,6 +242,7 @@ final class SettingsContainerViewController: NSViewController {
     private let nav: SettingsNav
     private let translucent: Bool
     private var fullscreenOverlayView: NSView?
+    nonisolated(unsafe) private var escMonitor: Any?
     private var cancellables: Set<AnyCancellable> = []
 
     init(split: SettingsSplitViewController, model: AppModel, nav: SettingsNav, translucent: Bool) {
@@ -234,6 +254,12 @@ final class SettingsContainerViewController: NSViewController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        if let escMonitor {
+            NSEvent.removeMonitor(escMonitor)
+        }
+    }
 
     override func loadView() {
         let root: NSView = translucent ? SettingsBackdropView(frame: .zero) : NSView(frame: .zero)
@@ -266,12 +292,8 @@ final class SettingsContainerViewController: NSViewController {
     private func syncFullscreen3DOverlay(_ show: Bool) {
         if show {
             guard fullscreenOverlayView == nil else { return }
-            let navRef = nav
-            let root = Fullscreen3DPreviewView(
-                isPresented: Binding(get: { navRef.showFullscreen3D }, set: { navRef.showFullscreen3D = $0 }),
-                layer: Binding(get: { navRef.remoteAnnotationLayer }, set: { navRef.remoteAnnotationLayer = $0 })
-            )
-            .environmentObject(model)
+            let root = Fullscreen3DOverlayHost(nav: nav)
+                .environmentObject(model)
             let host = NSHostingView(rootView: root)
             host.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(host)
@@ -282,9 +304,34 @@ final class SettingsContainerViewController: NSViewController {
                 host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             ])
             fullscreenOverlayView = host
+            installEscMonitor()
         } else {
+            removeEscMonitor()
             fullscreenOverlayView?.removeFromSuperview()
             fullscreenOverlayView = nil
+        }
+    }
+
+    private func installEscMonitor() {
+        removeEscMonitor()
+        escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 53,
+                  let win = self.view.window,
+                  win.isVisible,
+                  event.window === win else {
+                return event
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.nav.showFullscreen3D = false
+            }
+            return nil
+        }
+    }
+
+    private func removeEscMonitor() {
+        if let escMonitor {
+            NSEvent.removeMonitor(escMonitor)
+            self.escMonitor = nil
         }
     }
 }

@@ -93,9 +93,6 @@ struct OnboardingWizard: View {
     @State private var scanTooLong = false
     @State private var axRequestOpened = false
     @State private var imRequestOpened = false
-    // 配对步示意图脉动（高亮 主页+返回 两键）
-    @State private var pulseTimer: Timer?
-    @State private var pairingPulse = true
     // BlackHole 安装后重启音频服务
     @State private var coreAudioBusy = false
     @State private var coreAudioMsg: String?
@@ -180,7 +177,6 @@ struct OnboardingWizard: View {
         .onAppear { startPolling() }
         .onDisappear {
             pollTimer?.invalidate(); pollTimer = nil
-            pulseTimer?.invalidate(); pulseTimer = nil
         }
     }
 
@@ -299,12 +295,14 @@ struct OnboardingWizard: View {
                 }
             } else {
                 HStack(alignment: .top, spacing: 16) {
-                    // 可视化：真实 2D 立绘（未知设备回退矢量）只读脉动高亮 主页+返回 两键
+                    // 可视化：真实 2D 立绘（未知设备回退矢量）只读呼吸高亮 主页+返回 两键
+                    let cfg = Self.pairingIllustrationConfig(for: model.displayRemoteModel)
                     RemoteArtwork2DView(model: model.displayRemoteModel,
                                         selected: .constant(.ok),
                                         flashing: nil,
-                                        emphasized: (reduceMotion || pairingPulse) ? [.home, .back] : [],
-                                        interactive: false)
+                                        emphasized: cfg.emphasized,
+                                        interactive: cfg.interactive,
+                                        connected: remote == .granted)
                         .frame(width: 88, height: 234)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("同时长按左侧高亮的两个键——「主页 ⌂」和「返回 ←」——约 3 秒")
@@ -342,12 +340,6 @@ struct OnboardingWizard: View {
         refresh()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
             Task { @MainActor in refresh() }
-        }
-        // 减弱动态效果时不脉动（两键常亮），不启动脉动计时器
-        if !reduceMotion {
-            pulseTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { _ in
-                Task { @MainActor in pairingPulse.toggle() }
-            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { scanTooLong = true }
     }

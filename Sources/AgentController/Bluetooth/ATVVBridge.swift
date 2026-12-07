@@ -87,6 +87,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         private let onVoiceStopped: () -> Void
 
         private var streamToken = 0
+        private let isMicExtendEnabled: (() -> Bool)?
         private var extendToken = 0
         private var version: UInt16 = 0
         private var sessionID: UInt16 = 0
@@ -96,11 +97,17 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         init(scheduleAfter: @escaping (Int, @escaping () -> Void) -> Void,
              sendCommand: @escaping ([UInt8]) -> Void,
              onVoiceStarted: @escaping () -> Void,
-             onVoiceStopped: @escaping () -> Void) {
+             onVoiceStopped: @escaping () -> Void,
+             isMicExtendEnabled: (() -> Bool)? = nil) {
             self.scheduleAfter = scheduleAfter
             self.sendCommand = sendCommand
             self.onVoiceStarted = onVoiceStarted
             self.onVoiceStopped = onVoiceStopped
+            self.isMicExtendEnabled = isMicExtendEnabled
+        }
+
+        private var effectiveMicExtendEnabled: Bool {
+            isMicExtendEnabled?() ?? micExtendEnabled
         }
 
         private(set) var streaming = false
@@ -123,7 +130,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             let extToken = extendToken
             onVoiceStarted()
             scheduleHardCap(token: capToken)
-            if micExtendEnabled {
+            if effectiveMicExtendEnabled {
                 scheduleNextExtend(token: extToken)
             }
             return false
@@ -150,7 +157,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
         private func scheduleNextExtend(token: Int) {
             scheduleAfter(Self.extendIntervalSec) { [weak self] in
-                guard let self, self.streaming, self.extendToken == token, self.micExtendEnabled else { return }
+                guard let self, self.streaming, self.extendToken == token, self.effectiveMicExtendEnabled else { return }
                 self.sendCommand(ATVVBridge.microphoneExtendCommand(version: self.version,
                                                                     sessionID: self.sessionID,
                                                                     codec: self.codec))
@@ -294,6 +301,9 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             },
             onVoiceStopped: { [weak self] in
                 self?.delegate?.atvvVoiceStopped()
+            },
+            isMicExtendEnabled: { [weak self] in
+                self?.micExtendEnabled ?? true
             }
         )
         // 在专用 queue 上创建 central，delegate 回调都落到该 queue。
@@ -761,13 +771,6 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         guard keepAlive.streaming else { return }
         log("AUDIO_STOP")
         keepAlive.onAudioStop()
-    }
-
-    private func sendMicClose() {
-        let payload = ATVVBridge.microphoneCloseCommand(version: protocolVersion,
-                                                        sessionID: sessionID)
-        log("MIC_CLOSE \(hexBytes(payload))")
-        writeCommand(payload)
     }
 
     // MARK: - 音频帧

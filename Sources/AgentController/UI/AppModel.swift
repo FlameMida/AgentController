@@ -248,6 +248,8 @@ final class AppModel: ObservableObject {
 
     // 运行时状态（服务回调镜像，主线程更新）
     @Published var connected = false
+    /// HID 通道接入态（不含 ATVV 的普通第三方 HID 遥控器也可独立触发连接/断开）。
+    @Published private(set) var hidConnected = false
     @Published var deviceName: String?
     /// 当前活跃硬件识别型号（由 HID / BLE DIS 融合回推）。
     @Published var activeRemoteModel: RemoteModel = .rc003
@@ -269,7 +271,7 @@ final class AppModel: ObservableObject {
 
     /// 界面展示型号（休眠断连保留最近已知型号；仅已连接未知第三方设备时返回 .generic）。
     var displayRemoteModel: RemoteModel {
-        Self.resolveDisplayModel(connected: connected,
+        Self.resolveDisplayModel(connected: connected || hidConnected,
                                  activeModel: activeRemoteModel,
                                  persistedModel: persistedRemoteModel)
     }
@@ -503,6 +505,7 @@ final class AppModel: ObservableObject {
 
     /// 更新自动识别到的遥控器型号；仅 4 款已知硬件写入 UserDefaults 持久化。
     func noteDetectedRemote(_ detected: DetectedRemote) {
+        hidConnected = true
         activeRemoteModel = detected.model
         if detected.model != .generic {
             persistedRemoteModel = detected.model
@@ -511,6 +514,11 @@ final class AppModel: ObservableObject {
         if let name = detected.productName, !name.isEmpty {
             deviceName = name
         }
+    }
+
+    /// 全部已匹配 HID 遥控器移除时回落休眠保留态（非未知设备的持久化型号保持不变）。
+    func noteHIDDisconnected() {
+        hidConnected = false
     }
 
     /// BLE DIS 先于 HID 到达时仅更新展示型号（不覆盖已连接设备的 VID/PID）。

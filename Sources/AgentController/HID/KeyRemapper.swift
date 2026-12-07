@@ -193,11 +193,10 @@ enum KeyRemapper {
 
     private static var matching: String { RemoteIdentity.hidutilMatching }
     private static let hidutilLock = NSLock()
-    /// install 前保存的设备原有映射快照（已剔除本进程自己的中转条目）。
+    /// install 前保存的设备原有映射快照（绑定具体 matching 串，已剔除本进程自己的中转条目）。
     /// nil = 未持有快照（尚未读取或读取失败，或已在 uninstall 恢复时消费）。
-    /// 状态机：nil →(saveExistingMappingIfNeeded 成功)→ 持有 →(uninstall 恢复成功)→ nil。
-    /// 快照缺失时禁止 install（避免覆盖丢失第三方映射）；uninstall 按现状只剔除本程序条目。
-    nonisolated(unsafe) private static var savedForeign: [(src: UInt64, dst: UInt64)]?
+    /// 快照缺失时禁止 install（避免覆盖丢失第三方映射）；按 matching 隔离杜绝跨设备串写。
+    nonisolated(unsafe) private static var savedForeign: (matching: String, pairs: [(src: UInt64, dst: UInt64)])?
 
     /// 运行 hidutil，返回 (退出码==0, stdout)。启动失败/非零退出记日志。
     static func defaultHidutilRunner(_ args: [String], capture: Bool) -> (ok: Bool, output: String) {
@@ -264,7 +263,9 @@ enum KeyRemapper {
     private static func saveExistingMappingIfNeeded(matching targetMatch: String,
                                                     model targetModel: RemoteModel,
                                                     runner: HidutilRunner) -> Bool {
-        guard savedForeign == nil else { return true }
+        if let existing = savedForeign, existing.matching == targetMatch {
+            return true
+        }
         let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
         guard r.ok, let pairs = parseUserKeyMapping(r.output) else {
             log?("读取设备现有 UserKeyMapping 失败或无法解析，禁止安装（避免覆盖第三方映射）")
@@ -272,7 +273,7 @@ enum KeyRemapper {
         }
         let ours = oursSrcs(for: targetModel)
         let foreign = pairs.filter { !ours.contains($0.src) }
-        savedForeign = foreign
+        savedForeign = (matching: targetMatch, pairs: foreign)
         if !foreign.isEmpty { log?("已保存设备原有 UserKeyMapping \(foreign.count) 条，退出时恢复") }
         return true
     }
@@ -285,14 +286,14 @@ enum KeyRemapper {
                                       model targetModel: RemoteModel,
                                       runner: HidutilRunner) -> Bool {
         guard saveExistingMappingIfNeeded(matching: targetMatch, model: targetModel, runner: runner),
-              let foreign = savedForeign else {
+              let snap = savedForeign, snap.matching == targetMatch else {
             log?("hidutil 映射安装跳过：无法确认设备现有映射（健康检查会重试）")
             return false
         }
         var entries = pairs(for: currentMode, model: targetModel).map {
             entryJSON(src: $0.src, dst: $0.dst)
         }
-        entries += foreign.map { entryJSON(src: $0.src, dst: $0.dst) }
+        entries += snap.pairs.map { entryJSON(src: $0.src, dst: $0.dst) }
         let ok = runner(["property", "--matching", targetMatch,
                          "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
         if ok {
@@ -300,6 +301,9 @@ enum KeyRemapper {
             installedModel = targetModel
             currentModel = targetModel
         } else {
+            if installedMatching != targetMatch, savedForeign?.matching == targetMatch {
+                savedForeign = nil
+            }
             log?("hidutil 映射安装失败")
         }
         return ok
@@ -308,8 +312,8 @@ enum KeyRemapper {
     private static func uninstallLocked(matching targetMatch: String,
                                         model targetModel: RemoteModel,
                                         runner: HidutilRunner) -> Bool {
-        if let foreign = savedForeign {
-            let entries = foreign.map { entryJSON(src: $0.src, dst: $0.dst) }
+        if let snap = savedForeign, snap.matching == targetMatch {
+            let entries = snap.pairs.map { entryJSON(src: $0.src, dst: $0.dst) }
             let ok = runner(["property", "--matching", targetMatch,
                              "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
             if ok {
@@ -320,7 +324,7 @@ enum KeyRemapper {
             }
             return ok
         }
-        // 无快照：等价残留清理——读现状、剔除本程序条目、保留第三方条目。
+        // 无匹配快照：等价残留清理——读现状、剔除本程序条目、保留第三方条目。
         let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
         guard r.ok, let pairs = parseUserKeyMapping(r.output) else {
             log?("hidutil 映射恢复跳过：无快照且无法读取设备现状（不写空表）")
@@ -380,22 +384,45 @@ enum KeyRemapper {
         case cleanFailed     // 有残留但 --set 回写失败
     }
 
-    /// 启动时（安装映射前）/ --doctor 用：清除上次异常退出遗留的本程序中转条目，
+    /// 启动时（安装映射前）/ --doctor 用：遍历全部已知型号及当前/配置身份，清除上次异常退出遗留的本程序中转条目，
     /// 保留第三方条目。映射在用时（tap 运行中）不要调用——在用映射不是残留。
     static func cleanResidualMapping(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> ResidueCleanResult {
         hidutilLock.lock(); defer { hidutilLock.unlock() }
-        let targetMatch = matching
-        let targetModel = RemoteIdentity.activeModel
-        let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
-        guard r.ok, let pairs = parseUserKeyMapping(r.output) else { return .queryFailed }
-        let ours = oursSrcs(for: targetModel)
-        let residual = pairs.filter { ours.contains($0.src) }
-        if residual.isEmpty { return .none }
-        let entries = pairs.filter { !ours.contains($0.src) }
-            .map { entryJSON(src: $0.src, dst: $0.dst) }
-        let ok = runner(["property", "--matching", targetMatch,
-                         "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
-        return ok ? .cleaned(residual.count) : .cleanFailed
+        var targets: [(match: String, model: RemoteModel)] = []
+        var seenMatches: Set<String> = []
+        func appendTarget(vid: Int, pid: Int, model: RemoteModel) {
+            let m = RemoteIdentity.hidutilMatching(vendorID: vid, productID: pid)
+            if seenMatches.insert(m).inserted {
+                targets.append((m, model))
+            }
+        }
+        let snap = RemoteIdentity.snapshot()
+        appendTarget(vid: snap.vendorID, pid: snap.productID, model: snap.activeModel)
+        if let cv = snap.configuredVendorID, let cp = snap.configuredProductID {
+            appendTarget(vid: cv, pid: cp, model: RemoteRegistry.identify(vendorID: cv, productID: cp))
+        }
+        for hw in RemoteRegistry.knownHardwarePairs {
+            appendTarget(vid: hw.vendorID, pid: hw.productID, model: hw.model)
+        }
+
+        var anyQueryOK = false
+        var totalCleaned = 0
+        for target in targets {
+            let r = runner(["property", "--matching", target.match, "--get", "UserKeyMapping"], true)
+            guard r.ok, let pairs = parseUserKeyMapping(r.output) else { continue }
+            anyQueryOK = true
+            let ours = oursSrcs(for: target.model)
+            let residual = pairs.filter { ours.contains($0.src) }
+            if residual.isEmpty { continue }
+            let entries = pairs.filter { !ours.contains($0.src) }
+                .map { entryJSON(src: $0.src, dst: $0.dst) }
+            let ok = runner(["property", "--matching", target.match,
+                             "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
+            if !ok { return .cleanFailed }
+            totalCleaned += residual.count
+        }
+        if !anyQueryOK { return .queryFailed }
+        return totalCleaned > 0 ? .cleaned(totalCleaned) : .none
     }
 
     /// 本程序全部中转条目的完整 (src,dst) 对（含静默表；self-test 构造样本用）。
