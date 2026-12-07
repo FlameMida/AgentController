@@ -339,32 +339,32 @@
   - `struct RemoteStageView: View`（`showsAnnotations`, `scale`, `onOpenFullscreen3D`）
   - `struct Fullscreen3DPreviewView: View`（`isPresented`, `layer`）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「静态平面不可拖拽且 hotspots.json 精确命中与 G9N9N 专属侧键按钮」：验证 `RemoteStageView.availableViewModes(for: .g9n9n) == [.threeD, .flat2D, .sideKeys]`，而 `.rc003`/`.rc001`/`.gy3le` 仅返回 `[.threeD, .flat2D]`，`.generic` 仅返回 `[.flat2D]`；验证 `RemoteArtwork2DView` 静态标记 `allowsDrag == false` 且对 `g9n9n` `volUp`/`up` 的 `pressPoint` 精确命中。
   2. 「全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、4 槽摘要与 Esc 退出」：验证 `Fullscreen3DPreviewView.slotSummary(config:profile:key:)` 返回 4 槽（`日常直按`/`长按动作`/`TV 专属模式`/`按住 OK+方向`）且 `cameraPresets == [.threeQuarter, .front, .side, .back]`；验证 `AnnotationLayer.stageCases` 精确为 3 项直白标题。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   推送触发 `xcode-27` CI `--self-test ui`，确认断言失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 更新 `RemoteAnnotations.swift`：`AnnotationLayer.stageCases = [.base, .layer1, .layer2]`，标题更新为 `日常直按`、`按住 OK+方向`、`TV 专属模式`，适配 13–15 键键盘导航。
   2. 创建 `RemoteArtwork2DView.swift`、`RemoteStageView.swift`、`Fullscreen3DPreviewView.swift`（严格遵循 `DESIGN.md` 色值令牌、圆角与零 Emoji 约束）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   本地快检，推送确认 `xcode-27` CI `--self-test ui` 全绿。
 
-- [ ] **步骤 5：还原自查**（合并到 T08 挂载进主窗体后的 `--snapshot` 视觉核对）
+- [x] **步骤 5：还原自查**（合并到 T08 挂载进主窗体后的 `--snapshot` 视觉核对）
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T07): add static 2D artwork view, RemoteStageView, and Fullscreen3DPreviewView"`
 
-红转绿记录：[执行时填写]
+红转绿记录：T07 静态 2D 舞台与全屏 3D 预览 | `xcode-27` Run `47883351790` (`447b502`) 2 条 `FAIL [ui]` | `8a110ea` (`xcode-27` Run `47884165168` `test` 全绿)
 
 ---
 
