@@ -60,7 +60,7 @@ spec_dev_roadmap:
 
 - **关键裁决**：
   - 首批内置支持并建立专属 3D 遥控器图的 4 款型号：(1) 小米蓝牙遥控器 2 Pro（`RC003`）；(2) 小米蓝牙遥控器 2 / 经典蓝牙语音款（`RC001` / `XMRM` 系列）；(3) Google Chromecast Voice Remote（`G9N9N`）；(4) Google TV Streamer Voice Remote（`GY3LE`）；同时保留通用自定义 HID 遥控器兜底。
-  - 客户端渲染与交互形态：使用本机 `blender` MCP 采集官网规格与三视图建立精细 3D 模型（保留 `.blend` 与建模脚本），导出高精正交分层透明立绘（对 `G9N9N` 侧边音量键做微倾角/侧凸精绘，适配浅/深色光影），并由 3D 按键网格自动导出亚像素 2D 命中热区与左右标注引线锚点（零运行时 3D GPU 开销，CI 快照 100% 稳定）。
+  - 客户端渲染与交互形态：先采集并整理 4 款型号的官网精确尺寸与三视图归档入库（支持本机 `blender` MCP 自动建模，或交由用户基于三视图在 Blender 中精修建模），再统一由 Blender 导出脚本从 `.blend` 按键网格渲染高精正交分层透明立绘（对 `G9N9N` 侧边音量键做微倾角/侧凸精绘，适配浅/深色光影）并自动导出亚像素 2D 命中热区与左右标注引线锚点（零运行时 3D GPU 开销，CI 快照 100% 稳定）。
 - **探索指针**：
   - `Sources/MiRemote/UI/RemoteModel.swift` — 现有遥控器型号单点识别入口。
   - `Sources/MiRemote/UI/RC2ProDiagram.swift` — 现有 RC 2 Pro 2D 矢量绘制与几何锚点参照。
