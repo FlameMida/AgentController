@@ -1,37 +1,35 @@
 #!/bin/bash
-# package-lint.sh — 验证 scripts/package.sh 的产物 .app 是否合格。
+# package-lint.sh — 验证 scripts/package.sh 的产物 AgentController.app 是否合格。
 #
 # 检查项：
 #   1. codesign --verify --strict 通过
-#   2. Designated Requirement 锚定 certificate leaf（非 cdhash）
-#   3. plutil -lint Info.plist 通过 + 关键字段存在
-#   4. 主可执行文件存在且可执行
-#   5. zip 往返（ditto 解压）后签名仍有效
-#   6. DR 一致性：重新跑一次 package.sh（重编译+重签名），两次 DR 输出必须逐字一致
-#      —— 这是 "TCC 授权跨重编译存活" 的静态等价判据（codex-phase0 必查项）
-#
-# 用法：scripts/package-lint.sh
-#       SKIP_DR_CONSISTENCY=1 可跳过第 6 项（避免二次全量构建）
-#
-# 检查对象固定为 dist/MiRemote.app：zip/DMG 校验与 DR 二次构建全部围绕
-# package.sh 的默认产物；曾经的自定义路径参数会让 DR1/DR2 读同一个未变文件、
-# zip/DMG 检查与被检 app 脱钩，稳定性检查虚假通过——已移除。
+#   2. Designated Requirement 锚定 certificate leaf（非 cdhash）且叶证书匹配固定证书
+#   3. plutil -lint Info.plist 通过 + Bundle ID / ShortVersion / Name 全部匹配
+#   4. 主可执行文件存在且为 Mach-O 可执行
+#   5. zip 往返（ditto 解压）后签名与身份一致
+#   5b. DMG 打包挂载校验（SKIP_DMG=1 可跳过）
+#   6. DR 一致性：重编译+重签名后 DR 逐字一致（SKIP_DR_CONSISTENCY=1 可跳过）
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ "$#" -gt 0 ]; then
-    echo "❌ package-lint.sh 不接受参数（检查对象固定为 dist/MiRemote.app）" >&2
+    echo "[ERROR] package-lint.sh 不接受参数（检查对象固定为 dist/AgentController.app）" >&2
     exit 2
 fi
-APP="dist/MiRemote.app"
+APP="dist/AgentController.app"
+CERT_CN="AgentController Dev"
+EXPECTED_BID="com.agentcontroller.app"
+EXPECTED_NAME="AgentController"
+EXPECTED_VERSION="$(tr -d '[:space:]' < VERSION 2>/dev/null || echo "1.0.0")"
+SIGN_KEYCHAIN="${AGENTCONTROLLER_SIGNING_KEYCHAIN:-${MIREMOTE_SIGNING_KEYCHAIN:-}}"
+
 FAIL=0
 note() { echo "  $1"; }
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1" >&2; FAIL=1; }
 
-# 花括号必需：$APP 紧跟全角逗号时 bash 3.2 会吞掉多字节首字节（见 package.sh 同类注释）。
-[ -d "$APP" ] || { echo "❌ 找不到 ${APP}，先跑 scripts/package.sh" >&2; exit 1; }
+[ -d "$APP" ] || { echo "[ERROR] 找不到 ${APP}，先跑 scripts/package.sh" >&2; exit 1; }
 
 # 1. 签名验证
 if codesign --verify --strict --verbose=2 "$APP" 2>/dev/null; then
@@ -40,7 +38,7 @@ else
     fail "codesign --verify --strict"
 fi
 
-# 2. DR 锚定证书
+# 2. DR 锚定证书 + 叶证书匹配固定开发证书
 DR1="$(codesign -d -r- "$APP" 2>&1 | grep '^designated' || true)"
 CDHASH1="$(codesign -d --verbose=4 "$APP" 2>&1 | sed -n 's/^CDHash=//p' | head -1)"
 if echo "$DR1" | grep -q 'certificate leaf'; then
@@ -52,6 +50,24 @@ fi
 if echo "$DR1" | grep -q 'cdhash'; then
     fail "DR 含 cdhash——重编译必掉 TCC 授权"
 fi
+CERT_TMP="$(mktemp -d)"
+if codesign -d "--extract-certificates=$CERT_TMP/app-cert" "$APP" >/dev/null 2>&1 && [ -f "$CERT_TMP/app-cert0" ]; then
+    APP_CERT_SHA="$(shasum -a 256 "$CERT_TMP/app-cert0" | awk '{print $1}')"
+    if security find-certificate -c "$CERT_CN" -p ${SIGN_KEYCHAIN:+"$SIGN_KEYCHAIN"} 2>/dev/null \
+        | openssl x509 -outform DER > "$CERT_TMP/keychain-cert.der" 2>/dev/null; then
+        KC_CERT_SHA="$(shasum -a 256 "$CERT_TMP/keychain-cert.der" | awk '{print $1}')"
+        if [ -n "$APP_CERT_SHA" ] && [ "$APP_CERT_SHA" = "$KC_CERT_SHA" ]; then
+            pass "叶证书匹配固定证书 ${CERT_CN}"
+        else
+            fail "叶证书与钥匙串固定证书 ${CERT_CN} 不一致"
+        fi
+    else
+        fail "钥匙串中找不到固定证书 ${CERT_CN}"
+    fi
+else
+    fail "无法提取 app 叶证书"
+fi
+rm -rf "$CERT_TMP"
 
 # 3. Info.plist
 PLIST="$APP/Contents/Info.plist"
@@ -60,7 +76,7 @@ if plutil -lint "$PLIST" >/dev/null 2>&1; then
 else
     fail "plutil -lint Info.plist"
 fi
-for KEY in CFBundleIdentifier NSBluetoothAlwaysUsageDescription LSMinimumSystemVersion CFBundleVersion; do
+for KEY in CFBundleIdentifier CFBundleShortVersionString CFBundleName NSBluetoothAlwaysUsageDescription LSMinimumSystemVersion CFBundleVersion; do
     if /usr/libexec/PlistBuddy -c "Print :$KEY" "$PLIST" >/dev/null 2>&1; then
         pass "Info.plist 含 $KEY ($(/usr/libexec/PlistBuddy -c "Print :$KEY" "$PLIST"))"
     else
@@ -68,25 +84,26 @@ for KEY in CFBundleIdentifier NSBluetoothAlwaysUsageDescription LSMinimumSystemV
     fi
 done
 BID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST" 2>/dev/null || true)"
-[ "$BID" = "com.miremote.controller" ] && pass "bundle id 固定 com.miremote.controller" \
-    || fail "bundle id 漂移: $BID"
+[ "$BID" = "$EXPECTED_BID" ] && pass "bundle id 固定 ${EXPECTED_BID}" || fail "bundle id 漂移: $BID"
+VER="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST" 2>/dev/null || true)"
+[ "$VER" = "$EXPECTED_VERSION" ] && pass "CFBundleShortVersionString == ${EXPECTED_VERSION}" || fail "版本号漂移: $VER (预期 ${EXPECTED_VERSION})"
+BNAME="$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "$PLIST" 2>/dev/null || true)"
+[ "$BNAME" = "$EXPECTED_NAME" ] && pass "CFBundleName == ${EXPECTED_NAME}" || fail "CFBundleName 漂移: $BNAME"
 
 # 4. 主可执行
-BIN="$APP/Contents/MacOS/miremote"
+BIN="$APP/Contents/MacOS/AgentController"
 if [ -x "$BIN" ] && file "$BIN" | grep -q 'Mach-O'; then
     pass "主可执行存在且为 Mach-O 可执行"
 else
     fail "主可执行缺失/不可执行"
 fi
 
-# 5. zip 往返后签名/身份仍有效。必须绑定 package.sh 当前版本的正式 ZIP，
-# 不能从目录里任选“最新”（可能误验旧版、测试包或 -unsigned 包）。
-SHORT_VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo "0.0.0")"
-ZIP="dist/MiRemote-$SHORT_VERSION.zip"
+# 5. zip 往返后签名/身份仍有效
+ZIP="dist/AgentController-${EXPECTED_VERSION}.zip"
 if [ -f "$ZIP" ]; then
     RT="$(mktemp -d)"
     ditto -x -k "$ZIP" "$RT"
-    RT_APP="$RT/MiRemote.app"
+    RT_APP="$RT/AgentController.app"
     RT_DR="$(codesign -d -r- "$RT_APP" 2>&1 | grep '^designated' || true)"
     RT_CDHASH="$(codesign -d --verbose=4 "$RT_APP" 2>&1 | sed -n 's/^CDHash=//p' | head -1)"
     RT_BID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RT_APP/Contents/Info.plist" 2>/dev/null || true)"
@@ -102,7 +119,7 @@ else
     fail "找不到当前版本正式 ZIP: $ZIP"
 fi
 
-# 5b. DMG 打包验证：make-dmg 产物可挂载、内容齐全、卷内 app 签名有效
+# 5b. DMG 打包验证
 if [ "${SKIP_DMG:-0}" = "1" ]; then
     note "跳过 DMG 验证 (SKIP_DMG=1)"
 else
@@ -112,9 +129,9 @@ else
     else
         fail "make-dmg.sh 失败（正式流程需已签名 app）"
     fi
-    DMG="$(ls -t dist/MiRemote-*.dmg 2>/dev/null | grep -v -- '-unsigned' | head -1 || true)"
-    if [ -z "$DMG" ]; then
-        fail "找不到 dist/MiRemote-*.dmg"
+    DMG="dist/AgentController-${EXPECTED_VERSION}.dmg"
+    if [ ! -f "$DMG" ]; then
+        fail "找不到 ${DMG}"
     else
         note "$DMG"
         if hdiutil verify "$DMG" >/dev/null 2>&1; then
@@ -126,11 +143,11 @@ else
         MNT="$(echo "$INFO" | grep -o '/Volumes/.*' | head -1)"
         if [ -n "$MNT" ] && [ -d "$MNT" ]; then
             pass "DMG 可挂载 ($MNT)"
-            [ -d "$MNT/MiRemote.app" ] && pass "卷内含 MiRemote.app" || fail "卷内缺 MiRemote.app"
+            [ -d "$MNT/AgentController.app" ] && pass "卷内含 AgentController.app" || fail "卷内缺 AgentController.app"
             [ "$(readlink "$MNT/Applications" 2>/dev/null)" = "/Applications" ] \
                 && pass "卷内含 /Applications 软链" || fail "卷内缺 /Applications 软链"
             [ -f "$MNT/README.txt" ] && pass "卷内含 README.txt" || fail "卷内缺 README.txt"
-            if codesign --verify --strict "$MNT/MiRemote.app" 2>/dev/null; then
+            if codesign --verify --strict "$MNT/AgentController.app" 2>/dev/null; then
                 pass "卷内 app 签名有效"
             else
                 fail "卷内 app 签名无效"
@@ -142,7 +159,7 @@ else
     fi
 fi
 
-# 6. DR 一致性：重编译+重签名后 DR 必须逐字不变
+# 6. DR 一致性
 if [ "${SKIP_DR_CONSISTENCY:-0}" = "1" ]; then
     note "跳过 DR 一致性检查 (SKIP_DR_CONSISTENCY=1)"
 else
@@ -159,8 +176,8 @@ else
 fi
 
 if [ "$FAIL" = "0" ]; then
-    echo "✅ package-lint 全部通过"
+    echo "[OK] package-lint 全部通过"
 else
-    echo "❌ package-lint 存在失败项" >&2
+    echo "[ERROR] package-lint 存在失败项" >&2
 fi
 exit "$FAIL"

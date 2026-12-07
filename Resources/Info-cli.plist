@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.miremote.cli</string>
+    <string>com.agentcontroller.cli</string>
     <key>CFBundleName</key>
-    <string>miremote</string>
+    <string>AgentController</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>连接小米蓝牙遥控器并接收语音数据。</string>
+    <string>连接蓝牙遥控器并接收语音数据。</string>
 </dict>
 </plist>

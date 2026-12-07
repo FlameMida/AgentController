@@ -2,18 +2,18 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-MiRemote：小米蓝牙遥控器 2 Pro → macOS 全能控制台。Swift 6，零第三方依赖，单一可执行目标同时是 CLI 和 GUI（SwiftUI）。
+AgentController（v1.0.0）：蓝牙遥控器 → macOS AI Agent 全能控制台。Swift 6，零第三方依赖，单一可执行目标同时是 CLI 和 GUI（SwiftUI）。
 
 ## 构建与测试
 
 ```bash
-./build.sh                       # swiftc 直编 → .build/miremote（RELEASE=1 开 -O）
-.build/miremote --self-test      # 全部测试（唯一测试入口，必须全绿）
-.build/miremote --ui-preview     # 只起 GUI，不装 hidutil 映射、不抢键盘、不连蓝牙
-.build/miremote --doctor         # 环境体检 + 残留清理（只读子命令，不受单实例锁限制）
-.build/miremote --verbose --keys --doubao   # CLI 服务模式：完整跑按键+语音，盯日志
-.build/miremote --run-action '{"type":"key_stroke","key":"return"}'   # 单条动作冒烟
-bash -n scripts/*.sh             # 改了打包脚本后的语法闸门
+./build.sh                             # swiftc 直编 → .build/AgentController（RELEASE=1 开 -O）
+.build/AgentController --self-test     # 全部测试（唯一测试入口，必须全绿）
+.build/AgentController --ui-preview    # 只起 GUI，不装 hidutil 映射、不抢键盘、不连蓝牙
+.build/AgentController --doctor        # 环境体检 + 残留清理（只读子命令，不受单实例锁限制）
+.build/AgentController --verbose --keys --doubao   # CLI 服务模式：完整跑按键+语音，盯日志
+.build/AgentController --run-action '{"type":"key_stroke","key":"return"}'   # 单条动作冒烟
+bash -n scripts/*.sh                   # 改了打包脚本后的语法闸门
 ```
 
 **不要用 `swift build`。** `Package.swift` 只用于表达目录布局；Command Line Tools 不带
@@ -23,7 +23,7 @@ XCTest/Swift Testing，所以测试是**编进二进制**、用 `--self-test` �
 
 ### 跑/加单个测试
 
-`SelfTest.run()`（`Sources/MiRemote/App/SelfTest.swift`）是一条顺序执行的 `expect(...)` 流水，
+`SelfTest.run()`（`Sources/AgentController/App/SelfTest.swift`）是一条顺序执行的 `expect(...)` 流水，
 **没有按名字跑单测的机制**。新增测试的两种方式：
 
 - 纯逻辑、属于某个模块 → 在该模块里加 `static func selfCheck() -> Bool`（见
@@ -100,7 +100,7 @@ MRU）。`App/main.swift` 只做参数解析、单实例锁与 CLI/GUI 分流；
 
 ### 配置与迁移
 
-`~/Library/Application Support/MiRemote/config.json`，`MappingConfig.currentVersion` 当前为 **8**。
+`~/Library/Application Support/AgentController/config.json`（首次启动自动从旧 `MiRemote/config.json` 只读导入）。
 改默认配置语义时：`currentVersion` +1，并在 `AppServices.swift` 的 `migrateConfigIfNeeded`
 里加迁移分支（现有迁移只改内置支持 App 的 profile，**不改写用户自建 profile**）。
 优先级恒为 **CLI 标志 > config.json > 内置默认**。
@@ -108,31 +108,24 @@ MRU）。`App/main.swift` 只做参数解析、单实例锁与 CLI/GUI 分流；
 ## 打包与签名
 
 ```bash
-./scripts/setup-signing.sh   # 一次性：创建固定自签证书 "MiRemote Dev"
-./scripts/package.sh         # → dist/MiRemote.app + zip
-./scripts/make-dmg.sh        # → dist/MiRemote-<ver>.dmg
+./scripts/setup-signing.sh   # 一次性：创建固定自签证书 "AgentController Dev"
+./scripts/package.sh         # → dist/AgentController.app + zip
+./scripts/make-dmg.sh        # → dist/AgentController-<ver>.dmg
 ./scripts/package-lint.sh    # 验签 / DR / plist / zip 往返 / DR 二次构建一致性
-./scripts/package-test.sh    # ad-hoc 测试包，仅用于本机实机验收
+./scripts/package-test.sh    # ad-hoc 测试包，产出 dist/AgentController-Test.zip
 ```
 
-签名策略不可动摇：固定证书 `MiRemote Dev` + 固定 bundle id `com.miremote.controller`，
+签名策略不可动摇：固定证书 `AgentController Dev` + 固定 bundle id `com.agentcontroller.app`，
 使 Designated Requirement 锚定 certificate leaf 而非 cdhash——**TCC 授权才能跨重编译存活**。
 缺证书时 `package.sh` 硬失败，**绝不静默回退 ad-hoc**（`--unsigned` 只给无证书的 CI 用）。
 
-CI（`.github/workflows/ci.yml`，macos-26）= `./build.sh` + `--self-test`，FAIL 行转成
-`::error::` 注解以便匿名读取。打 `v*` tag 触发 `release.yml` 自动出 ad-hoc DMG/zip Release。
+CI（`.github/workflows/ci.yml`，`xcode-27`）= 全分支触发，执行脚本语法检查、Debug/Release 编译、`--self-test`、临时证书打包与 `package-lint.sh`、`package-test.sh` 及严格 `--snapshot`。
 
 ## 约定
 
-- 注释与提交信息用中文；注释只写「为什么」，不写「做了什么」。四空格缩进。
-- 大量行为只能实机验证。改了运行时行为后至少跑通 `./build.sh && .build/miremote --self-test`；
-  涉及 TCC / 蓝牙弹窗 / 撤权恢复的改动需在打包 `.app` 上人工验收（见 `FIELD-TEST.md`、
-  `TESTPLAN.md` 的「回归红线」与「回归冒烟清单 Top 15」）。
-- 调试工具在 `tools/`（`hidprobe` usage 探针、`rawdump`、`eventmon`、`taptest`），单文件
-  swiftc 直编即可。
-- **文档新鲜度**：`DESIGN.md` 是 v1 立项设计，§2 的文件地图已与实际不符（`ProfileManager.swift`
-  / `KeyStroke.swift` / `MainWindow.swift` 等从未落地）——原理章节（§1 蓝牙/ATVV 时序、§3.1b
-  心智模型、§4 动作实现）仍然有效，文件结构以 `HANDOFF.md` 与实际代码为准。
+- 注释与提交信息用中文；注释只写「为什么」，不写「做了什么」；界面与文档严禁使用 Emoji。四空格缩进。
+- 本机无完整 Xcode 时，编译、自检、打包与 `--snapshot` 均在 GitHub Actions `xcode-27` 上执行验证。
+- **文档新鲜度**：`DESIGN.md` 为 V1 视觉设计系统规范；`Architecture.md` 为底层蓝牙/ATVV/HID 技术架构文档。
 
 ## 已知限制
 

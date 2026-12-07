@@ -16,7 +16,7 @@
 
 <!-- 这个项目大量行为只能在真机上验证，请如实填写你跑过什么。 -->
 
-- [ ] 本地 `./build.sh && .build/miremote --self-test` 全绿
+- [ ] 本地或 CI `./build.sh && .build/AgentController --self-test` 全绿
 - [ ] 若改了打包 / 签名脚本：`bash -n scripts/*.sh` 语法通过
 - [ ] 若改了运行时行为：已在真机上验证（请在下方描述型号、macOS 版本与操作路径）
 

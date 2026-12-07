@@ -1,0 +1,306 @@
+import AppKit
+import SwiftUI
+
+/// GUI 模式的应用委托：服务生命周期 + 双形态窗口（DESIGN §6.1）+ 状态反馈三件套。
+/// --ui-preview：窗口照常，引擎不启动（开发验证专用）。
+@MainActor
+final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+
+    private let uiPreview: Bool
+    private var services: AppServices?
+    private var model: AppModel!
+    private var window: NSWindow?
+    private var settingsAssembly: SettingsWindowAssembly?
+    private var statusController: StatusItemController?
+    private var badgeController: FloatingBadgeController?
+    private var overlayCenter: OverlayCenter?
+    /// SIGTERM 清理通道（kill / launchd 停止不会走 applicationWillTerminate）。
+    private var sigtermSource: DispatchSourceSignal?
+
+    init(uiPreview: Bool) {
+        self.uiPreview = uiPreview
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Prefs.registerDefaults()
+        configureMainMenu()
+        // Dock + 菜单栏双入口：服务运行期间始终保留 Dock 图标，
+        // 关闭设置窗口也不退出；点 Dock 图标由 applicationShouldHandleReopen 重开窗口。
+        NSApp.setActivationPolicy(.regular)
+
+        var opts = AppServices.Options()
+        opts.keys = true
+        opts.perAppVoiceRouting = true
+        let levelSink = LevelMeterSink()
+        opts.levelSink = levelSink
+        let services = AppServices(options: opts)
+        self.services = services
+
+        model = AppModel(services: services)
+
+        // M5 v2 浮层体系：窗口选择器 / 系统功能菜单 / 教程浮层（捕获式）+ 控制模式 HUD。
+        let center = OverlayCenter(model: model, services: services)
+        overlayCenter = center
+        center.onOpenSettings = { [weak self] in self?.showWindow() }
+        ActionRunner.onOverlay = { name in
+            // ActionRunner 已切主线程投递
+            MainActor.assumeIsolated { center.open(name) }
+        }
+
+        // 服务事件 → 主线程 → AppModel
+        wireCallbacks(services: services, levelSink: levelSink)
+
+        // 状态三件套
+        statusController = StatusItemController(model: model)
+        statusController?.onOpenWindow = { [weak self] in self?.showWindow() }
+        statusController?.onQuit = { NSApp.terminate(nil) }
+        badgeController = FloatingBadgeController(model: model)
+
+        if uiPreview {
+            log("UI 预览模式：引擎不启动")
+        } else {
+            model.applyVoiceMode()   // 语音模式偏好落到服务开关
+            services.start()
+        }
+
+        installSigtermHandler()
+        showWindow()
+    }
+
+    /// SIGTERM 默认动作直接终止进程，applicationWillTerminate 不会执行：hidutil 中转映射、
+    /// 按住的语音触发键与默认麦克风切换都会残留。这里接管 SIGTERM，同步清理后退出
+    ///（不走 NSApp.terminate，避免退出确认弹窗挡住外部的停止请求）。
+    private func installSigtermHandler() {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                log("收到 SIGTERM，清理后退出…")
+                self?.services?.stop()
+                exit(0)
+            }
+        }
+        source.resume()
+        sigtermSource = source
+    }
+
+    /// 纯代码创建 NSApplication 时系统不会自动生成主菜单；显式补齐标准快捷键，
+    /// 否则菜单栏里的 App 菜单为空，⌘Q/⌘H/⌘W 都不会生效。
+    private func configureMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appRoot = NSMenuItem()
+        let appMenu = NSMenu(title: "AgentController")
+        let about = NSMenuItem(title: "关于 AgentController",
+                               action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                               keyEquivalent: "")
+        about.target = NSApp
+        appMenu.addItem(about)
+        appMenu.addItem(.separator())
+
+        let hide = NSMenuItem(title: "隐藏 AgentController",
+                              action: #selector(NSApplication.hide(_:)),
+                              keyEquivalent: "h")
+        hide.target = NSApp
+        appMenu.addItem(hide)
+        appMenu.addItem(.separator())
+
+        let quit = NSMenuItem(title: "退出 AgentController",
+                              action: #selector(NSApplication.terminate(_:)),
+                              keyEquivalent: "q")
+        quit.target = NSApp
+        appMenu.addItem(quit)
+        appRoot.submenu = appMenu
+        mainMenu.addItem(appRoot)
+
+        // 「显示」菜单：隐藏 / 显示边栏（⌃⌘S），标题随状态切换，仅设置窗为 key window 时可用。
+        let viewRoot = NSMenuItem()
+        let viewMenu = NSMenu(title: "显示")
+        let toggleSidebar = NSMenuItem(title: SidebarToggle.menuTitle(hidden: false),
+                                       action: #selector(toggleSidebarFromMenu(_:)),
+                                       keyEquivalent: "s")
+        toggleSidebar.keyEquivalentModifierMask = [.control, .command]
+        toggleSidebar.target = self
+        viewMenu.addItem(toggleSidebar)
+        viewRoot.submenu = viewMenu
+        mainMenu.addItem(viewRoot)
+
+        let windowRoot = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        let close = NSMenuItem(title: "关闭窗口",
+                               action: #selector(NSWindow.performClose(_:)),
+                               keyEquivalent: "w")
+        windowMenu.addItem(close)
+        let minimize = NSMenuItem(title: "最小化",
+                                  action: #selector(NSWindow.performMiniaturize(_:)),
+                                  keyEquivalent: "m")
+        windowMenu.addItem(minimize)
+        windowRoot.submenu = windowMenu
+        mainMenu.addItem(windowRoot)
+        NSApp.windowsMenu = windowMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // 退出前清理：恢复 hidutil 中转、断开语音链路（AppServices.stop 幂等）。
+        services?.stop()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // 退出确认（可在通用页关闭）：仅在引擎真的在跑时提示。
+        guard model.exitConfirm, let services, services.started, !uiPreview else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "退出 AgentController？"
+        alert.informativeText = "退出后遥控器将不再控制这台 Mac，按键中转会恢复，真实键盘不受影响。"
+        alert.addButton(withTitle: "退出")
+        alert.addButton(withTitle: "取消")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
+    // MARK: 窗口双形态
+
+    private func showWindow() {
+        if window == nil {
+            // NSSplitViewController 外壳：macOS 26 起侧栏为系统浮动液态玻璃（SettingsWindow.swift）
+            let assembly = SettingsWindowAssembly(model: model!, size: Self.initialWindowSize())
+            let w = assembly.window
+            w.center()
+            w.delegate = self
+            settingsAssembly = assembly
+            window = w
+        }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// 默认采用宽版布局：原型宽版窗 1120×700；屏幕放不下时宽度贴满可见区（不再额外留边，
+    /// 以免掉到窄版断点以下），高度留 40 边距；均不小于最小尺寸。
+    static func initialWindowSize() -> CGSize {
+        let target = SettingsWindowLayout.defaultSize
+        guard let visible = NSScreen.main?.visibleFrame.size else { return target }
+        let minS = SettingsWindowLayout.minSize
+        return CGSize(width: max(minS.width, min(target.width, visible.width)),
+                      height: max(minS.height, min(target.height, visible.height - 40)))
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // 首次关窗说明「关窗 ≠ 退出」（N-10/25/27 心智坑）：一次性面板 + 不再提示
+        let d = UserDefaults.standard
+        if !d.bool(forKey: Prefs.closeNoticeAcknowledged) {
+            let alert = NSAlert()
+            alert.messageText = "AgentController 常驻 Dock 与菜单栏，继续工作"
+            alert.informativeText = """
+            关闭窗口不会退出：AgentController 会保留在 Dock 和菜单栏，继续控制遥控器。
+            · 想再打开设置：点 Dock 中的 AgentController，或点菜单栏遥控器图标。
+            · 想真正退出：菜单栏图标 →「退出 AgentController」（退出时自动恢复真实键盘）。
+            · 卸载前请务必先退出，否则按键中转可能残留、影响真实键盘。
+            """
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "不再提示"
+            alert.addButton(withTitle: "知道了")
+            alert.runModal()
+            if alert.suppressionButton?.state == .on {
+                d.set(true, forKey: Prefs.closeNoticeAcknowledged)
+            }
+        }
+        return true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // 关窗不退出：Dock/菜单栏入口保留，服务照跑。
+    }
+
+    // MARK: 服务事件接线
+
+    private func wireCallbacks(services: AppServices, levelSink: LevelMeterSink) {
+        let healthConnection = services.voiceApp.onConnection
+        services.voiceApp.onConnection = { [weak self] ok, name in
+            healthConnection?(ok, name)
+            DispatchQueue.main.async { self?.model.noteConnection(ok, name: name) }
+        }
+        services.voiceApp.onVoiceActive = { [weak self] active in
+            DispatchQueue.main.async { self?.model.noteVoice(active) }
+        }
+        services.bridge.onBatteryLevel = { [weak self] pct in
+            DispatchQueue.main.async { self?.model.noteBattery(pct) }
+        }
+        levelSink.onLevel = { [weak self] rms in
+            DispatchQueue.main.async { self?.model.noteLevel(rms) }
+        }
+        services.health.onChange = { [weak self, weak services] _ in
+            // 红点/故障横幅只表示「按键通道异常」，不是任意健康降级（见 isKeyChannelFault）
+            let fault = services.map { HealthMonitor.isKeyChannelFault($0.health.sourcesSnapshot) } ?? false
+            DispatchQueue.main.async {
+                self?.model.degraded = fault
+            }
+        }
+        services.onRemoteSuspendChanged = { [weak self] suspended in
+            DispatchQueue.main.async { self?.model.noteRemoteSuspended(suspended) }
+        }
+        // show_ui 事件（第二实例经 events.sock 请求弹设置窗口）：start() 里会重设 onEvent，
+        // 延后一拍再包一层，拦截 show_ui、其余事件照旧走通知。
+        DispatchQueue.main.async { [weak self] in
+            let previous = services.eventListener.onEvent
+            services.eventListener.onEvent = { [weak self] event in
+                if event.kind == .showUI {
+                    DispatchQueue.main.async { self?.showWindow() }
+                    return
+                }
+                previous?(event)
+            }
+        }
+        // keys 链路的钩子要等 start() 建好 keyMapper 才能挂——start 是同步的，这里延后一拍挂。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let km = services.keyMapper, let filter = services.hidFilter else { return }
+            km.onLayerChanged = { [weak self] layer in
+                DispatchQueue.main.async {
+                    self?.model.noteLayer(layer)
+                    self?.overlayCenter?.noteLayer(layer)   // 层2=App 控制模式 HUD
+                }
+            }
+            // 全局逃生键（长按菜单 1.5s）：引擎已自清层态与捕获态，主线程回调；
+            // UI 侧同步收掉全部浮层/HUD（角标随 onLayerChanged 归零自动消失）。
+            km.engine.onEscapeHatch = { [weak self] in
+                MainActor.assumeIsolated { self?.overlayCenter?.escapeHatch() }
+            }
+            // model.degraded 只经 services.health.onChange（下方已接线）单一来源写入——
+            // 它汇总 tap/映射/权限/蓝牙四个健康源；km.onSeizeState 在 AppServices.start()
+            // 里已接到 health.setTapAlive，这里不再叠加一层直接覆盖 degraded 的旁路，
+            // 否则两个写者互相打架：tap 一恢复就把「映射仍缺失」的真实故障态错误地清成正常。
+            // 前台 App 切换不弹提示条（规格：提示条只在模式/浮层激活时出现，t55u）；
+            // km.onActiveApplication 只保留 AppServices 的语音规则切换。
+            km.onButtonEvent = { [weak self] ev in
+                DispatchQueue.main.async { self?.model.noteButton(ev) }
+            }
+            // IOHID 原始通道：全部 13 键的「按下即亮」与识别按键都靠它。
+            filter.onRawButton = { [weak self] ev in
+                DispatchQueue.main.async { self?.model.noteButton(ev) }
+            }
+        }
+    }
+}
+
+// MARK: - 「显示」菜单
+
+extension GUIAppDelegate: NSMenuItemValidation {
+    @objc func toggleSidebarFromMenu(_ sender: Any?) {
+        guard let model else { return }
+        SidebarToggle.toggle(model)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleSidebarFromMenu(_:)) {
+            guard let model else { return false }
+            menuItem.title = SidebarToggle.menuTitle(hidden: model.sidebarHidden)
+            return window?.isKeyWindow == true
+        }
+        return true
+    }
+}

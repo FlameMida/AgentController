@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "MiRemote",
+    name: "AgentController",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "MiRemote",
-            path: "Sources/MiRemote"
+            name: "AgentController",
+            path: "Sources/AgentController"
         ),
     ]
 )

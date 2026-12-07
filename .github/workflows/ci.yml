@@ -21,7 +21,7 @@ jobs:
         # 便于在无 gh 登录的环境远程诊断 CI 失败。
         run: |
           set +e
-          .build/miremote --self-test 2>&1 | tee selftest.log
+          .build/AgentController --self-test 2>&1 | tee selftest.log
           code=${PIPESTATUS[0]}
           grep '^FAIL' selftest.log | head -10 | while IFS= read -r line; do
             echo "::error::${line}"
@@ -49,7 +49,7 @@ jobs:
           sleep 3
           system_profiler SPDisplaysDataType 2>/dev/null | grep -i -E "resolution|virtual|display type" || true
           ls "/Library/Application Support/" | grep -i -E "vmware|veertu|anka|parallels|tart" || true
-          .build/miremote --snapshot snapshots 2>&1 | tail -80
+          .build/AgentController --snapshot snapshots 2>&1 | tail -80
         shell: bash
       - name: 上传界面快照
         if: always()

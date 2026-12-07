@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.miremote.controller</string>
+    <string>com.agentcontroller.app</string>
     <key>CFBundleName</key>
-    <string>MiRemote</string>
+    <string>AgentController</string>
     <key>CFBundleDisplayName</key>
-    <string>MiRemote</string>
+    <string>AgentController</string>
     <key>CFBundleExecutable</key>
-    <string>miremote</string>
+    <string>AgentController</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
@@ -23,7 +23,7 @@
     <key>LSUIElement</key>
     <false/>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>连接小米蓝牙遥控器并接收语音数据。</string>
+    <string>连接蓝牙遥控器并接收语音数据。</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

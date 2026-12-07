@@ -42,7 +42,7 @@
 ## 执行
 
 如遇辱骂、骚扰或其他不可接受的行为，可通过
-[GitHub 私密安全通报](https://github.com/godarrenw/mi_remote_control/security/advisories/new)
+[GitHub 私密安全通报](https://github.com/FlameMida/AgentController/security/advisories/new)
 向项目维护者报告。所有投诉都会被及时且公正地审查与处理。维护者有义务尊重报告者的隐私与安全。
 
 ## 归属

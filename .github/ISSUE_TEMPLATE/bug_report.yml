@@ -1,4 +1,4 @@
-name: 🐞 Bug 报告
+name: Bug 报告
 description: 报告一个可复现的问题
 title: "[Bug] "
 labels: ["bug"]
@@ -24,7 +24,7 @@ body:
       label: 复现步骤
       description: 一步步写清如何复现
       placeholder: |
-        1. 启动 MiRemote，授予三项权限
+        1. 启动 AgentController，授予三项权限
         2. 打开豆包输入法，麦克风选 BlackHole 2ch
         3. 按住语音键说「你好」
         4. 观察到 ...
@@ -50,9 +50,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: MiRemote 版本
+      label: AgentController 版本
       description: 菜单栏「关于」里可见，或从源码构建时的 git commit
-      placeholder: 例如 v0.1.0 / 源码构建 dddb047
+      placeholder: 例如 v1.0.0 / 源码构建 dddb047
     validations:
       required: true
 
@@ -71,8 +71,8 @@ body:
     attributes:
       label: 日志 / 自检输出
       description: |
-        尽量附上 `.build/miremote --self-test` 与 `.build/miremote --doctor` 的输出；
-        复现时可用 `.build/miremote --verbose --keys` 或 `--doubao` 抓日志。此栏会自动按代码块渲染。
+        尽量附上 `.build/AgentController --self-test` 与 `.build/AgentController --doctor` 的输出；
+        复现时可用 `.build/AgentController --verbose --keys` 或 `--doubao` 抓日志。此栏会自动按代码块渲染。
       render: shell
 
   - type: checkboxes

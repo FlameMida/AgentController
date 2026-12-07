@@ -79,20 +79,20 @@
   - `RemoteKey`: 新增 `.mute, .playPause, .inputSource, .youtube, .netflix, .star`，以及 `static let xiaomi13Keys: [RemoteKey]`
   - `.build/AgentController` 与 `dist/AgentController.app`（`com.agentcontroller.app` / `1.0.0` / `AgentController Dev`）
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `SelfTest.swift` 新增以下 Scenario 测试：
   1. `首次启动自动导入旧版 MiRemote 配置而不覆盖已有 AgentController 配置`：在临时目录构造 `legacy/config.json`（含用户自定义 `ok.tap = .openApp("com.example.custom")`）和不存在的 `target/config.json`，调用 `ConfigStore.importLegacyIfNeeded(from: legacy, to: target)`，断言返回 `true`、`target` 存在且可加载出该自定义绑定、`legacy` 原文件未被删除；随后向 `target` 写入不同绑定并再次调用 `importLegacyIfNeeded(from: legacy, to: target)`，断言返回 `false` 且 `target` 保持新绑定不被覆盖；同时断言 `ConfigStore.defaultURL().path.hasSuffix("/AgentController/config.json")`、`HealthMonitor.lockFilePath().hasSuffix("/AgentController/agentcontroller.lock")`、`EventListener.socketPath().hasSuffix("/AgentController/events.sock")`、`SettingsWindowLayout.mainTitle == "AgentController 设置"`。
   2. `新旧配置编解码兼容扩展 RemoteKey 枚举`：构造含 `mute`、`playPause`、`inputSource`、`youtube`、`netflix`、`star` 键位绑定的 `MappingConfig` 与仅含旧 13 键的配置，分别进行 `JSONEncoder`/`JSONDecoder` 往返编解码并断言无损一致；断言 `RemoteKey.xiaomi13Keys.count == 13` 且原有 13 键 `rawValue` 与 `usageMap` 不变；断言 `KeyDisplay.selfCheck()` 通过且所有 `KeyDisplay.info` 条目不含 Emoji。
   3. 打包校验脚本断言（`scripts/package-lint.sh` 静态断言校验）：确认 `Resources/Info-app.plist`、`scripts/package.sh`、`scripts/package-lint.sh`、`scripts/make-dmg.sh` 均锁定 `com.agentcontroller.app`、`1.0.0`、`AgentController` 与 `AgentController Dev`（可在测试命令里用 `plutil` + `grep` 验证）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先补齐 `ConfigStore.importLegacyIfNeeded` 桩（返回 `false`）与 `RemoteKey.xiaomi13Keys` 桩使测试可编译，运行：
   `./build.sh && .build/miremote --self-test`
   预期：新增断言在运行期明确失败——`importLegacyIfNeeded` 返回 `false`、`defaultURL()` 仍指向 `MiRemote/config.json`、`lockFilePath()` 仍指向 `MiRemote/miremote.lock`、`socketPath()` 仍指向 `MiRemote/events.sock`、`RemoteKey` 缺少 6 个扩展枚举或 `KeyDisplay.info[.voice]` 含 Emoji。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `VERSION`（`1.0.0`），`git mv Sources/MiRemote Sources/AgentController` 与 `git mv scripts/miremote-notify.sh scripts/agentcontroller-notify.sh`；更新 `build.sh`（输出 `.build/AgentController`）和 `Package.swift`。
   2. 更新 `Resources/Info-app.plist`（`com.agentcontroller.app` / `AgentController`）、`Resources/Info-cli.plist`（`com.agentcontroller.cli` / `AgentController`）以及 `scripts/{package.sh,package-lint.sh,package-test.sh,make-dmg.sh,setup-signing.sh}`（切换为 `AgentController` / `AgentController Dev` / `com.agentcontroller.app`，从 `VERSION` 读取 `SHORT_VERSION`，`package-lint.sh` 显式校验 `CFBundleIdentifier == com.agentcontroller.app`、`CFBundleShortVersionString == 1.0.0`、`CFBundleName == AgentController` 与 `AgentController Dev` 叶证书 DER SHA-256，`package-test.sh` 产出 `dist/AgentController-Test.zip`，去除脚本输出中的 Emoji）。
@@ -101,18 +101,20 @@
   5. `git rm -r` 清理 `BUGFIX-REPORT.md`、`FIELD-TEST.md`、`HANDOFF.md`、`RELEASE-STEPS.md`、`TESTPLAN.md`、`README.en.md`、`mockups/`、`docs/`（严禁碰 `DESIGN.md`、`Architecture.md`、`.spec-dev/`、`LICENSE`、`Resources/RemoteArtwork/`、`tools/blender/`）；清理 `.github/ISSUE_TEMPLATE/config.yml`、`.github/PULL_REQUEST_TEMPLATE.md`、`README.md`、`CHANGELOG.md`、`CLAUDE.md` 中的旧 `godarrenw/mi_remote_control` 链接与失效截图引用。
   6. 核查 `gh repo view --json isFork,parent`：向用户确认 GitHub 远端解绑方式（新建独立仓库 `FlameMida/AgentController` 并切换 `origin`，或由用户在 GitHub Settings 执行 Leave fork network）并记录结果。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test`
   并用只读 grep 确认仓库代码/脚本/工作流内不再包含 `godarrenw/mi_remote_control` 或 `com.miremote.controller`（历史 `.spec-dev/` 文档与 `ConfigStore` 兼容导入常量除外）。
   预期：全部通过，输出 `SELF-TEST PASS`。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T01): rebrand to AgentController v1.0.0, add legacy config import, clean legacy assets, reserve RemoteKey cases"`
 
 红转绿记录：
+- `首次启动自动导入旧版 MiRemote 配置且不删除旧文件` & `已有 AgentController 配置不被旧 MiRemote 配置覆盖` & 路径/标题迁移 | CI Run `47822043467` 实报 6 项 FAIL（`importLegacyIfNeeded` 返回 false，路径仍指向 `MiRemote/*`，标题为 `MiRemote 设置`） | CI Run `47823316631` 全绿（`0ce5aa8`）
+- `新旧配置编解码兼容扩展 RemoteKey 枚举` & `KeyDisplay 覆盖全部 RemoteKey 且零 Emoji` | CI Run `47822043467` 实报 2 项 FAIL（扩展键解析为空数组、`KeyDisplay.info[.voice]` 含 Emoji） | CI Run `47823316631` 全绿（`0ce5aa8`）
 
 ---
 
