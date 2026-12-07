@@ -201,31 +201,31 @@
   - `MappingEngine.escapeHatchKeys: Set<RemoteKey> = [.menu, .youtube]`
   - `OverlayCenter` / `MouseMode` / `MappingDetailView` / `SecureInputTips` 多型号键位路由与动态键表
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`config`、`mapping`、`actions`、`ui` 套件）新增测试：
   1. 「v9 至 v10 平滑迁移保留自定义绑定且非基础态长按 youtube 1.5 秒触发逃生」：`v9` 配置自定义 `inputSource.tap = .openApp("com.apple.Safari")` 迁移至 `v10` 保留自定义并补齐 `star`/`youtube`/`netflix`/`mute`/`playPause`；`MappingEngine` 层 2 按住 `.youtube` 1500ms 触发 `onEscapeHatch`，层 0 按住 `.youtube` 1500ms 正常触发 `hold = .overlay("system_menu")` 不触发逃生。
   2. 「Google 扩展键在窗口选择器、App 轮盘与鼠标模式中闭环生效」：`OverlayCenter` 窗口选择器收到 `.youtube` 切范围、App 轮盘收到 `.inputSource`/`.star` 确认切换、`MouseMode` 收到 `.youtube` 判为右键、`MappingDetailView` / `HintBarCatalog` 对 `.g9n9n` 列出 15 键且含扩展键图标。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   推送触发 `xcode-27` CI `--self-test config` / `mapping` / `actions` / `ui`，确认断言失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. `Contracts.swift` `currentVersion = 10`；`AppServices.swift` 在 `defaultConfig()` 与 `migrateConfigIfNeeded` 补齐 `v9 -> v10` 仅填空位分支。
   2. `MappingEngine.swift` 将逃生键判定改为 `Self.escapeHatchKeys.contains(event.key)` 并在触发时复位对应 `states[key]`。
   3. `OverlayCenter.swift`（窗口选择器/系统菜单/教程接受 `.youtube`，App 轮盘确认接受 `.inputSource`/`.star`，`HintBarCatalog` 按 `RemoteModel` 过滤并补齐 6 个 SF Symbol 图标）、`MouseMode.swift`（右键 `case .menu, .youtube:`）、`MappingDetailView.swift` & `SecureInputTips.swift`（使用活跃 `RemoteModel.supportedKeys`）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   本地快检，推送确认 `xcode-27` CI `--self-test config` / `mapping` / `actions` / `ui` 全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T04): migrate config v10 Google remote defaults, youtube escape hatch, and overlay/mouse routing"`
 
-红转绿记录：[执行时填写]
+红转绿记录：T04 v10 迁移与 Google 全链路路由 | `xcode-27` Run `47876213002` (`fc4ede6`) 4 条 `FAIL`（`config`/`mapping`/`actions`/`ui` 各 1） | `5693e9d` (`xcode-27` Run `47877012195` `test` 全绿)
 
 ---
 
