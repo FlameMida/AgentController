@@ -1010,6 +1010,109 @@ enum SelfTest {
                    "命令行按套件名过滤运行单测及未知套件报错",
                    "single=\(SelfTest.parseSuiteSelection(["mapping"])) unknown=\(SelfTest.parseSuiteSelection(["nonexistent"]))")
         }
+
+        // ===== T03: SlotResolver.merge 单一事实源 & MappingEngine 主线程 ActionRunner 契约 =====
+        do {
+            let base = KeyBinding(tap: .system("mission_control"),
+                                  hold: .overlay("system_menu"),
+                                  double: .system("spotlight"),
+                                  gesture: ["up": .system("mission_control"), "down": .system("show_desktop")],
+                                  layers: ["1": .system("space_left"), "2": .focusInput])
+            let overlay = KeyBinding(tap: .keyStroke(key: "k", mods: ["left_cmd"]),
+                                     gesture: ["up": .system("launchpad")],
+                                     layers: ["2": .tabJump(dir: 1, index: nil)])
+            let merged = SlotResolver.merge(base: base, overlay: overlay)
+            expect(merged?.tap == .keyStroke(key: "k", mods: ["left_cmd"])
+                   && merged?.hold == .overlay("system_menu")
+                   && merged?.double == .system("spotlight")
+                   && merged?.gesture?["up"] == .system("launchpad")
+                   && merged?.gesture?["down"] == .system("show_desktop")
+                   && merged?.layers?["1"] == .system("space_left")
+                   && merged?.layers?["2"] == .tabJump(dir: 1, index: nil)
+                   && SlotResolver.merge(base: nil, overlay: overlay) == overlay
+                   && SlotResolver.merge(base: base, overlay: nil) == base
+                   && SlotResolver.merge(base: nil, overlay: nil) == nil,
+                   "SlotResolver.merge 逐槽位合并 tap/hold/double/gesture/layers")
+
+            var cfg = MappingConfig()
+            cfg.profiles["global"] = ["home": base]
+            cfg.profiles["com.test.app"] = ["home": overlay]
+            let sBind = SlotResolver.binding(in: cfg, profile: "com.test.app", key: .home)
+            let dBind = MappingDetailResolver.binding(in: cfg, profile: "com.test.app", key: .home)
+            expect(sBind != nil && sBind == dBind && sBind == merged,
+                   "MappingDetailResolver.binding 与 SlotResolver.binding 结果恒等")
+
+            var dstNoForce = KeyBinding(tap: .system("mute"),
+                                        gesture: ["up": .system("mute")],
+                                        layers: ["1": .system("mute")])
+            SlotResolver.mergeInto(base, dst: &dstNoForce, force: false)
+            expect(dstNoForce.tap == .system("mute")
+                   && dstNoForce.hold == .overlay("system_menu")
+                   && dstNoForce.gesture?["up"] == .system("mute")
+                   && dstNoForce.gesture?["down"] == .system("show_desktop")
+                   && dstNoForce.layers?["1"] == .system("mute")
+                   && dstNoForce.layers?["2"] == .focusInput,
+                   "SlotResolver.mergeInto force=false 不覆盖已有槽仅补空槽")
+
+            var dstForce = KeyBinding(tap: .system("mute"),
+                                      gesture: ["up": .system("mute")],
+                                      layers: ["1": .system("mute")])
+            SlotResolver.mergeInto(base, dst: &dstForce, force: true)
+            expect(dstForce.tap == .system("mission_control")
+                   && dstForce.gesture?["up"] == .system("mission_control")
+                   && dstForce.layers?["1"] == .system("space_left"),
+                   "SlotResolver.mergeInto force=true 覆盖已有槽")
+        }
+
+        do {
+            final class MainCheckRunner: ActionRunning {
+                var inMainFlags: [Bool] = []
+                var actions: [Action] = []
+                let isInMain: () -> Bool
+                init(isInMain: @escaping () -> Bool) { self.isInMain = isInMain }
+                func run(_ action: Action) {
+                    inMainFlags.append(isInMain())
+                    actions.append(action)
+                }
+            }
+            var inMain = false
+            var mainDispatchCount = 0
+            var scheduled: [(Int, () -> Void)] = []
+            let runner = MainCheckRunner(isInMain: { inMain })
+            var cfg = MappingConfig()
+            cfg.settings.holdMs = 100
+            cfg.settings.doubleMs = 0
+            cfg.profiles["global"] = [
+                "home": KeyBinding(tap: .system("mission_control"), hold: .system("spotlight")),
+            ]
+            let engine = MappingEngine(
+                config: cfg,
+                runner: runner,
+                delegate: nil,
+                dispatch: { $0() },
+                scheduleAfter: { ms, work in scheduled.append((ms, work)) },
+                mainDispatch: { work in
+                    mainDispatchCount += 1
+                    inMain = true
+                    work()
+                    inMain = false
+                }
+            )
+            // 触发一次 tap
+            engine.handle(ButtonEvent(key: .home, isDown: true, timeNs: 0))
+            engine.handle(ButtonEvent(key: .home, isDown: false, timeNs: 10))
+            // 触发一次 hold
+            scheduled.removeAll()
+            engine.handle(ButtonEvent(key: .home, isDown: true, timeNs: 20))
+            for (_, work) in scheduled { work() }
+            engine.handle(ButtonEvent(key: .home, isDown: false, timeNs: 200))
+
+            expect(runner.actions == [.system("mission_control"), .system("spotlight")]
+                   && runner.inMainFlags == [true, true]
+                   && mainDispatchCount == 2,
+                   "MappingEngine 经 mainDispatch 统一在主线程调用 ActionRunner",
+                   "actions=\(runner.actions.count) flags=\(runner.inMainFlags) mainDispatch=\(mainDispatchCount)")
+        }
     }
 
     private static func runActions(_ ctx: TestContext) {
@@ -1143,6 +1246,25 @@ enum SelfTest {
                && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "收件箱"), appName: "magpie") == "收件箱"
                && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "", onOtherSpace: true), appName: "x") == "其他桌面",
                "窗口选择器：副标题取窗口标题，不重复 App 名")
+
+        // ===== T03: lock_screen 合成 Ctrl+Cmd+Q 与 F13-F20 键码完备 =====
+        do {
+            let ls = ActionRunner.lockScreenStroke
+            expect(ls.keyCode == 12
+                   && ls.deviceBit == (0x01 | 0x08)
+                   && ls.mask.contains(.maskControl)
+                   && ls.mask.contains(.maskCommand),
+                   "ActionRunner.lockScreenStroke 为 Ctrl+Cmd+Q",
+                   "keyCode=\(ls.keyCode) deviceBit=\(ls.deviceBit) mask=\(ls.mask.rawValue)")
+
+            let fKeys: [(String, CGKeyCode)] = [
+                ("f13", 105), ("f14", 107), ("f15", 113), ("f16", 106),
+                ("f17", 64), ("f18", 79), ("f19", 80), ("f20", 90),
+            ]
+            expect(fKeys.allSatisfy { ActionRunner.keyCodes[$0.0] == $0.1 },
+                   "ActionRunner.keyCodes 补齐 f13 至 f20",
+                   "f13=\(String(describing: ActionRunner.keyCodes["f13"]))")
+        }
     }
 
     private static func runHID(_ ctx: TestContext) {
@@ -1309,6 +1431,30 @@ enum SelfTest {
                    && live.switchMic && live.trigger && live.forwardAudio
                    && !mac.switchMic && mac.trigger && mac.forwardAudio,
                    "暂停遥控：语音键会话被忽略（不切麦克风、不触发豆包、不转发音频）")
+        }
+
+        // ===== T03: 合成 CGEvent 进程自签与防自环拦截 =====
+        do {
+            expect(SyntheticEventMarker.tag == 0x4147_4354,
+                   "SyntheticEventMarker.tag 魔数固定为 0x41474354")
+            expect(TapEngine.shouldPassThrough(userData: SyntheticEventMarker.tag) == true
+                   && TapEngine.shouldPassThrough(userData: 0) == false,
+                   "TapEngine.shouldPassThrough 仅放行自签事件",
+                   "tagged=\(TapEngine.shouldPassThrough(userData: SyntheticEventMarker.tag))")
+
+            if let ev = CGEvent(keyboardEventSource: nil, virtualKey: 105, keyDown: true) {
+                SyntheticEventMarker.mark(ev)
+                let userData = ev.getIntegerValueField(.eventSourceUserData)
+                expect(SyntheticEventMarker.isSynthetic(ev)
+                       && TapEngine.classifyRelayEvent(keycode: 105, userData: userData, suspended: false) == .passThrough
+                       && TapEngine.classifyRelayEvent(keycode: 105, userData: userData, suspended: true) == .passThrough
+                       && TapEngine.classifyRelayEvent(keycode: 105, userData: 0, suspended: false) == .intercept(.left)
+                       && TapEngine.classifyRelayEvent(keycode: 105, userData: 0, suspended: true) == .swallow,
+                       "合成 F13 至 F20 按键不被自身 TapEngine 误吞或改写为方向键",
+                       "verdict=\(TapEngine.classifyRelayEvent(keycode: 105, userData: userData, suspended: false))")
+            } else {
+                expect(false, "构造合成 F13 CGEvent")
+            }
         }
     }
 

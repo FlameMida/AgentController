@@ -48,7 +48,7 @@ enum VoiceTrigger {
     static var config = VoiceTriggerConfig()
 
     private static var savedInputSource: TISInputSource?
-    private static let queue = DispatchQueue(label: "com.miremote.voicetrigger")
+    private static let queue = DispatchQueue(label: "com.agentcontroller.voicetrigger")
 
     // MARK: - 输入法切换
 
@@ -129,6 +129,7 @@ enum VoiceTrigger {
             }
             ev.flags = flags
         }
+        SyntheticEventMarker.mark(ev)
         ev.post(tap: .cghidEventTap)
     }
 

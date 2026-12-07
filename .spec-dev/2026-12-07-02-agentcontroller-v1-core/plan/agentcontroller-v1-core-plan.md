@@ -209,20 +209,20 @@
   - `ActionRunner.lockScreenStroke: (keyCode: CGKeyCode, deviceBit: UInt64, mask: CGEventFlags)`（`12`, `0x01 | 0x08`, `[.maskControl, .maskCommand]`）
   - `MappingEngine.runAction(_ action: Action)`（经注入 `mainDispatch` 调用 `runner.run(action)`）
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `SelfTest.swift` 的 `hid` / `actions` / `mapping` 套件中编写以下测试：
   1. `合成 F13 至 F20 按键不被自身 TapEngine 误吞或改写为方向键`：断言 `SyntheticEventMarker.tag == 0x4147_4354`；断言 `TapEngine.shouldPassThrough(userData: SyntheticEventMarker.tag) == true` 且 `TapEngine.shouldPassThrough(userData: 0) == false`；构造 `CGEvent(keyboardEventSource: nil, virtualKey: 105, keyDown: true)`（`F13`，遥控器左方向键中转码），调用 `SyntheticEventMarker.mark(ev)` 后断言 `SyntheticEventMarker.isSynthetic(ev) == true` 且 `TapEngine.classifyRelayEvent(keycode: 105, userData: ev.getIntegerValueField(.eventSourceUserData), suspended: false)` 返回 `.passThrough`（即使 `suspended == true` 同样返回 `.passThrough`，而未标记的 `userData == 0` 返回 `.intercept(.left)`）；断言 `ActionRunner.keyCodes["f13"] == 105` 及 `f14`–`f20` 均存在。
   2. `SlotResolver.merge 单一事实源`：断言 `SlotResolver.merge(base:overlay:)` 对 `tap/hold/double/gesture/layers` 逐槽位合并，且 `MappingDetailResolver.binding(in:profile:key:)` 与 `SlotResolver.binding(in:profile:key:)` 结果恒等；断言 `SlotResolver.mergeInto(_:dst:force:)` 在 `force == false` 不覆盖已有槽、`force == true` 覆盖已有槽。
   3. `MappingEngine 经 mainDispatch 统一在主线程调用 ActionRunner`：用自定义 `mainDispatch` 计数器构造 `MappingEngine`（记录进入 `mainDispatch` 时的标记），触发一次 `tap` 与一次 `hold`，断言 `RecordingRunner.run` 每次执行均发生在 `mainDispatch` 闭包内部（计数器精确递增）；断言 `ActionRunner.lockScreenStroke` 为 `keyCode == 12`（`q`）且含 `.maskControl` 与 `.maskCommand`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先放空桩（`shouldPassThrough` 返回 `false`、`lockScreenStroke` 返回占位值）让工程编译，运行：
   `./build.sh && .build/AgentController --self-test hid && .build/AgentController --self-test actions && .build/AgentController --self-test mapping`
   预期：上述 3 组断言明确报 `FAIL [<suite>] <file>:<line>`（自签事件被误判为拦截、`runner.run` 未经过 `mainDispatch` 计数器、`lockScreenStroke` 不匹配 `⌃⌘Q`）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `Sources/AgentController/HID/SyntheticEventMarker.swift`。
   2. 在 `KeyRemapper.swift` 增加 `TapEngine.shouldPassThrough(userData:)` 与 `TapEngine.classifyRelayEvent(keycode:userData:suspended:)`，并在 `TapEngine.handle` 中优先检查 `SyntheticEventMarker.isSynthetic(event)` 直接放行；在 `releaseNativeHeld()` 打标。
@@ -230,17 +230,17 @@
   4. 在 `SlotResolver.swift` 实现 `merge(base:overlay:)`、`binding(in:profile:key:)`、`mergeInto(_:dst:force:)`，并让 `MappingEngine`、`MappingDetailResolver`、`Presets`、`AppModel` 全部复用，删除 4 处重复合并代码。
   5. 在 `MappingEngine.swift` 增加 `private func runAction(_ action: Action) { mainDispatch { [runner] in runner.run(action) } }`，将引擎内部所有直接 `runner.run(...)` 替换为 `runAction(...)`；在 `LiveMacroPrimitives.perform` 中增加 `Thread.isMainThread` 判定。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test hid && .build/AgentController --self-test actions && .build/AgentController --self-test mapping`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T03): add SyntheticEventMarker anti-loop, unify SlotResolver.merge, enforce main-thread ActionRunner"`
 
-红转绿记录：
+红转绿记录：有效红经 `xcode-27` CI Run `47829436763` 确认（`mapping`/`actions`/`hid` 三套件 9 条新增断言全部精准报 `FAIL`）；实现后经 `xcode-27` CI Run `47830041306` `test` 作业全绿（Debug/Release 构建与全部 7 个自检套件通过）。
 
 ---
 

@@ -67,6 +67,7 @@ final class ActionRunner: ActionRunning, @unchecked Sendable {
         // 功能键
         "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
         "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "f13": 105, "f14": 107, "f15": 113, "f16": 106, "f17": 64, "f18": 79, "f19": 80, "f20": 90,
     ]
 
     // MARK: - 修饰键名 → (keycode, IOKit 设备位)
@@ -83,6 +84,11 @@ final class ActionRunner: ActionRunning, @unchecked Sendable {
         "left_ctrl":   Modifier(keyCode: 59, deviceBit: 0x01,   mask: .maskControl),
         "right_ctrl":  Modifier(keyCode: 62, deviceBit: 0x2000, mask: .maskControl),
     ]
+
+    /// 系统锁屏标准快捷键：Ctrl+Cmd+Q（替代已移除的私有路径 CGSession）。
+    static let lockScreenStroke: (keyCode: CGKeyCode, deviceBit: UInt64, mask: CGEventFlags) = (
+        12, 0x01 | 0x08, [.maskControl, .maskCommand]
+    )
 
     private let source = CGEventSource(stateID: .combinedSessionState)
 
@@ -139,6 +145,8 @@ final class ActionRunner: ActionRunning, @unchecked Sendable {
         }
         down.flags = flags
         up.flags = flags
+        SyntheticEventMarker.mark(down)
+        SyntheticEventMarker.mark(up)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }
@@ -168,11 +176,10 @@ final class ActionRunner: ActionRunning, @unchecked Sendable {
         case "display_sleep":
             run(process: "/usr/bin/pmset", ["displaysleepnow"])
         case "lock_screen":
-            // pmcp 无锁屏；用 CGSession 的私有工具最稳：osascript 触发系统锁屏键。
-            run(process: "/usr/bin/pmset", ["displaysleepnow"]) // 熄屏（若系统设了立即锁定即锁屏）
-            // 显式锁屏：调用登录窗口的 CGSession（不引私有 API，走命令行）。
-            run(process: "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
-                ["-suspend"])
+            // 使用 macOS 标准锁屏组合键 Ctrl+Cmd+Q（带自签标记），不依赖已移除的 CGSession。
+            synth(keyCode: Self.lockScreenStroke.keyCode,
+                  deviceBit: Self.lockScreenStroke.deviceBit,
+                  mask: Self.lockScreenStroke.mask)
         case "app_mru_back":
             if let hook = Self.onAppMRUBack {
                 DispatchQueue.main.async { hook() }
@@ -212,6 +219,7 @@ final class ActionRunner: ActionRunning, @unchecked Sendable {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let up   = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else { return }
         down.flags = flags; up.flags = flags
+        SyntheticEventMarker.mark(down); SyntheticEventMarker.mark(up)
         down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
     }
 

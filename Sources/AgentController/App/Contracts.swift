@@ -187,7 +187,7 @@ enum MacroStep: Codable, Equatable {
 }
 
 /// 单键绑定：五个动作位（均可省略）
-struct KeyBinding: Codable {
+struct KeyBinding: Codable, Equatable {
     var tap: Action?
     var hold: Action?
     var double: Action?

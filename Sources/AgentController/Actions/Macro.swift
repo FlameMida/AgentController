@@ -94,8 +94,13 @@ private struct LiveMacroPrimitives: MacroPrimitives {
     let runner: ActionRunning
 
     func perform(_ action: Action) {
-        // MappingEngine 契约是主线程调 run；宏在后台 queue，回主线程保持一致。
-        DispatchQueue.main.sync { runner.run(action) }
+        // MappingEngine 契约是主线程调 run；宏在后台 queue，回主线程保持一致；
+        // 若已在主线程则直接执行，防止 DispatchQueue.main.sync 重入死锁。
+        if Thread.isMainThread {
+            runner.run(action)
+        } else {
+            DispatchQueue.main.sync { runner.run(action) }
+        }
     }
 
     func typeText(_ text: String) {
@@ -108,6 +113,8 @@ private struct LiveMacroPrimitives: MacroPrimitives {
                 down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
                 up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
             }
+            SyntheticEventMarker.mark(down)
+            SyntheticEventMarker.mark(up)
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
             if index < chunks.count - 1 { usleep(8_000) } // 分段间隙，防长文本丢字

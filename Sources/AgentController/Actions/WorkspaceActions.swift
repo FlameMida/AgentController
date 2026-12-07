@@ -286,6 +286,7 @@ enum WorkspaceActions {
                                 source: CGEventSource) {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
         event.flags = flags
+        SyntheticEventMarker.mark(event)
         event.post(tap: .cghidEventTap)
     }
 }

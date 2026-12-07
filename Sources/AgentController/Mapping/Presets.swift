@@ -416,27 +416,10 @@ enum Presets {
         var profile = config.profiles[profileKey] ?? [:]
         for (remoteKey, presetBinding) in preset.bindings {
             var existing = profile[remoteKey] ?? KeyBinding()
-            merge(presetBinding, into: &existing, force: force)
+            SlotResolver.mergeInto(presetBinding, dst: &existing, force: force)
             profile[remoteKey] = existing
         }
         config.profiles[profileKey] = profile
-    }
-
-    /// 单键 slot 级合并：仅在目标槽为空（或 force）时写入预设值。
-    private static func merge(_ src: KeyBinding, into dst: inout KeyBinding, force: Bool) {
-        if let v = src.tap,    force || dst.tap == nil    { dst.tap = v }
-        if let v = src.hold,   force || dst.hold == nil   { dst.hold = v }
-        if let v = src.double, force || dst.double == nil { dst.double = v }
-        if let g = src.gesture {
-            var merged = dst.gesture ?? [:]
-            for (dir, act) in g where force || merged[dir] == nil { merged[dir] = act }
-            dst.gesture = merged
-        }
-        if let l = src.layers {
-            var merged = dst.layers ?? [:]
-            for (layer, act) in l where force || merged[layer] == nil { merged[layer] = act }
-            dst.layers = merged
-        }
     }
 
     // MARK: - selfCheck 支撑：遍历预设内所有 Action

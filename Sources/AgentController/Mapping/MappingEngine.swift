@@ -199,7 +199,7 @@ final class MappingEngine: @unchecked Sendable {
 
     /// 契约要求的入口初始化：内部自建串行 queue，定时器同落该 queue。
     convenience init(config: MappingConfig, runner: ActionRunning, delegate: MappingEngineDelegate?) {
-        let queue = DispatchQueue(label: "com.miremote.mapping", qos: .userInitiated)
+        let queue = DispatchQueue(label: "com.agentcontroller.mapping", qos: .userInitiated)
         self.init(config: config,
                   runner: runner,
                   delegate: delegate,
@@ -211,12 +211,12 @@ final class MappingEngine: @unchecked Sendable {
     }
 
     /// 指定初始化：注入调度闭包，供 selfCheck 用同步/虚拟时钟驱动。
-    private init(config: MappingConfig,
-                 runner: ActionRunning,
-                 delegate: MappingEngineDelegate?,
-                 dispatch: @escaping (@escaping () -> Void) -> Void,
-                 scheduleAfter: @escaping (Int, @escaping () -> Void) -> Void,
-                 mainDispatch: @escaping (@escaping () -> Void) -> Void = { $0() }) {
+    init(config: MappingConfig,
+         runner: ActionRunning,
+         delegate: MappingEngineDelegate?,
+         dispatch: @escaping (@escaping () -> Void) -> Void,
+         scheduleAfter: @escaping (Int, @escaping () -> Void) -> Void,
+         mainDispatch: @escaping (@escaping () -> Void) -> Void = { $0() }) {
         self.config = config
         self.runner = runner
         self.delegate = delegate
@@ -332,10 +332,10 @@ final class MappingEngine: @unchecked Sendable {
         if TransientSystemUI.isMissionControlActive(), isDirection(event.key) {
             if event.isDown {
                 switch event.key {
-                case .left:  runner.run(.system("space_left"))
-                case .right: runner.run(.system("space_right"))
-                case .up:    runner.run(.keyStroke(key: "up_arrow", mods: []))
-                case .down:  runner.run(.keyStroke(key: "down_arrow", mods: []))
+                case .left:  runAction(.system("space_left"))
+                case .right: runAction(.system("space_right"))
+                case .up:    runAction(.keyStroke(key: "up_arrow", mods: []))
+                case .down:  runAction(.keyStroke(key: "down_arrow", mods: []))
                 default: break
                 }
                 TransientSystemUI.markMissionControlEntered()
@@ -441,14 +441,14 @@ final class MappingEngine: @unchecked Sendable {
         // 长按执行“全选 + 删除”；默认关闭时仍只发送普通 Delete。
         if key == .back, effectiveLayer == 0 {
             if config.settings.deleteAllOnHold == true {
-                runner.run(.macro(steps: [
+                runAction(.macro(steps: [
                     .action(.keyStroke(key: "a", mods: ["left_cmd"])),
                     .action(.keyStroke(key: "delete", mods: [])),
                 ]))
             } else {
                 // 返回键的原始 HID usage 无法经 hidutil 直通；默认长按至少保持普通 Delete，
                 // 绝不执行 Profile 的自定义 hold。
-                runner.run(.keyStroke(key: "delete", mods: []))
+                runAction(.keyStroke(key: "delete", mods: []))
             }
         } else {
             perform(binding(for: key)?.hold, key: key, isHold: true)
@@ -524,7 +524,7 @@ final class MappingEngine: @unchecked Sendable {
         // 发 Esc 比再次 open Mission Control.app 可靠，并且只消费一次。
         if effectiveLayer == 0, (key == .menu || key == .home),
            TransientSystemUI.consumeMissionControlExit() {
-            runner.run(.keyStroke(key: "escape", mods: []))
+            runAction(.keyStroke(key: "escape", mods: []))
             log("\(key) 退出 Mission Control")
             return
         }
@@ -563,8 +563,13 @@ final class MappingEngine: @unchecked Sendable {
         case .layerToggle(let n):
             toggleLayer(n)
         default:
-            runner.run(action)
+            runAction(action)
         }
+    }
+
+    /// 统一在主线程调用 ActionRunning.run，兑现线程契约。
+    private func runAction(_ action: Action) {
+        mainDispatch { [runner] in runner.run(action) }
     }
 
     // MARK: - 层管理
@@ -633,25 +638,10 @@ final class MappingEngine: @unchecked Sendable {
         activeOverlay?[key.rawValue]
     }
 
-    /// per-app overlay 只覆盖声明的键，其余继承 global。
+    /// per-app overlay 只覆盖声明的槽位，其余继承 global（复用 SlotResolver.merge 单一事实源）。
     private func binding(for key: RemoteKey) -> KeyBinding? {
         let name = key.rawValue
-        guard let overlay = activeOverlay?[name] else { return globalProfile[name] }
-        guard var merged = globalProfile[name] else { return overlay }
-        if let value = overlay.tap { merged.tap = value }
-        if let value = overlay.hold { merged.hold = value }
-        if let value = overlay.double { merged.double = value }
-        if let values = overlay.gesture {
-            var gestures = merged.gesture ?? [:]
-            for (direction, action) in values { gestures[direction] = action }
-            merged.gesture = gestures
-        }
-        if let values = overlay.layers {
-            var layers = merged.layers ?? [:]
-            for (mode, action) in values { layers[mode] = action }
-            merged.layers = layers
-        }
-        return merged
+        return SlotResolver.merge(base: globalProfile[name], overlay: activeOverlay?[name])
     }
 
     /// 基础文字输入态不允许 Profile 通过 double 槽绕过方向/确认/删除保护。

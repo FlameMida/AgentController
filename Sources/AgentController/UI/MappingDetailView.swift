@@ -1,28 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Profile 详情页与遥控器速查浮层共用的映射解析，保证两处展示的是实际生效结果。
+/// Profile 详情页与遥控器速查浮层共用的映射解析，复用 SlotResolver 单一事实源。
 enum MappingDetailResolver {
     static func binding(in config: MappingConfig, profile: String, key: RemoteKey) -> KeyBinding? {
-        let global = config.profiles["global"]?[key.rawValue]
-        guard profile != "global", let overlay = config.profiles[profile]?[key.rawValue] else {
-            return global
-        }
-        guard var merged = global else { return overlay }
-        if let v = overlay.tap { merged.tap = v }
-        if let v = overlay.hold { merged.hold = v }
-        if let v = overlay.double { merged.double = v }
-        if let values = overlay.gesture {
-            var result = merged.gesture ?? [:]
-            for (name, action) in values { result[name] = action }
-            merged.gesture = result
-        }
-        if let values = overlay.layers {
-            var result = merged.layers ?? [:]
-            for (name, action) in values { result[name] = action }
-            merged.layers = result
-        }
-        return merged
+        SlotResolver.binding(in: config, profile: profile, key: key)
     }
 
     static func ownsOverride(in config: MappingConfig, profile: String, key: RemoteKey) -> Bool {

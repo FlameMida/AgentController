@@ -423,11 +423,11 @@ final class AppModel: ObservableObject {
         presetUndoSnapshot = config
         var cfg = config
         if let profileName, preset.bundleID == nil, profileName != "global" {
-            // 层类预设指定套到某 profile：手动合并
+            // 层类预设指定套到某 profile：复用 SlotResolver.mergeInto
             var p = cfg.profiles[profileName] ?? [:]
             for (k, b) in preset.bindings {
                 var dst = p[k] ?? KeyBinding()
-                mergeBinding(b, into: &dst, force: !onlyFillEmpty)
+                SlotResolver.mergeInto(b, dst: &dst, force: !onlyFillEmpty)
                 p[k] = dst
             }
             cfg.profiles[profileName] = p
@@ -436,22 +436,6 @@ final class AppModel: ObservableObject {
         }
         config = cfg
         saveConfig()
-    }
-
-    private func mergeBinding(_ src: KeyBinding, into dst: inout KeyBinding, force: Bool) {
-        if let v = src.tap, force || dst.tap == nil { dst.tap = v }
-        if let v = src.hold, force || dst.hold == nil { dst.hold = v }
-        if let v = src.double, force || dst.double == nil { dst.double = v }
-        if let g = src.gesture {
-            var m = dst.gesture ?? [:]
-            for (k, v) in g where force || m[k] == nil { m[k] = v }
-            dst.gesture = m
-        }
-        if let l = src.layers {
-            var m = dst.layers ?? [:]
-            for (k, v) in l where force || m[k] == nil { m[k] = v }
-            dst.layers = m
-        }
     }
 
     /// 撤销上一次预设套用。

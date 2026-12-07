@@ -30,6 +30,38 @@ enum SlotResolver {
         }
     }
 
+    /// 单一事实源：逐槽位合并 base 与 overlay（overlay 显式声明的槽位覆盖 base，gesture/layers 逐键合并）。
+    static func merge(base: KeyBinding?, overlay: KeyBinding?) -> KeyBinding? {
+        guard let overlay else { return base }
+        guard var merged = base else { return overlay }
+        mergeInto(overlay, dst: &merged, force: true)
+        return merged
+    }
+
+    /// 按 profile 解析某键的实际生效 KeyBinding（非 global 逐槽位叠加在 global 之上）。
+    static func binding(in config: MappingConfig, profile: String, key: RemoteKey) -> KeyBinding? {
+        let global = config.profiles["global"]?[key.rawValue]
+        guard profile != "global" else { return global }
+        return merge(base: global, overlay: config.profiles[profile]?[key.rawValue])
+    }
+
+    /// 单键槽位原地合并：force=true 覆盖已有槽位；force=false 仅填空槽。
+    static func mergeInto(_ src: KeyBinding, dst: inout KeyBinding, force: Bool) {
+        if let v = src.tap,    force || dst.tap == nil    { dst.tap = v }
+        if let v = src.hold,   force || dst.hold == nil   { dst.hold = v }
+        if let v = src.double, force || dst.double == nil { dst.double = v }
+        if let g = src.gesture {
+            var merged = dst.gesture ?? [:]
+            for (dir, act) in g where force || merged[dir] == nil { merged[dir] = act }
+            dst.gesture = merged
+        }
+        if let l = src.layers {
+            var merged = dst.layers ?? [:]
+            for (layer, act) in l where force || merged[layer] == nil { merged[layer] = act }
+            dst.layers = merged
+        }
+    }
+
     static func resolve(config: MappingConfig, profile: String, key: RemoteKey, slot: MappingSlot) -> SlotResolution {
         let own = value(of: config.profiles[profile]?[key.rawValue], slot: slot)
         if let own { return SlotResolution(action: own, source: .appOverride) }

@@ -368,7 +368,7 @@ final class TapEngine: @unchecked Sendable {
 
     /// 低频健康检查：tap 可能被系统静默禁用（辅助功能撤权等），每 30s 校验一次。
     private var healthTimer: DispatchSourceTimer?
-    private let healthQueue = DispatchQueue(label: "com.miremote.taphealth")
+    private let healthQueue = DispatchQueue(label: "com.agentcontroller.taphealth")
     /// Secure Input 轮询（250ms，healthQueue 上执行）。系统没有进入/退出通知，只能轮询；
     /// IsSecureEventInputEnabled 是本地查询，开销可忽略。
     private var secureTimer: DispatchSourceTimer?
@@ -481,6 +481,23 @@ final class TapEngine: @unchecked Sendable {
         suspended && KeyRemapper.keycodeMap[keycode] != nil
     }
 
+    enum RelayEventVerdict: Equatable {
+        case passThrough
+        case swallow
+        case intercept(RemoteKey)
+    }
+
+    static func shouldPassThrough(userData: Int64) -> Bool {
+        userData == SyntheticEventMarker.tag
+    }
+
+    static func classifyRelayEvent(keycode: Int64, userData: Int64, suspended: Bool) -> RelayEventVerdict {
+        if shouldPassThrough(userData: userData) { return .passThrough }
+        guard let key = KeyRemapper.keycodeMap[keycode] else { return .passThrough }
+        if suspended { return .swallow }
+        return .intercept(key)
+    }
+
     /// 暂停/恢复遥控（MappingEngine.onSuspendChanged 接线）：
     /// 暂停=hidutil 映射保持在位（若不在位则补装），tap 吞掉全部中转键——遥控器完全惰性。
     /// 不能卸载映射：卸载后遥控键以原生 HID 键（方向/回车/Home/音量/F5…）直通系统，暂停形同虚设。
@@ -563,6 +580,7 @@ final class TapEngine: @unchecked Sendable {
             guard let code = KeyRemapper.nativeArrowKeycode[key],
                   let ev = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code),
                                    keyDown: false) else { continue }
+            SyntheticEventMarker.mark(ev)
             ev.post(tap: .cghidEventTap)
         }
         delegate?.hidLog("已为按住中的原生方向键补发 keyUp：\(held.map(\.rawValue).joined(separator: ","))")
@@ -712,12 +730,16 @@ final class TapEngine: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
         let keycode = event.getIntegerValueField(.keyboardEventKeycode)
-        guard let key = KeyRemapper.keycodeMap[keycode] else {
-            return Unmanaged.passUnretained(event) // 非中转键，放行
-        }
-        // 暂停遥控：遥控器完全惰性——中转键一律吞弃，不放行、不上报（真键盘不受影响）。
-        if Self.swallowWhileSuspended(keycode: keycode, suspended: stateLock.withLock({ $0.suspended })) {
-            return nil
+        let userData = event.getIntegerValueField(.eventSourceUserData)
+        let suspended = stateLock.withLock { $0.suspended }
+        let key: RemoteKey
+        switch Self.classifyRelayEvent(keycode: keycode, userData: userData, suspended: suspended) {
+        case .passThrough:
+            return Unmanaged.passUnretained(event) // 自签合成事件或非中转键，原样放行
+        case .swallow:
+            return nil // 暂停遥控：中转键一律吞弃（真键盘与本进程合成事件不受影响）
+        case .intercept(let matched):
+            key = matched
         }
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
