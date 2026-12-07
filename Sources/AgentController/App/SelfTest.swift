@@ -1265,6 +1265,59 @@ enum SelfTest {
                    "ActionRunner.keyCodes 补齐 f13 至 f20",
                    "f13=\(String(describing: ActionRunner.keyCodes["f13"]))")
         }
+
+        // ===== T04: 宏文本双轨真实键码合成 =====
+        do {
+            let tokens = MacroEngine.tokenizeText("Sudo_Pass!42\n")
+            let allKeys = !tokens.isEmpty && tokens.allSatisfy {
+                if case .key = $0 { return true }
+                return false
+            }
+            expect(allKeys
+                   && tokens.count == 13
+                   && tokens[0] == .key(code: 1, shift: true)     // 'S'
+                   && tokens[4] == .key(code: 27, shift: true)    // '_'
+                   && tokens[9] == .key(code: 18, shift: true)    // '!'
+                   && tokens[10] == .key(code: 21, shift: false)  // '4'
+                   && tokens[12] == .key(code: 36, shift: false), // '\n'
+                   "安全输入框宏文本 ASCII 含大小写与符号全走真实 ANSI 键码",
+                   "tokens=\(tokens)")
+
+            var missingScalars: [UInt32] = []
+            for v in UInt32(0x20)...UInt32(0x7E) {
+                if let sc = UnicodeScalar(v), MacroEngine.ansiKey(for: sc) == nil {
+                    missingScalars.append(v)
+                }
+            }
+            expect(missingScalars.isEmpty
+                   && MacroEngine.ansiKey(for: "\n")?.code == 36
+                   && MacroEngine.ansiKey(for: "\t")?.code == 48
+                   && MacroEngine.tokenizeText("\r\n") == [.key(code: 36, shift: false)],
+                   "95 个可打印 ASCII 及换行制表全覆盖，CRLF 合并为单 Return",
+                   "missing=\(missingScalars.count) crlf=\(MacroEngine.tokenizeText("\r\n"))")
+
+            let nonASCII = String(repeating: "测", count: 19) + "\u{1F680}完成"
+            let mixed = "cd /tmp && echo " + nonASCII + "\n"
+            let mixedTokens = MacroEngine.tokenizeText(mixed, unicodeChunkSize: 20)
+            let prefixKeysOK = mixedTokens.count >= 19 && mixedTokens.prefix(16).allSatisfy {
+                if case .key = $0 { return true }
+                return false
+            }
+            let tailReturnOK = mixedTokens.last == .key(code: 36, shift: false)
+            let middleChunks: [[UInt16]] = mixedTokens.dropFirst(16).dropLast().compactMap {
+                if case .unicodeChunk(let c) = $0 { return c }
+                return nil
+            }
+            let middleValid = middleChunks.count == mixedTokens.count - 17
+                && middleChunks.count >= 2
+                && middleChunks.allSatisfy {
+                    String(decoding: $0, as: UTF16.self).unicodeScalars.allSatisfy { $0 != "\u{FFFD}" }
+                }
+                && middleChunks.flatMap { $0 } == Array(nonASCII.utf16)
+            expect(prefixKeysOK && tailReturnOK && middleValid,
+                   "宏文本混排 ASCII 与中文/非 BMP Unicode 时双轨切换且不拆 UTF-16 代理对",
+                   "count=\(mixedTokens.count) chunks=\(middleChunks.map(\.count))")
+        }
     }
 
     private static func runHID(_ ctx: TestContext) {

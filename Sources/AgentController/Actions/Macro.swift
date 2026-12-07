@@ -20,7 +20,7 @@ final class MacroEngine: @unchecked Sendable {
     static let interStepMs = 20
     static let maxDepth = 1
 
-    private let q = DispatchQueue(label: "com.miremote.macro")
+    private let q = DispatchQueue(label: "com.agentcontroller.macro")
     private let lock = NSLock()
     private var running = false
 
@@ -71,7 +71,79 @@ final class MacroEngine: @unchecked Sendable {
     }
 }
 
+enum MacroTextToken: Equatable {
+    case key(code: CGKeyCode, shift: Bool)
+    case unicodeChunk([UInt16])
+}
+
 extension MacroEngine {
+    /// 完整 ANSI US 键盘映射表：覆盖全部 95 个可打印 ASCII（0x20...0x7E）以及 `\n`/`\r`/`\t`。
+    private static let ansiTable: [UInt32: (code: CGKeyCode, shift: Bool)] = {
+        var map: [UInt32: (CGKeyCode, Bool)] = [
+            0x20: (49, false), // space
+            0x09: (48, false), // tab
+            0x0A: (36, false), // \n -> Return
+            0x0D: (36, false), // \r -> Return
+        ]
+        let pairs: [(Character, Character, CGKeyCode)] = [
+            ("a", "A", 0), ("s", "S", 1), ("d", "D", 2), ("f", "F", 3), ("h", "H", 4),
+            ("g", "G", 5), ("z", "Z", 6), ("x", "X", 7), ("c", "C", 8), ("v", "V", 9),
+            ("b", "B", 11), ("q", "Q", 12), ("w", "W", 13), ("e", "E", 14), ("r", "R", 15),
+            ("y", "Y", 16), ("t", "T", 17), ("o", "O", 31), ("u", "U", 32), ("i", "I", 34),
+            ("p", "P", 35), ("l", "L", 37), ("j", "J", 38), ("k", "K", 40), ("n", "N", 45),
+            ("m", "M", 46),
+            ("1", "!", 18), ("2", "@", 19), ("3", "#", 20), ("4", "$", 21), ("6", "^", 22),
+            ("5", "%", 23), ("=", "+", 24), ("9", "(", 25), ("7", "&", 26), ("-", "_", 27),
+            ("8", "*", 28), ("0", ")", 29),
+            ("]", "}", 30), ("[", "{", 33), ("'", "\"", 39), (";", ":", 41), ("\\", "|", 42),
+            (",", "<", 43), ("/", "?", 44), (".", ">", 47), ("`", "~", 50),
+        ]
+        for (lower, upper, code) in pairs {
+            if let s = lower.unicodeScalars.first { map[s.value] = (code, false) }
+            if let s = upper.unicodeScalars.first { map[s.value] = (code, true) }
+        }
+        return map
+    }()
+
+    static func ansiKey(for scalar: UnicodeScalar) -> (code: CGKeyCode, shift: Bool)? {
+        ansiTable[scalar.value]
+    }
+
+    /// 双轨分词：ASCII 可打印字符与换行/制表拆为真实 ANSI 虚拟键码（兼容安全输入与终端），
+    /// 连续非 ASCII 片段聚合后按代理对安全边界切为 UTF-16 分块。CRLF（\r\n）合并为单次 Return。
+    static func tokenizeText(_ text: String, unicodeChunkSize: Int = 20) -> [MacroTextToken] {
+        var tokens: [MacroTextToken] = []
+        var nonASCII = ""
+        func flushNonASCII() {
+            guard !nonASCII.isEmpty else { return }
+            for chunk in utf16Chunks(nonASCII, size: unicodeChunkSize) {
+                tokens.append(.unicodeChunk(chunk))
+            }
+            nonASCII.removeAll(keepingCapacity: true)
+        }
+
+        let scalars = Array(text.unicodeScalars)
+        var i = 0
+        while i < scalars.count {
+            let sc = scalars[i]
+            if sc.value == 0x0D, i + 1 < scalars.count, scalars[i + 1].value == 0x0A {
+                flushNonASCII()
+                tokens.append(.key(code: 36, shift: false))
+                i += 2
+                continue
+            }
+            if let key = ansiKey(for: sc) {
+                flushNonASCII()
+                tokens.append(.key(code: key.code, shift: key.shift))
+            } else {
+                nonASCII.unicodeScalars.append(sc)
+            }
+            i += 1
+        }
+        flushNonASCII()
+        return tokens
+    }
+
     /// 把文本切成不超过 size 个 UTF-16 单元的分段，且绝不把代理对（emoji、CJK 扩展 B 等
     /// BMP 外字符）拆到两段：拆开后每段各含一个孤立代理单元，目标 App 收到的是乱码/替换符。
     static func utf16Chunks(_ text: String, size: Int) -> [[UInt16]] {
@@ -105,19 +177,35 @@ private struct LiveMacroPrimitives: MacroPrimitives {
 
     func typeText(_ text: String) {
         let src = CGEventSource(stateID: .combinedSessionState)
-        let chunks = MacroEngine.utf16Chunks(text, size: 20)
-        for (index, chunk) in chunks.enumerated() {
-            guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return }
-            chunk.withUnsafeBufferPointer { buf in
-                down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
-                up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
+        let tokens = MacroEngine.tokenizeText(text)
+        let shiftFlags = CGEventFlags(rawValue: 0x02).union(.maskShift) // left_shift 设备位 + 通用 Shift 位
+        for (index, token) in tokens.enumerated() {
+            switch token {
+            case .key(let code, let shift):
+                guard let down = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) else { return }
+                if shift {
+                    down.flags = shiftFlags
+                    up.flags = shiftFlags
+                }
+                SyntheticEventMarker.mark(down)
+                SyntheticEventMarker.mark(up)
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+                if index < tokens.count - 1 { usleep(4_000) }
+            case .unicodeChunk(let chunk):
+                guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return }
+                chunk.withUnsafeBufferPointer { buf in
+                    down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
+                    up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
+                }
+                SyntheticEventMarker.mark(down)
+                SyntheticEventMarker.mark(up)
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+                if index < tokens.count - 1 { usleep(8_000) } // 分段间隙，防长文本丢字
             }
-            SyntheticEventMarker.mark(down)
-            SyntheticEventMarker.mark(up)
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
-            if index < chunks.count - 1 { usleep(8_000) } // 分段间隙，防长文本丢字
         }
     }
 

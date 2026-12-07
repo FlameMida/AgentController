@@ -261,34 +261,34 @@
   - `MacroEngine.ansiKey(for scalar: UnicodeScalar) -> (code: CGKeyCode, shift: Bool)?`
   - `MacroEngine.tokenizeText(_ text: String, unicodeChunkSize: Int = 20) -> [MacroTextToken]`
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `SelfTest.swift` 的 `actions` 套件中编写以下两个 Scenario 测试：
   1. `在安全输入框中通过宏输入含大小写字母、数字与符号的命令或口令`：对 `"Sudo_Pass!42\n"` 调用 `MacroEngine.tokenizeText("Sudo_Pass!42\n")`，断言产出全部为 `.key(...)` token（零 `.unicodeChunk`），其中 `'S'` 为 `.key(code: 1, shift: true)`、`'_'` 为 `.key(code: 27, shift: true)`、`'!'` 为 `.key(code: 18, shift: true)`、`'4'` 为 `.key(code: 21, shift: false)`、`'\n'` 为 `.key(code: 36, shift: false)`；遍历全部 95 个可打印 ASCII 标量（`0x20...0x7E`）及 `'\n'`、`'\t'` 断言 `ansiKey(for:)` 均非 `nil`，且 `\r\n` 只产生单个 `kVK_Return(36)`。
   2. `宏文本包含中文与非 BMP Unicode 字符时不拆分 UTF-16 代理对`：构造 `"cd /tmp && echo " + String(repeating: "测", count: 19) + "\u{1F680}完成\n"`，调用 `MacroEngine.tokenizeText(..., unicodeChunkSize: 20)`，断言前缀 ASCII 为逐个 `.key`、中段非 ASCII 切分为完整代理对不拆分的 `.unicodeChunk`（无 `\u{FFFD}`、拼接回原 UTF-16 逐单元相等）、末尾 `'\n'` 为 `.key(code: 36, shift: false)`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先放 `tokenizeText` 桩（整串退回单个 `.unicodeChunk`）与 `ansiKey` 返回 `nil`，运行：
   `./build.sh && .build/AgentController --self-test actions`
   预期：Scenario 1 断言失败（实际产出 `.unicodeChunk` 而非逐个 ANSI `.key`）；全部 95 个 ASCII 覆盖断言失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `Sources/AgentController/Actions/Macro.swift` 建立完整 ANSI US 键表（95 个可打印 ASCII `0x20...0x7E` + `'\n'`/`'\r'` -> `36` + `'\t'` -> `48`），实现 `MacroEngine.ansiKey(for:)` 与 `MacroEngine.tokenizeText(_:unicodeChunkSize:)`（将连续非 ASCII 标量聚合并调用既有 `utf16Chunks(_:size:)` 分块）。
   2. 更新 `LiveMacroPrimitives.typeText(_:)`：对 `.key(code, shift)` 发送真实 `virtualKey: code` 的 `keyDown`/`keyUp`（`shift == true` 时挂 `.maskShift` + 左 Shift 设备位 `0x02`，均调用 `SyntheticEventMarker.mark`，间隔 `4ms`）；对 `.unicodeChunk(chunk)` 沿用 `virtualKey: 0` + `keyboardSetUnicodeString` + `SyntheticEventMarker.mark`，间隔 `8ms`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test actions`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T04): synthesize ASCII macro text via real ANSI keycodes with surrogate-safe Unicode fallback"`
 
-红转绿记录：
+红转绿记录：有效红经 `xcode-27` CI Run `47831010468` 确认（`actions` 套件 3 组新断言全部精准报 `FAIL`）；实现后经 `xcode-27` CI Run `47831672561` `test` 作业全绿（Debug/Release 构建与全部 7 个自检套件通过）。
 
 ---
 
