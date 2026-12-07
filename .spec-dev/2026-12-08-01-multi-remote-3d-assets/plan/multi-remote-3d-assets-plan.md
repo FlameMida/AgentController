@@ -291,31 +291,31 @@
   - `final class Remote3DController`（`load(model:)`, `setSelectedKey(_:flashing:hovered:)`, `updateAnnotations(items:selected:dark:showAll:)`, `setCameraPreset(_:animated:)`, `geometryAudit() -> (keyCount: Int, zeroMaterialCount: Int)`）
   - `struct Remote3DSceneView: NSViewRepresentable`（`enableZoom: Bool`, `coplanarAnnotations: Bool`, `darkSheet: Bool`, `showAllAnnotations: Bool`）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「四款 USDZ 零丢材质加载与小米方向环双材质统一高亮（丝印清晰）」：对 `.rc003`/`.rc001`/`.g9n9n`/`.gy3le` 逐一经 `Remote3DController.load` 校验 `zeroMaterialCount == 0`、`keyCount` 精确为 `13/13/15/15`（共 56 键，不含 `Key_softbox`/`Key_face_strip`）；选中 `.rc003` 与 `.rc001` 的 `.up`/`.down`/`.left`/`.right` 后校验全部 2 个键体材质槽均已着色高亮、切选 `.ok` 后原材质还原，且 `Silk_·_back` 材质未变动。
   2. 「共面标注锁步旋转、双向点击命中、背面淡出与内嵌滚轮透传」：校验 `backfaceOpacity` 在 `0°`（`dot = 1.0`）与 `35°`（`dot = 0.819`）为 `1.0`、在 `110°`（`dot = -0.342`）为 `0.0`；校验 `relaxVertical` 卡片无重叠且 `hitTestCard(uv:)` 精确命中对应 `RemoteKey`；校验内嵌 `enableZoom == false` 视图配置不吞滚轮。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   推送触发 `xcode-27` CI `--self-test ui`，确认断言失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   创建 `Sources/AgentController/UI/Remote3DSceneView.swift`：完整实现 `MDLAsset` 加载、`Remote` 子树居中与棚拍灯光、`Key_*` 多材质快照/高亮（保护 `Silk_·_*`）、`SCNPlane` 2x Retina CoreGraphics 共面标注贴图 + UV 卡片命中 + `SCNView` 子类（内嵌模式将 `scrollWheel(with:)` 转发给 `nextResponder`、全屏模式处理滚轮/捏合缩放）与平滑球面相机插值。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   本地快检，推送确认 `xcode-27` CI `--self-test ui` 全绿。
 
-- [ ] **步骤 5：还原自查**（合并到 T08 真实窗口 `--snapshot` 一起执行并记录，因本任务产出独立组件尚未挂载到主窗口；在 T06 先用 `--self-test` 验证 4 款 `.usdz` 材质与 56 键完整性。）
+- [x] **步骤 5：还原自查**（合并到 T08 真实窗口 `--snapshot` 一起执行并记录，因本任务产出独立组件尚未挂载到主窗口；在 T06 先用 `--self-test` 验证 4 款 `.usdz` 材质与 56 键完整性。）
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T06): implement native SceneKit MDLAsset 3D stage with multi-material highlight and coplanar annotations"`
 
-红转绿记录：[执行时填写]
+红转绿记录：T06 原生 SceneKit 3D 与共面标注 | `xcode-27` Run `47880633503` (`df3f8dd`) 2 条 `FAIL [ui]` | `94c287d` (`xcode-27` Run `47882127018` `test` 全绿：56 键零丢材质 + 双材质高亮还原 + 丝印保护 + 共面淡出/命中)
 
 ---
 
