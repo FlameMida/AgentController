@@ -174,22 +174,22 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
 
         if let envImg = Self.makeStudioEnvironmentImage() {
             scene.lightingEnvironment.contents = envImg
-            scene.lightingEnvironment.intensity = 1.15
+            scene.lightingEnvironment.intensity = 0.88
         }
 
         let ambient = SCNNode()
         ambient.light = SCNLight()
         ambient.light?.type = .ambient
         ambient.light?.color = NSColor(white: 0.92, alpha: 1)
-        ambient.light?.intensity = 320
+        ambient.light?.intensity = 190
         scene.rootNode.addChildNode(ambient)
 
         let keyLight = SCNNode()
         keyLight.light = SCNLight()
         keyLight.light?.type = .directional
         keyLight.light?.color = NSColor.white
-        keyLight.light?.intensity = 920
-        keyLight.position = SCNVector3(110, 180, 230)
+        keyLight.light?.intensity = 720
+        keyLight.position = SCNVector3(150, 175, 195)
         keyLight.look(at: SCNVector3Zero)
         scene.rootNode.addChildNode(keyLight)
 
@@ -197,8 +197,8 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         fillLight.light = SCNLight()
         fillLight.light?.type = .directional
         fillLight.light?.color = NSColor(red: 0.93, green: 0.96, blue: 1.0, alpha: 1)
-        fillLight.light?.intensity = 460
-        fillLight.position = SCNVector3(-140, 40, 150)
+        fillLight.light?.intensity = 300
+        fillLight.position = SCNVector3(-150, 30, 140)
         fillLight.look(at: SCNVector3Zero)
         scene.rootNode.addChildNode(fillLight)
 
@@ -206,8 +206,8 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         rimLight.light = SCNLight()
         rimLight.light?.type = .directional
         rimLight.light?.color = NSColor(red: 0.86, green: 0.91, blue: 1.0, alpha: 1)
-        rimLight.light?.intensity = 520
-        rimLight.position = SCNVector3(-40, -120, -190)
+        rimLight.light?.intensity = 460
+        rimLight.position = SCNVector3(-40, -110, -195)
         rimLight.look(at: SCNVector3Zero)
         scene.rootNode.addChildNode(rimLight)
     }
@@ -432,6 +432,10 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
 
     // MARK: - 共面 SCNPlane 同步旋转标注
 
+    private var expectedSheetHeightMm: CGFloat {
+        max(148, CGFloat(modelSize.y) + 16)
+    }
+
     func updateAnnotations(items: [CoplanarCalloutItem], selected: RemoteKey?, dark: Bool, showAll: Bool) {
         guard let manifestEntry, !items.isEmpty else {
             annotationNode?.isHidden = true
@@ -440,12 +444,12 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         }
 
         let pxPerMm: CGFloat = 3.2
-        let sheetWidthMm: CGFloat = dark ? 156 : 148
-        let sheetHeightMm: CGFloat = max(154, CGFloat(modelSize.y) + 18)
+        let sheetWidthMm: CGFloat = dark ? 156 : 150
+        let sheetHeightMm: CGFloat = expectedSheetHeightMm
         let sheetW = round(sheetWidthMm * pxPerMm)
         let sheetH = round(sheetHeightMm * pxPerMm)
-        let cardW: CGFloat = dark ? 150 : 142
-        let cardH: CGFloat = 36
+        let cardW: CGFloat = dark ? 148 : 144
+        let cardH: CGFloat = items.count > 13 ? 34 : 36
 
         let cx = sheetW * 0.5
         let cy = sheetH * 0.5
@@ -525,6 +529,10 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         let mat = SCNMaterial()
         mat.lightingModel = .constant
         mat.diffuse.contents = cgImage
+        mat.diffuse.minificationFilter = .linear
+        mat.diffuse.magnificationFilter = .linear
+        mat.diffuse.mipFilter = .linear
+        mat.diffuse.maxAnisotropy = 8
         mat.isDoubleSided = false
         mat.writesToDepthBuffer = false
         mat.readsFromDepthBuffer = true
@@ -550,7 +558,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         selected: RemoteKey?,
         dark: Bool
     ) -> CGImage? {
-        let scale: CGFloat = 2.0
+        let scale: CGFloat = 3.0
         let pixelW = max(1, Int(ceil(sheetSize.width * scale)))
         let pixelH = max(1, Int(ceil(sheetSize.height * scale)))
         let cs = CGColorSpaceCreateDeviceRGB()
@@ -559,6 +567,12 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             return nil
         }
+
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(false)
+        ctx.interpolationQuality = .high
 
         // 顶部为 y = 0 的逻辑坐标系（与 SwiftUI / SVG 一致，SCNPlane 直接正立贴图）
         ctx.scaleBy(x: scale, y: scale)
@@ -610,7 +624,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             : NSColor(red: 0.93, green: 0.96, blue: 1.0, alpha: 0.97)
         let cardBorderNormal = dark
             ? NSColor(white: 1.0, alpha: 0.16)
-            : NSColor(red: 0.82, green: 0.84, blue: 0.87, alpha: 0.95)
+            : NSColor(red: 0.78, green: 0.81, blue: 0.85, alpha: 0.95)
         let keyNameColor = dark
             ? NSColor(red: 0.64, green: 0.70, blue: 0.78, alpha: 1.0)
             : NSColor(red: 0.43, green: 0.43, blue: 0.45, alpha: 1.0)
@@ -628,8 +642,8 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         defer { NSGraphicsContext.current = prevGfx }
 
-        let nameFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-        let valueFont = NSFont.systemFont(ofSize: 11.0, weight: .semibold)
+        let nameFont = NSFont.systemFont(ofSize: 9.8, weight: .medium)
+        let valueFont = NSFont.systemFont(ofSize: 11.3, weight: .semibold)
 
         for (item, card) in entries {
             let isSel = (item.key == selected)
@@ -641,7 +655,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             ctx.fillPath()
             ctx.addPath(path)
             ctx.setStrokeColor((isSel ? accentStroke : cardBorderNormal).cgColor)
-            ctx.setLineWidth(isSel ? 1.5 : 1.0)
+            ctx.setLineWidth(isSel ? 1.6 : 1.15)
             ctx.strokePath()
             ctx.restoreGState()
 
@@ -651,14 +665,15 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             para.lineBreakMode = .byTruncatingTail
 
             let insetX: CGFloat = 8
-            var nameRect = CGRect(x: card.rect.minX + insetX, y: card.rect.minY + 4,
+            let isCompact = card.rect.height < 35
+            var nameRect = CGRect(x: card.rect.minX + insetX, y: card.rect.minY + (isCompact ? 3.5 : 4.0),
                                   width: card.rect.width - insetX * 2, height: 13)
 
             // 非全局场景专属覆盖：6px 暖琥珀圆点 #B45309
             if item.isOverride {
                 let dotD: CGFloat = 6
                 let dotX = item.side == .left ? (card.rect.minX + insetX) : (card.rect.maxX - insetX - dotD)
-                let dotRect = CGRect(x: dotX, y: card.rect.minY + 7.5, width: dotD, height: dotD)
+                let dotRect = CGRect(x: dotX, y: card.rect.minY + (isCompact ? 6.5 : 7.5), width: dotD, height: dotD)
                 ctx.setFillColor(overrideAmber.cgColor)
                 ctx.fillEllipse(in: dotRect)
                 if item.side == .left {
@@ -676,7 +691,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             ]
             NSString(string: item.name).draw(in: nameRect, withAttributes: nameAttrs)
 
-            let valueRect = CGRect(x: card.rect.minX + insetX, y: card.rect.minY + 17,
+            let valueRect = CGRect(x: card.rect.minX + insetX, y: card.rect.minY + (isCompact ? 16.0 : 17.0),
                                    width: card.rect.width - insetX * 2, height: 16)
             let valAttrs: [NSAttributedString.Key: Any] = [
                 .font: valueFont,
@@ -692,7 +707,8 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
     // MARK: - 相机轨道、预设与背面淡出
 
     func setCameraPreset(_ preset: Remote3DCameraPreset, animated: Bool) {
-        let dist = Double(max(modelSize.y, 110)) * distanceScale
+        let dist = Double(max(modelSize.y, 138)) * distanceScale
+        let sheetDist = Double(max(CGFloat(modelSize.y), expectedSheetHeightMm)) * distanceScale
         switch preset {
         case .threeQuarter:
             orbitRadius = dist
@@ -703,9 +719,9 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             orbitTheta = 0.0
             orbitPhi = .pi / 2
         case .side:
-            orbitRadius = dist * 0.94
-            orbitTheta = 0.86
-            orbitPhi = .pi / 2 - 0.10
+            orbitRadius = sheetDist * 1.14
+            orbitTheta = 0.76
+            orbitPhi = .pi / 2 - 0.09
         case .back:
             orbitRadius = dist * 0.96
             orbitTheta = .pi - 0.24
