@@ -3021,5 +3021,81 @@ enum SelfTest {
                    "Google 扩展键在窗口选择器、App 轮盘与鼠标模式中闭环生效",
                    "picker=\(pickerOK) wheel=\(wheelOK) detail=\(detailKeysOK) hint=\(hintOK) sym=\(extSymbolsOK) sec=\(secOK)")
         }
+
+        // ===== Subproject #2 T06: SceneKit MDLAsset 满材质 3D、多材质键体高亮与共面 SCNPlane 标注 =====
+        do {
+            let expectedCounts: [(RemoteModel, Int)] = [
+                (.rc003, 13), (.rc001, 13), (.g9n9n, 15), (.gy3le, 15),
+            ]
+            var totalKeysLoaded = 0
+            var totalZeroMat = 0
+            var allLoadedOK = true
+            var dpadHighlightOK = true
+            var dpadRestoreOK = true
+            var silkUntouchedOK = true
+
+            for (model, wantCount) in expectedCounts {
+                let ctrl = Remote3DController()
+                let loaded = ctrl.load(model: model)
+                let audit = ctrl.geometryAudit()
+                if !loaded || audit.keyCount != wantCount || audit.zeroMaterialCount != 0 {
+                    allLoadedOK = false
+                }
+                totalKeysLoaded += audit.keyCount
+                totalZeroMat += max(0, audit.zeroMaterialCount)
+
+                if model == .rc003 || model == .rc001 {
+                    for dir in [RemoteKey.up, .down, .left, .right] {
+                        ctrl.setSelectedKey(dir)
+                        let st = ctrl.keyBodyHighlightState(for: dir)
+                        if st.slotCount != 2 || !st.allHighlighted {
+                            dpadHighlightOK = false
+                        }
+                    }
+                    ctrl.setSelectedKey(.ok)
+                    for dir in [RemoteKey.up, .down, .left, .right] {
+                        let st = ctrl.keyBodyHighlightState(for: dir)
+                        if st.slotCount != 2 || st.allHighlighted {
+                            dpadRestoreOK = false
+                        }
+                    }
+                    ctrl.setSelectedKey(.back)
+                    if !ctrl.silkMaterialUnchanged(nodeName: "Silk_·_back") {
+                        silkUntouchedOK = false
+                    }
+                }
+            }
+
+            expect(allLoadedOK && totalKeysLoaded == 56 && totalZeroMat == 0
+                   && dpadHighlightOK && dpadRestoreOK && silkUntouchedOK,
+                   "四款 USDZ 零丢材质加载与小米方向环双材质统一高亮（丝印清晰）",
+                   "ok=\(allLoadedOK) keys=\(totalKeysLoaded) zeroMat=\(totalZeroMat) dpadHi=\(dpadHighlightOK) dpadRest=\(dpadRestoreOK) silk=\(silkUntouchedOK)")
+
+            let op0 = CoplanarAnnotationLayout.backfaceOpacity(frontDot: 1.0)
+            let op35 = CoplanarAnnotationLayout.backfaceOpacity(frontDot: cos(35.0 * .pi / 180.0))
+            let op110 = CoplanarAnnotationLayout.backfaceOpacity(frontDot: cos(110.0 * .pi / 180.0))
+            let relaxed = CoplanarAnnotationLayout.relaxVertical([100, 105, 110, 112], minY: 28, maxY: 420, minGap: 42)
+            let noOverlap = relaxed.count == 4 && zip(relaxed, relaxed.dropFirst()).allSatisfy { $1 - $0 >= 41.5 }
+            let sheetSize = CGSize(width: 452, height: 472)
+            let sampleCard = CoplanarAnnotationLayout.PlacedCard(
+                key: .power,
+                side: .left,
+                rect: CGRect(x: 12, y: 40, width: 142, height: 38),
+                anchorPoint: CGPoint(x: 200, y: 60),
+                attachPoint: CGPoint(x: 154, y: 59),
+                elbowPoint: CGPoint(x: 166, y: 59)
+            )
+            let hitUV = CGPoint(x: 80.0 / sheetSize.width, y: 59.0 / sheetSize.height)
+            let missUV = CGPoint(x: 350.0 / sheetSize.width, y: 300.0 / sheetSize.height)
+            let hitOK = CoplanarAnnotationLayout.hitTestCard(uv: hitUV, cards: [sampleCard], sheetSize: sheetSize) == .power
+                && CoplanarAnnotationLayout.hitTestCard(uv: missUV, cards: [sampleCard], sheetSize: sheetSize) == nil
+            let scrollOK = Remote3DSCNView.shouldForwardScrollWheel(enableZoom: false) == true
+                && Remote3DSCNView.shouldForwardScrollWheel(enableZoom: true) == false
+
+            expect(op0 == 1.0 && op35 == 1.0 && op110 == 0.0
+                   && noOverlap && hitOK && scrollOK,
+                   "共面标注锁步旋转、双向点击命中、背面淡出与内嵌滚轮透传",
+                   "op=(\(op0),\(op35),\(op110)) noOverlap=\(noOverlap) hit=\(hitOK) scroll=\(scrollOK)")
+        }
     }
 }
