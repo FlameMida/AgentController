@@ -384,37 +384,37 @@
 - 消费：`RemoteStageView`, `RemoteArtwork2DView`, `Fullscreen3DPreviewView`, `AppModel.displayRemoteModel`（T02–T07）
 - 产出：完整主界面 3D/2D 舞台集成与 `--snapshot` 3D/2D/侧键/全屏快照集
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「全生产界面不含手动切型号控件与电池化学文案」：校验全部 5 态 `RemoteModel` 展示名与 `SidebarHeader`/`GeneralPage`/`MappingPage` 公开文案函数不含 `Type-C`/`锂电`/`AAA`/`干电池` 及 Emoji。
   2. 「切换至未知第三方设备自动回退矢量图且零崩溃」&「配对引导以只读模式强调主页与返回键」&「3D 与 2D 舞台响应实时按键回显」：验证 `.generic` 走矢量兜底、配对步非交互状态与 `flashingKey` 同步。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   推送触发 `xcode-27` CI `--self-test ui`，确认新契约测试失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
-  1. 更新 `MappingPage.swift`（嵌入 `RemoteStageView` 与全屏 3D 叠层状态；`KeyLearnSheet` 改用 `RemoteArtwork2DView`）。
+  1. 更新 `MappingPage.swift` 与 `SettingsWindow.swift`（嵌入 `RemoteStageView` 与全窗体全屏 3D 叠层状态；`KeyLearnSheet` 改用 `RemoteArtwork2DView`）。
   2. 更新 `OnboardingWizard.swift` 第 3 步使用 `RemoteArtwork2DView(interactive: false, emphasized: [.home, .back])`。
   3. 更新 `SidebarHeader.swift` 用真实遥控器微缩图替换 `av.remote` 图标槽（保持固定三行 62px 高度，保留 `SidebarHeaderLayout.selfCheck`）。
   4. 清理 `RemoteDiagram.swift` 中旧 `RC2ProCanvas` 分支并删除 `Sources/AgentController/UI/RC2ProDiagram.swift`；更新 `SelfTest.swift` 移除已退役的 `RC2ProGeometry.selfCheck`。
   5. 更新 `SnapshotRunner.swift` 新增 4 张快照：`remote-3d-rc003-dpad-light`、`remote-2d-gy3le-light`、`remote-3d-g9n9n-side-dark`、`remote-fs3d-rc003-dark`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   本地快检 + 全仓零 Emoji 检查；推送确认 `xcode-27` CI `test`、`package-gate`、`ui-snapshots` 全部通过。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  从 `xcode-27` CI 下载 `ui-snapshots` 工件，用 `read_file` 逐一检视 `remote-3d-rc003-dpad-light.png`、`remote-2d-gy3le-light.png`、`remote-3d-g9n9n-side-dark.png`、`remote-fs3d-rc003-dark.png` 以及既有映射页/侧栏/引导页截图，对照 `DESIGN.md` 与定稿 v16 核查材质完整度、方向键高亮、共面标注清晰度、2D 轮廓对齐、无 Emoji 与无电池化学文案；如发现视觉缺陷就地修复重测。
+  从 `xcode-27` CI 下载 `ui-snapshots` 工件，用 `read_file` 逐一检视 `remote-3d-rc003-dpad-light.png`、`remote-2d-gy3le-light.png`、`remote-3d-g9n9n-side-dark.png`、`remote-fs3d-rc003-dark.png`、`mapping-narrow-light.png`、`onb-3-light.png` 与 `general-light.png`，对照 `DESIGN.md` 与定稿 v16 核查材质完整度、方向键高亮、共面标注清晰度、2D 轮廓对齐、无 Emoji 与无电池化学文案；发现并就地修复 2 项视觉细节（`1c1d72c`）后在 Run `47889834080` 拉图复验全部达标。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
-  `git commit -m "feat(T08): integrate 3D/2D remote stage, fullscreen preview, retire RC2ProDiagram, and verify CI snapshots"`
+  `git commit -m "feat(T08): integrate 3D/2D remote stage, fullscreen preview, retire RC2ProDiagram, and verify CI snapshots"` + 视觉细节打磨 `1c1d72c`
 
-红转绿记录：[执行时填写]
+红转绿记录：T08 主界面接入与 CI 快照自查 | `xcode-27` Run `47885289024` 有效红 | `56e1cd8` (`xcode-27` Run `47886332711` `test`+`package-gate`+`ui-snapshots` 全绿) -> 视觉修复 `1c1d72c` (`xcode-27` Run `47889834080` `test`+`package-gate`+`ui-snapshots` 全绿)
 
 ---
 
@@ -422,5 +422,9 @@
 
 - **工作区**：`/Users/maverick/mi_remote_control/.worktrees/plan-2026-12-08-01-multi-remote-3d-assets`
 - **分支**：`plan/2026-12-08-01-multi-remote-3d-assets`（基线 `7c0c2af`）
-- **偏差与任务外发现**：暂无
-- **界面自查记录**：待 T08 CI `--snapshot` 完成后逐屏核对填写
+- **偏差与任务外发现**：
+  - [小偏差] T08 全屏 3D 叠层宿主实际位于 `SettingsWindow.swift`（`SettingsContainerViewController`）而非 `RootView.swift`（该文件为旧名/不存在），已直接挂在 `SettingsWindow.swift` 全窗体 `ZStack` 上，完整覆盖侧栏与内容区。
+  - [任务外发现/顺手修复] T03 期间在 CI `package-test.sh` 中暴露出既有的 `SelfTest.swift` `T07` 并发测试数据竞争（`DispatchQueue.concurrentPerform` 并发写 `secureChanges` 数组及绕过串行队列注入 `MappingEngine`），并在 `AppModel.swift` 发现定时器捕获风险；已使用 `NSLock` 与 `[weak self]` + `deinit` 修复并在 `47874866865` / `47886332711` / `47889834080` 连续通过。
+- **界面自查记录**：
+  - 首轮核对（Run `47886332711`）：检查 `remote-3d-rc003-dpad-light.png`、`remote-2d-gy3le-light.png`、`remote-3d-g9n9n-side-dark.png`、`remote-fs3d-rc003-dark.png`、`onb-3-light.png`、`general-light.png`。发现两处细节差异：(1) `G9N9N` 侧视 3D 顶右卡片在 `154mm` 标注平面下贴边裁切且雪白机身略过曝；(2) 内嵌浅色 3D 共面贴图缺少三线性/各向异性过滤导致小号中文略发虚。
+  - 修复与复验（提交 `1c1d72c`，Run `47889834080`）：按 `expectedSheetHeightMm` 拉远 `.side` 相机距离（`1.14x`，`theta = 0.76`）并压缩 15 键卡高至 `34`、下调棚拍灯光至均衡曝光、标注贴图提升至 `3x` + 三线性 + `8x` 各向异性过滤并关闭透明画布次像素平滑。复查 `remote-3d-g9n9n-side-dark.png`、`remote-3d-rc003-dpad-light.png`、`remote-fs3d-rc003-dark.png`、`remote-2d-gy3le-light.png`、`mapping-narrow-light.png`：15 张侧视卡片完整无裁切、白色方向环轮廓清晰、浅色 3D 共面文字锐利、小米方向环双材质蓝光亮起且丝印清晰、零 Emoji、零手动切型号下拉、零电池化学文案。剩余差异：无（宽窄窗体壳/窄态 2 列矩阵/零跳动 4 槽检视器/4 浮层动效按规划延后至子项目 #5）。
