@@ -157,33 +157,33 @@
   - `TapEngine.classifyRelayEvent(keycode:userData:suspended:model:)`、`TapEngine.setActiveModel(_:)`
   - `IOHIDOnlyFilter.allowedKeys(mode:suspended:model:) -> Set<RemoteKey>`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`hid` 套件）新增测试：
   1. 「G9N9N 在 Secure Input 四态下的双页映射与 IOHID 分流完全正确」：校验 `.relay`/`.secureInputBase`/`.secureInputCaptured`/`.secureInputPaused` 的 64 位 `pairs` 与 `IOHIDOnlyFilter.allowedKeys`。
   2. 「Google 遥控器双页中转反查与自定义 usage 覆盖」：`TapEngine.classifyRelayEvent` 在 `.gy3le` 下 `113 -> .mute`, `106 -> .playPause`，在 `.rc003` 下 `113 -> .menu`, `106 -> .tv`；`HIDEngine.translate` 在 `overrides: ["star": "0x0C:0x0196", "bad": "invalid"]` 下精确翻译 `0x0C:0x0196 -> .star` 与 `0x0C:0x0042 -> .up` 并忽略非法覆盖。
   3. 「跨遥控器切换时完整卸载旧设备 hidutil 快照并安装新设备规则」：通过可注入 `hidutil` 执行器验证从 `0x2717:0x32B8`（持有 `savedForeign`）切至 `0x18D1:0x9450` 时先对旧设备写回 `savedForeign` 并清快照，再对新设备读取快照并写 Google 64 位表；模拟休眠断连后退出仍精准卸载 `0x18D1:0x9450`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   推送触发 `xcode-27` CI `--self-test hid`，确认目标断言明确失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. `HIDEngine.swift`：改用 `IOHIDManagerSetDeviceMatchingMultiple`，在 `handleDeviceMatched` 读取 VID/PID/ProductName 并过 `RemoteRegistry.acceptsHIDDevice`，在 `handleInputValue` 同时受理 `0x07` 与 `0x0C` 并走 `translate(usagePage:usage:model:overrides:)`。
   2. `KeyRemapper.swift`：全部映射对升级为 64 位 `UInt64`；`nativeInSecureInput` 增加 `.mute`；`pairs(for:model:)`、`mappingSatisfied(_:mode:model:)`、`keycodeMap(for:)` 支持五态型号；引入内部可注入 `hidutilRunner`（生产默认 `/usr/bin/hidutil`）与 `installedMatching` 追踪，实现跨设备切换先卸载旧设备快照再装新设备映射。
   3. `TapEngine` 与 `IOHIDOnlyFilter`：`PressState` 增加 `model: RemoteModel`、`applyModeTransition` 同步推 `(mode, suspended, model)` 给 `IOHIDOnlyFilter.updateRouting`。
   4. `AppServices.swift`：接入 `hid.onDeviceDetected`、`applyConfig` 热更新 `remoteUsageOverrides`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   本地快检，推送确认 `xcode-27` CI `--self-test hid` 全绿（含既有小米回归零失败）。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T03): support dual-page 0x07+0x0C HID remapping, cross-device switch cleanup, and multi-model Secure Input"`
 
-红转绿记录：[执行时填写]
+红转绿记录：T03 双页 HID 与跨设备切换分流 | `xcode-27` Run `47873801061` (`2ee8487`) 3 条 `FAIL [hid]`（同时顺带根治 `SelfTest` `T07` 并发压测竞态） | `23e954b` (`xcode-27` Run `47874866865` `test` 全绿)
 
 ---
 
