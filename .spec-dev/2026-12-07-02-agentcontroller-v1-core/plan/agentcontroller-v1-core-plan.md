@@ -558,3 +558,10 @@
 
 ## 执行记录
 
+- **隔离工作区**：`/Users/maverick/mi_remote_control/.worktrees/plan-agentcontroller-v1-core`
+- **特性分支**：`plan/2026-12-07-02-agentcontroller-v1-core`（起点提交：`42a1f0c`）
+- **用户预先决定**：GitHub 解除上游 Fork 关联采用方案 A（创建独立仓库 `FlameMida/AgentController` 并切换 `origin`）；收尾回归/验收/交付按计划头部「做完再问」。
+- **偏差记录**：无
+- **任务外发现**：无
+
+
