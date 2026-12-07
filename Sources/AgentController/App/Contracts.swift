@@ -218,7 +218,7 @@ struct VoiceTriggerRule: Codable, Equatable {
 }
 
 struct MappingConfig: Codable {
-    static let currentVersion = 9   // v9 = 电源键默认短按鼠标模式、长按显示器睡眠
+    static let currentVersion = 10  // v10 = Google 遥控器扩展键默认槽位补齐（仅填空位，不覆盖用户绑定）
     struct Settings: Codable {
         var holdMs: Int = 350
         /// 双击判定窗口。默认配置存在双击绑定（如 Zoom 预设 TV 双击=摄像头），故必须 >0；

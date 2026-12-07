@@ -84,6 +84,7 @@ struct ProfilePage: View {
         .sheet(isPresented: $showPresets) { PresetLibrarySheet() }
         .sheet(item: $detailProfile) { selected in
             MappingDetailView(config: model.config, profile: selected.id,
+                              model: model.displayRemoteModel,
                               onEdit: {
                                   detailProfile = nil
                                   model.currentProfile = selected.id

@@ -31,6 +31,11 @@ final class MouseMode: @unchecked Sendable {
         return baseSpeed + (maxSpeed - baseSpeed) * (t / rampSeconds)
     }
 
+    /// 鼠标模式右键触发键判据（纯函数，供自测与 handle 共用）。
+    static func isRightClickKey(_ key: RemoteKey) -> Bool {
+        key == .menu || key == .youtube
+    }
+
     /// 方向集合 → 位移向量（CG 全局坐标系：y 向下增大）。多方向同按=对角线。
     static func delta(dirs: Set<RemoteKey>, speed: Double) -> (dx: Double, dy: Double) {
         var dx = 0.0, dy = 0.0
@@ -94,7 +99,7 @@ final class MouseMode: @unchecked Sendable {
             case .ok:
                 if isDown { click(.left) }
                 consumed = true
-            case .menu:
+            case .menu, .youtube:
                 if isDown { click(.right) }
                 consumed = true
             case .back:

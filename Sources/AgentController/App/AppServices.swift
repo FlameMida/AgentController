@@ -260,7 +260,37 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
         }
         cfg.version = 9
     }
+    if cfg.version < 10 {
+        // v10：为 Google 遥控器扩展键补齐默认映射（仅填空位，绝不覆盖用户已有自定义绑定）。
+        var g = cfg.profiles["global"] ?? [:]
+        for (key, defBinding) in googleExtensionDefaultBindings() {
+            var existing = g[key] ?? KeyBinding()
+            SlotResolver.mergeInto(defBinding, dst: &existing, force: false)
+            g[key] = existing
+        }
+        cfg.profiles["global"] = g
+        cfg.version = 10
+    }
     return cfg
+}
+
+/// Google 遥控器（G9N9N / GY3LE）扩展键默认全局映射（defaultConfig 与 v9 -> v10 迁移共用）。
+func googleExtensionDefaultBindings() -> [String: KeyBinding] {
+    [
+        "inputSource": KeyBinding(tap: .layerToggle(2),
+                                  hold: .overlay("app_wheel"),
+                                  layers: ["1": .system("app_expose")]),
+        "star":        KeyBinding(tap: .layerToggle(2),
+                                  hold: .overlay("app_wheel"),
+                                  layers: ["1": .system("app_expose")]),
+        "youtube":     KeyBinding(tap: .overlay("window_picker"),
+                                  hold: .overlay("system_menu"),
+                                  layers: ["1": .system("next_app")]),
+        "netflix":     KeyBinding(tap: .focusInput,
+                                  hold: .system("app_mru_back")),
+        "mute":        KeyBinding(tap: .system("mute")),
+        "playPause":   KeyBinding(tap: .system("play_pause")),
+    ]
 }
 
 /// v4：按键心智模型 v2（DESIGN §3.1b）。系统导航键（Home/菜单/TV）的 base 槽位
@@ -361,6 +391,9 @@ func defaultConfig() -> MappingConfig {
         "volDown": KeyBinding(tap: .system("volume_down")),
         "voice":   KeyBinding(tap: .voice),
     ]
+    for (k, b) in googleExtensionDefaultBindings() {
+        cfg.profiles["global"]?[k] = b
+    }
     // 内置预设并入默认配置：App 控制模式绑定(层2)/多agent跳转 进 global，媒体/会议进 per-app overlay。
     // 不覆盖上面已设的槽位（apply 默认 force=false）。
     for p in Presets.all { Presets.apply(p, to: &cfg) }

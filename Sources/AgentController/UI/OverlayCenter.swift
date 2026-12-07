@@ -139,6 +139,20 @@ enum WindowPickerFlow {
     static func nextAfterMenu(currentAppOnly: Bool) -> Bool? {
         currentAppOnly ? nil : true
     }
+
+    static func handlesScopeSwitch(_ key: RemoteKey) -> Bool {
+        key == .menu || key == .youtube
+    }
+}
+
+enum AppWheelFlow {
+    static func isConfirmKey(_ key: RemoteKey) -> Bool {
+        key == .ok || key == .tv || key == .inputSource || key == .star
+    }
+
+    static func isCancelKey(_ key: RemoteKey) -> Bool {
+        key == .back || key == .home || key == .menu || key == .youtube
+    }
 }
 
 // MARK: - 浮层中心
@@ -237,7 +251,7 @@ final class OverlayCenter {
         }
         if kind != .appWheel { restartOverlayIdleTimer() }
         installEscMonitor()
-        showHintBar(HintBarCatalog.hints(for: kind))
+        showHintBar(HintBarCatalog.hints(for: kind, model: model?.displayRemoteModel ?? .rc003))
         // 捕获遥控键：浮层期间事件不走动作分发（引擎 mainDispatch 保证主线程回调）。
         engine?.setOverlayCapture { [weak self] event in
             MainActor.assumeIsolated { self?.handleKey(event) }
@@ -302,8 +316,9 @@ final class OverlayCenter {
         case .systemMenu:   handleMenuKey(event.key)
         case .appWheel:     handleWheelKey(event.key)
         case .tutorial:
-            // 再按 Home / 返回 / OK 关闭；其余键吞掉（教程页不该有副作用）。
-            if event.key == .home || event.key == .back || event.key == .ok { close() }
+            // 再按 Home / 返回 / OK / 菜单 / YouTube 关闭；其余键吞掉（教程页不该有副作用）。
+            if event.key == .home || event.key == .back || event.key == .ok
+                || event.key == .menu || event.key == .youtube { close() }
         }
     }
 
@@ -354,8 +369,8 @@ final class OverlayCenter {
         case .right:
             pickerStep(1)
             startRepeat(key) { [weak self] in self?.pickerStep(1) }
-        case .menu:
-            // 菜单键固定三段：第一下已打开“全局跨桌面”；
+        case .menu, .youtube:
+            // 菜单/YouTube 键固定三段：第一下已打开“全局跨桌面”；
             // 第二下切“当前 App”；第三下关闭。
             guard let next = WindowPickerFlow.nextAfterMenu(currentAppOnly: pickerCurrentAppOnly) else {
                 close()
@@ -404,7 +419,7 @@ final class OverlayCenter {
                 // 先关浮层再执行：目标动作（如聚焦输入框）需要落在真实前台 App 上。
                 runner.run(item.action)
             }
-        case .back, .menu, .home:
+        case .back, .menu, .youtube, .home:
             close()
         default:
             break
@@ -451,11 +466,11 @@ final class OverlayCenter {
             guard !wheelApps.isEmpty else { return }
             wheelIndex = (wheelIndex + 1) % wheelApps.count
             sync()
-        case .ok, .tv:
+        case let k where AppWheelFlow.isConfirmKey(k):
             let target = wheelApps.indices.contains(wheelIndex) ? wheelApps[wheelIndex] : nil
             close()
             if let target { WindowSwitcher.activateApplication(target) }
-        case .back, .home, .menu:
+        case let k where AppWheelFlow.isCancelKey(k):
             close()
         default:
             break
@@ -618,7 +633,8 @@ final class OverlayCenter {
         let profile = frontApp?.bundleIdentifier ?? "global"
         if layer != 0 {
             if HintBarCatalog.visible(overlayActive: false, layer: layer) {
-                showHintBar(HintBarCatalog.hints(forLayer: layer, config: model.config, profile: profile))
+                showHintBar(HintBarCatalog.hints(forLayer: layer, config: model.config,
+                                                 profile: profile, model: model.displayRemoteModel))
             } else {
                 hideHintBar()
             }
@@ -632,7 +648,8 @@ final class OverlayCenter {
                 connected: model.connected,
                 suspended: model.remoteSuspended,
                 config: model.config,
-                profile: profile
+                profile: profile,
+                model: model.displayRemoteModel
             )
             showHintBar(items)
         } else {
@@ -707,12 +724,20 @@ enum HintBarCatalog {
         let text: String
     }
 
-    /// 浮层键表（与各浮层 handleKey 路由保持一致）。
-    static func hints(for kind: OverlayCenter.Kind) -> [Hint] {
+    /// 浮层键表（与各浮层 handleKey 路由保持一致，按活跃遥控器型号显示对应功能键）。
+    static func hints(for kind: OverlayCenter.Kind, model: RemoteModel = .rc003) -> [Hint] {
+        let scopeKey: RemoteKey = model.isGoogleFamily ? .youtube : .menu
+        let modeKey: RemoteKey = {
+            switch model {
+            case .g9n9n: return .inputSource
+            case .gy3le: return .star
+            default:     return .tv
+            }
+        }()
         switch kind {
         case .windowPicker:
             return [Hint(keys: [.left, .right], text: "选窗（按住加速）"),
-                    Hint(keys: [.menu], text: "全局 → 当前 → 关闭"),
+                    Hint(keys: [scopeKey], text: "全局 → 当前 → 关闭"),
                     Hint(keys: [.ok], text: "前往"),
                     Hint(keys: [.back], text: "关闭")]
         case .systemMenu:
@@ -721,7 +746,7 @@ enum HintBarCatalog {
                     Hint(keys: [.back], text: "关闭")]
         case .appWheel:
             return [Hint(keys: [.up, .down, .left, .right], text: "选 App"),
-                    Hint(keys: [.ok, .tv], text: "切换"),
+                    Hint(keys: [.ok, modeKey], text: "切换"),
                     Hint(keys: [.back], text: "取消")]
         case .tutorial:
             return [Hint(keys: [.home, .back, .ok], text: "关闭教程")]
@@ -734,8 +759,13 @@ enum HintBarCatalog {
     }
 
     /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示），数据与 HUD 同源。
-    static func hints(forLayer layer: Int, config: MappingConfig, profile: String) -> [Hint] {
-        let order: [RemoteKey] = [.ok, .back, .up, .down, .left, .right, .volUp, .volDown, .menu, .home]
+    static func hints(forLayer layer: Int, config: MappingConfig, profile: String, model: RemoteModel = .rc003) -> [Hint] {
+        let supported = Set(model.supportedKeys)
+        let candidateOrder: [RemoteKey] = [
+            .ok, .back, .up, .down, .left, .right, .volUp, .volDown,
+            .menu, .youtube, .netflix, .home, .mute, .playPause, .power,
+        ]
+        let order = candidateOrder.filter { supported.contains($0) }
         var result: [Hint] = []
         for key in order {
             guard result.count < 5,
@@ -745,7 +775,8 @@ enum HintBarCatalog {
             result.append(Hint(keys: [key], text: ActionSummary.describe(action)))
         }
         if layer == 2 {
-            result.append(Hint(keys: [.tv], text: "退出"))
+            let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
+            result.append(Hint(keys: [exitKey], text: "退出"))
         } else {
             result.append(Hint(keys: [], text: layer == 1 ? "松开 OK 退出" : "再触发一次退出"))
         }
@@ -762,7 +793,14 @@ struct KeyCapView: View {
         .back: "arrow.backward.to.line", .home: "house", .menu: "line.3.horizontal",
         .tv: "tv", .power: "power", .voice: "mic",
         .volUp: "plus", .volDown: "minus",
+        .mute: "speaker.slash", .playPause: "playpause",
+        .inputSource: "rectangle.portrait.and.arrow.right",
+        .youtube: "play.rectangle", .netflix: "film", .star: "star",
     ]
+
+    static func symbolName(for key: RemoteKey) -> String? {
+        symbols[key]
+    }
 
     var body: some View {
         Group {

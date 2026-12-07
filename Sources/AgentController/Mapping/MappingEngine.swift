@@ -108,8 +108,9 @@ final class MappingEngine: @unchecked Sendable {
 
     // MARK: - 全局逃生键（P2：模式迷路兜底）
 
-    /// 长按菜单键 1.5s = 逃生：清所有层、退出 App 控制模式、关闭所有浮层，回基础层。
-    /// 硬编码、独立于配置——迷路的用户不需要记得自己配过什么。
+    /// 长按逃生键 1.5s = 逃生：清所有层、退出 App 控制模式、关闭所有浮层，回基础层。
+    /// 硬编码、独立于配置——迷路的用户不需要记得自己配过什么。小米用 menu，Google 用 youtube。
+    static let escapeHatchKeys: Set<RemoteKey> = [.menu, .youtube]
     private static let escapeHoldMs = 1500
     /// 逃生定时器令牌：菜单键任何按下/松开都自增，作废在途回调（同 KeyState.seq 机制）。
     private var escapeSeq = 0
@@ -346,15 +347,16 @@ final class MappingEngine: @unchecked Sendable {
         if lockedLayer != 0 { restartLockedLayerIdleTimer() }
         // 全局逃生键跟踪必须在浮层捕获分支【之前】：仅在按下瞬间已处于非基础态
         //（锁定层 / 瞬时层 / 浮层捕获 / 鼠标模式）时启动 1.5s 逃生定时器，避免基础态
-        // 长按菜单弹出的系统功能菜单在按住满 1.5s 时被误关。
-        if event.key == .menu {
+        // 长按菜单/YouTube 弹出的系统功能菜单在按住满 1.5s 时被误关。
+        if Self.escapeHatchKeys.contains(event.key) {
             escapeSeq &+= 1
             if event.isDown {
                 let inNonBaseState = lockedLayer != 0 || momentaryLayer != nil
                     || overlayHandler != nil || isMouseActive()
                 if inNonBaseState {
                     let token = escapeSeq
-                    scheduleAfter(Self.escapeHoldMs) { [weak self] in self?.onEscapeTimer(token) }
+                    let triggerKey = event.key
+                    scheduleAfter(Self.escapeHoldMs) { [weak self] in self?.onEscapeTimer(token, key: triggerKey) }
                 }
             }
         }
@@ -426,33 +428,33 @@ final class MappingEngine: @unchecked Sendable {
         }
     }
 
-    private func onEscapeTimer(_ token: Int) {
-        guard escapeSeq == token else { return }   // 菜单键已松开/重按，逃生作废
-        fireEscapeHatch()
+    private func onEscapeTimer(_ token: Int, key: RemoteKey) {
+        guard escapeSeq == token else { return }   // 逃生键已松开/重按，逃生作废
+        fireEscapeHatch(key: key)
     }
 
-    /// 逃生动作本体：清捕获态 → 清锁定/瞬时层 → 消费掉菜单键本次按压（松开不再产出）
+    /// 逃生动作本体：清捕获态 → 清锁定/瞬时层 → 消费掉触发逃生键本次按压（松开不再产出）
     /// → 强制通知 layerChanged(0)（层本就是 0 时 recomputeLayer 去重不发，这里补发，
     /// UI 依此关 HUD/角标）→ 主线程通知 UI 侧关闭所有浮层。
-    private func fireEscapeHatch() {
+    private func fireEscapeHatch(key: RemoteKey) {
         overlayHandler = nil
         deactivateMouse()   // 迷路兜底：鼠标模式一并退出
         lockedLayer = 0
         invalidateLockedLayerIdleTimer()
         momentaryLayer = nil
         momentaryOwner = nil
-        if var st = states[.menu] {
+        if var st = states[key] {
             st.seq &+= 1
             st.phase = .consumed
             st.holdFired = false
             st.suppressTap = false
-            states[.menu] = st
+            states[key] = st
         }
         let notified = lastNotifiedLayer
         recomputeLayer()
         if notified == 0 { delegate?.layerChanged(0) }
         publishTapRoute()   // recomputeLayer 层未变时不发布，这里兜底刷新 uiCapture
-        log("ESCAPE 长按菜单 \(Self.escapeHoldMs)ms → 回全局层/关浮层")
+        log("ESCAPE 长按 \(key.rawValue) \(Self.escapeHoldMs)ms → 回全局层/关浮层")
         if let hook = onEscapeHatch { mainDispatch { hook() } }
     }
 

@@ -92,13 +92,14 @@ enum SecureInputTips {
         return parts.joined(separator: " · ")
     }
 
-    /// 安全输入基础态下的屏底非抢焦提示条：原生键说明 + 功能键动作/宏摘要 + TV 控制层入口。
+    /// 安全输入基础态下的屏底非抢焦提示条：原生键说明 + 功能键动作/宏摘要 + App 控制层入口（按活跃型号动态适配）。
     static func hintBarItems(
         secureInput: Bool,
         connected: Bool,
         suspended: Bool,
         config: MappingConfig,
-        profile: String
+        profile: String,
+        model: RemoteModel = .rc003
     ) -> [HintBarCatalog.Hint] {
         guard secureInput, connected, !suspended else { return [] }
         var items: [HintBarCatalog.Hint] = [
@@ -106,7 +107,9 @@ enum SecureInputTips {
             HintBarCatalog.Hint(keys: [.back], text: "删除"),
         ]
         // 优先展示绑了宏的功能键，再补其他常用功能键，总数保持简洁不拥挤
-        let funcKeys: [RemoteKey] = [.menu, .home, .power]
+        let funcKeys: [RemoteKey] = model.isGoogleFamily
+            ? [.youtube, .netflix, .home, .power]
+            : [.menu, .home, .power]
         var macroHints: [HintBarCatalog.Hint] = []
         var otherHints: [HintBarCatalog.Hint] = []
         for key in funcKeys {
@@ -120,7 +123,14 @@ enum SecureInputTips {
             }
         }
         items.append(contentsOf: (macroHints + otherHints).prefix(2))
-        items.append(HintBarCatalog.Hint(keys: [.tv], text: "TV 层（支持方向宏）"))
+        switch model {
+        case .g9n9n:
+            items.append(HintBarCatalog.Hint(keys: [.inputSource], text: "App 控制层（支持方向宏）"))
+        case .gy3le:
+            items.append(HintBarCatalog.Hint(keys: [.star], text: "App 控制层（支持方向宏）"))
+        default:
+            items.append(HintBarCatalog.Hint(keys: [.tv], text: "TV 层（支持方向宏）"))
+        }
         return items
     }
 

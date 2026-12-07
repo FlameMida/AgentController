@@ -796,8 +796,8 @@ enum SelfTest {
 
         // ===== T05: v9 电源键默认映射与旧配置平滑迁移 =====
         do {
-            expect(MappingConfig.currentVersion == 9,
-                   "MappingConfig.currentVersion 升级至 9",
+            expect(MappingConfig.currentVersion >= 9,
+                   "MappingConfig.currentVersion 已达 v9 及以上",
                    "actual=\(MappingConfig.currentVersion)")
             let defPower = defaultConfig().profiles["global"]?["power"]
             expect(defPower?.tap == .mouseMode && defPower?.hold == .system("display_sleep"),
@@ -809,10 +809,10 @@ enum SelfTest {
             v8a.version = 8
             v8a.profiles["global"] = ["power": KeyBinding(tap: .system("display_sleep"), hold: .mouseMode)]
             let mA = migrateConfigIfNeeded(v8a)
-            expect(mA.version == 9
+            expect(mA.version == MappingConfig.currentVersion
                    && mA.profiles["global"]?["power"]?.tap == .mouseMode
                    && mA.profiles["global"]?["power"]?.hold == .system("display_sleep"),
-                   "v8 默认电源键(display_sleep/mouseMode)平滑迁移至 v9",
+                   "v8 默认电源键(display_sleep/mouseMode)平滑迁移至当前版本",
                    "v=\(mA.version) power=\(String(describing: mA.profiles["global"]?["power"]))")
 
             // 迁移 A2：旧默认（tap=display_sleep, hold=nil）
@@ -820,10 +820,10 @@ enum SelfTest {
             v8a2.version = 8
             v8a2.profiles["global"] = ["power": KeyBinding(tap: .system("display_sleep"), hold: nil)]
             let mA2 = migrateConfigIfNeeded(v8a2)
-            expect(mA2.version == 9
+            expect(mA2.version == MappingConfig.currentVersion
                    && mA2.profiles["global"]?["power"]?.tap == .mouseMode
                    && mA2.profiles["global"]?["power"]?.hold == .system("display_sleep"),
-                   "v8 默认电源键(display_sleep/nil)平滑迁移至 v9",
+                   "v8 默认电源键(display_sleep/nil)平滑迁移至当前版本",
                    "v=\(mA2.version) power=\(String(describing: mA2.profiles["global"]?["power"]))")
 
             // 迁移 B：用户自定义电源键保留不动
@@ -832,10 +832,10 @@ enum SelfTest {
             v8b.profiles["global"] = ["power": KeyBinding(tap: .openApp("com.mitchellh.ghostty"),
                                                           hold: .system("lock_screen"))]
             let mB = migrateConfigIfNeeded(v8b)
-            expect(mB.version == 9
+            expect(mB.version == MappingConfig.currentVersion
                    && mB.profiles["global"]?["power"]?.tap == .openApp("com.mitchellh.ghostty")
                    && mB.profiles["global"]?["power"]?.hold == .system("lock_screen"),
-                   "v8 用户自定义电源键迁移至 v9 时原样保留",
+                   "v8 用户自定义电源键迁移至当前版本时原样保留",
                    "v=\(mB.version) power=\(String(describing: mB.profiles["global"]?["power"]))")
         }
 
@@ -1011,6 +1011,42 @@ enum SelfTest {
             } else {
                 expect(false, "Settings 编解码往返完整保留 remoteUsageOverrides 与 micExtendKeepAlive")
             }
+        }
+
+        // ===== Subproject #2 T04: MappingConfig v10 Google 默认键位与 v9 -> v10 无损迁移 =====
+        do {
+            var v9 = MappingConfig()
+            v9.version = 9
+            v9.profiles["global"] = [
+                "inputSource": KeyBinding(tap: .openApp("com.apple.Safari")),
+            ]
+            let migrated = migrateConfigIfNeeded(v9)
+            let g = migrated.profiles["global"] ?? [:]
+            let migratedOK = MappingConfig.currentVersion == 10
+                && migrated.version == 10
+                && g["inputSource"]?.tap == .openApp("com.apple.Safari")
+                && g["inputSource"]?.hold == .overlay("app_wheel")
+                && g["inputSource"]?.layers?["1"] == .system("app_expose")
+                && g["star"]?.tap == .layerToggle(2)
+                && g["star"]?.hold == .overlay("app_wheel")
+                && g["star"]?.layers?["1"] == .system("app_expose")
+                && g["youtube"]?.tap == .overlay("window_picker")
+                && g["youtube"]?.hold == .overlay("system_menu")
+                && g["youtube"]?.layers?["1"] == .system("next_app")
+                && g["netflix"]?.tap == .focusInput
+                && g["netflix"]?.hold == .system("app_mru_back")
+                && g["mute"]?.tap == .system("mute")
+                && g["playPause"]?.tap == .system("play_pause")
+            let defG = defaultConfig().profiles["global"] ?? [:]
+            let defaultOK = defG["inputSource"]?.tap == .layerToggle(2)
+                && defG["star"]?.tap == .layerToggle(2)
+                && defG["youtube"]?.tap == .overlay("window_picker")
+                && defG["netflix"]?.tap == .focusInput
+                && defG["mute"]?.tap == .system("mute")
+                && defG["playPause"]?.tap == .system("play_pause")
+            expect(migratedOK && defaultOK,
+                   "v9 至 v10 平滑迁移保留自定义绑定并补齐 Google 扩展键默认槽位",
+                   "cur=\(MappingConfig.currentVersion) migV=\(migrated.version) inputTap=\(String(describing: g["inputSource"]?.tap)) yt=\(String(describing: g["youtube"]?.tap))")
         }
     }
 
@@ -1424,6 +1460,67 @@ enum SelfTest {
                        "基础态按住返回键每 75ms 连续退格并在松手/暂停/切层时立即停止",
                        "at580=\(countAt580) stoppedUp=\(stoppedAfterUp) suspend=\(stoppedOnSuspend) layer=\(stoppedOnLayerSwitch) delAll=\(deleteAllSingle)")
             }
+
+            // ===== Subproject #2 T04: 非基础态长按 youtube 1.5 秒触发逃生，基础态不误触发 =====
+            do {
+                final class YTClock {
+                    private var now = 0
+                    private var pending: [(at: Int, work: () -> Void)] = []
+                    func schedule(_ ms: Int, _ work: @escaping () -> Void) { pending.append((now + ms, work)) }
+                    func advance(_ ms: Int) {
+                        let target = now + ms
+                        while true {
+                            guard let idx = pending.indices.filter({ pending[$0].at <= target })
+                                .min(by: { pending[$0].at < pending[$1].at }) else { break }
+                            let item = pending.remove(at: idx)
+                            now = item.at
+                            item.work()
+                        }
+                        now = target
+                    }
+                }
+                final class YTRunner: ActionRunning {
+                    var actions: [Action] = []
+                    func run(_ action: Action) { actions.append(action) }
+                }
+                let clock = YTClock()
+                let runner = YTRunner()
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 350
+                cfg.settings.doubleMs = 0
+                cfg.profiles["global"] = [
+                    "inputSource": KeyBinding(tap: .layerToggle(2)),
+                    "youtube": KeyBinding(tap: .overlay("window_picker"), hold: .overlay("system_menu")),
+                ]
+                var escapedCount = 0
+                let engine = MappingEngine(
+                    config: cfg, runner: runner, delegate: nil,
+                    dispatch: { $0() }, scheduleAfter: { ms, w in clock.schedule(ms, w) },
+                    mainDispatch: { $0() },
+                    isMouseActive: { false }, handleMouseKey: { _, _ in false }, deactivateMouse: {}
+                )
+                engine.onEscapeHatch = { escapedCount += 1 }
+
+                // 层 0（基础态）长按 youtube 1500ms：触发 system_menu，不触发逃生
+                engine.handle(ButtonEvent(key: .youtube, isDown: true, timeNs: 0))
+                clock.advance(1600)
+                engine.handle(ButtonEvent(key: .youtube, isDown: false, timeNs: 1600))
+                let baseHoldOnly = escapedCount == 0 && runner.actions == [.overlay("system_menu")]
+
+                // 切入层 2（非基础态）长按 youtube 1500ms：清零层并触发逃生
+                runner.actions.removeAll()
+                engine.handle(ButtonEvent(key: .inputSource, isDown: true, timeNs: 1700))
+                engine.handle(ButtonEvent(key: .inputSource, isDown: false, timeNs: 1710))
+                let enteredLayer2 = engine.tapRoute.effectiveLayer == 2
+                engine.handle(ButtonEvent(key: .youtube, isDown: true, timeNs: 1800))
+                clock.advance(1500)
+                engine.handle(ButtonEvent(key: .youtube, isDown: false, timeNs: 3300))
+                let escapedFromLayer2 = enteredLayer2 && escapedCount == 1 && engine.tapRoute.effectiveLayer == 0
+
+                expect(MappingEngine.escapeHatchKeys == [.menu, .youtube] && baseHoldOnly && escapedFromLayer2,
+                       "v9 至 v10 平滑迁移保留自定义绑定且非基础态长按 youtube 1.5 秒触发逃生",
+                       "keys=\(MappingEngine.escapeHatchKeys) base=\(baseHoldOnly) escaped=\(escapedCount) layer=\(engine.tapRoute.effectiveLayer)")
+            }
         }
     }
 
@@ -1689,6 +1786,14 @@ enum SelfTest {
                    && preExhaustedVisited == 0 && preResult == nil,
                    "FocusInput 前置 AX IPC 耗尽 400ms 总预算后零遍历安全中止",
                    "visited=\(preExhaustedVisited)")
+        }
+
+        // ===== Subproject #2 T04: MouseMode 右键支持 Google youtube 键 =====
+        do {
+            expect(MouseMode.isRightClickKey(.menu)
+                   && MouseMode.isRightClickKey(.youtube)
+                   && !MouseMode.isRightClickKey(.ok),
+                   "MouseMode 右键同时响应 menu 与 Google youtube 键")
         }
     }
 
@@ -2771,6 +2876,45 @@ enum SelfTest {
                    && persistedStillG9 == RemoteModel.g9n9n.rawValue,
                    "AppModel 休眠型号 UserDefaults 持久化且不因未知设备覆盖最近已知型号",
                    "init=\(initialDisplay) persisted=\(String(describing: persistedG9)) sleep=\(afterSleep) gen=\(whileGeneric)")
+        }
+
+        // ===== Subproject #2 T04: Google 扩展键在窗口选择器、App 轮盘、映射速查与提示条闭环生效 =====
+        do {
+            let pickerOK = WindowPickerFlow.handlesScopeSwitch(.menu)
+                && WindowPickerFlow.handlesScopeSwitch(.youtube)
+            let wheelOK = AppWheelFlow.isConfirmKey(.ok)
+                && AppWheelFlow.isConfirmKey(.tv)
+                && AppWheelFlow.isConfirmKey(.inputSource)
+                && AppWheelFlow.isConfirmKey(.star)
+                && AppWheelFlow.isCancelKey(.back)
+                && AppWheelFlow.isCancelKey(.youtube)
+            let detailKeysOK = MappingDetailView.displayKeys(for: .g9n9n).count == 15
+                && MappingDetailView.displayKeys(for: .gy3le).count == 15
+                && MappingDetailView.displayKeys(for: .rc003).count == 13
+            let g9PickerHints = HintBarCatalog.hints(for: .windowPicker, model: .g9n9n)
+            let g9WheelHints = HintBarCatalog.hints(for: .appWheel, model: .g9n9n)
+            let gyWheelHints = HintBarCatalog.hints(for: .appWheel, model: .gy3le)
+            let g9L2Hints = HintBarCatalog.hints(forLayer: 2, config: defaultConfig(), profile: "global", model: .g9n9n)
+            let hintOK = g9PickerHints.contains { $0.keys.contains(.youtube) }
+                && g9WheelHints.contains { $0.keys.contains(.inputSource) }
+                && gyWheelHints.contains { $0.keys.contains(.star) }
+                && g9L2Hints.contains { $0.keys.contains(.inputSource) }
+            let extSymbolsOK = [RemoteKey.mute, .playPause, .inputSource, .youtube, .netflix, .star].allSatisfy {
+                KeyCapView.symbolName(for: $0) != nil
+            }
+            let secG9 = SecureInputTips.hintBarItems(
+                secureInput: true, connected: true, suspended: false,
+                config: defaultConfig(), profile: "global", model: .g9n9n)
+            let secGY = SecureInputTips.hintBarItems(
+                secureInput: true, connected: true, suspended: false,
+                config: defaultConfig(), profile: "global", model: .gy3le)
+            let secOK = secG9.contains { $0.keys.contains(.inputSource) }
+                && !secG9.contains { $0.keys.contains(.tv) }
+                && secGY.contains { $0.keys.contains(.star) }
+
+            expect(pickerOK && wheelOK && detailKeysOK && hintOK && extSymbolsOK && secOK,
+                   "Google 扩展键在窗口选择器、App 轮盘与鼠标模式中闭环生效",
+                   "picker=\(pickerOK) wheel=\(wheelOK) detail=\(detailKeysOK) hint=\(hintOK) sym=\(extSymbolsOK) sec=\(secOK)")
         }
     }
 }

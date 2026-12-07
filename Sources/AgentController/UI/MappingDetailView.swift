@@ -18,13 +18,15 @@ struct MappingDetailView: View {
     let profile: String
     var appName: String? = nil
     var isQuickLook = false
+    var model: RemoteModel = .rc003
     var onEdit: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
 
-    private let keys: [RemoteKey] = [
-        .up, .down, .left, .right, .ok, .back, .home, .menu, .tv,
-        .volUp, .volDown, .voice, .power,
-    ]
+    static func displayKeys(for model: RemoteModel) -> [RemoteKey] {
+        model.supportedKeys
+    }
+
+    private var keys: [RemoteKey] { Self.displayKeys(for: model) }
 
     @Environment(\.dismiss) private var dismiss
 
@@ -232,6 +234,7 @@ final class MappingQuickLookController {
         let profile = bundleID ?? "global"
         let root = MappingDetailView(config: model.config, profile: profile,
                                      appName: appName, isQuickLook: true,
+                                     model: model.displayRemoteModel,
                                      onClose: nil)
         // 与其余浮层同款 HUD：无边框透明面板 + 材质圆角大卡（视觉体系统一）
         let host = NSHostingView(rootView: root
