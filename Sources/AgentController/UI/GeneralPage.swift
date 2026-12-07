@@ -211,18 +211,25 @@ enum FeelDefaults {
     }
 
     static func selfCheck() -> Bool {
-        guard holdMs == MappingConfig.Settings().holdMs, holdMs == 350,
-              doubleMs == MappingConfig.Settings().doubleMs, doubleMs == 250 else { return false }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(holdMs == MappingConfig.Settings().holdMs && holdMs == 350
+                   && doubleMs == MappingConfig.Settings().doubleMs && doubleMs == 250,
+                   "FeelDefaults 默认阈值")
         var s = MappingConfig.Settings()
         s.holdMs = 500
         s.doubleMs = 100
         s.deleteAllOnHold = true
         let h = restoredHold(s)
-        guard h.holdMs == 350, h.doubleMs == 100, h.deleteAllOnHold == true else { return false }
+        ctx.expect(h.holdMs == 350 && h.doubleMs == 100 && h.deleteAllOnHold == true, "FeelDefaults 恢复长按阈值")
         let d = restoredDouble(s)
-        guard d.doubleMs == 250, d.holdMs == 500 else { return false }
+        ctx.expect(d.doubleMs == 250 && d.holdMs == 500, "FeelDefaults 恢复双击阈值")
         var off = MappingConfig.Settings()
         off.doubleMs = 0
-        return restoredDouble(off).doubleMs == 250
+        ctx.expect(restoredDouble(off).doubleMs == 250, "FeelDefaults 关闭态恢复默认双击窗口")
     }
 }

@@ -58,9 +58,14 @@ enum BaseTapNote {
     }
 
     static func selfCheck() -> Bool {
-        var ok = true
-        func check(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[BaseTapNote.selfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        func check(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "BaseTapNote: \(msg)", file: file, line: line)
         }
         for (key, glyph) in [(RemoteKey.up, "↑"), (.down, "↓"), (.left, "←"), (.right, "→")] {
             check(text(key: key, profile: "global", ownTap: nil)
@@ -93,6 +98,5 @@ enum BaseTapNote {
             }
         }
         check(texts.allSatisfy { $0.unicodeScalars.allSatisfy { $0.value < 0x1F000 } }, "no emoji")
-        return ok
     }
 }

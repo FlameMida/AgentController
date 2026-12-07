@@ -28,18 +28,26 @@ enum RemoteModel: Equatable {
     }
 
     static func selfCheck() -> Bool {
-        displayName(reported: "小米蓝牙语音遥控器", vendorID: 0x2717, productID: 0x32B8) == "MI RC 2 Pro"
-            && displayName(reported: nil, vendorID: 0x2717, productID: 0x32B8) == "MI RC 2 Pro"
-            && displayName(reported: "Xiaomi Bluetooth Remote", vendorID: 0x046D, productID: 0xC52B) == "Xiaomi Bluetooth Remote"
-            && displayName(reported: nil, vendorID: 0x046D, productID: 0xC52B) == "MI RC"
-            && displayName(reported: "", vendorID: 0x046D, productID: 0xC52B) == "MI RC"
-            && resolve(connected: true, vendorID: 0x2717, productID: 0x32B8) == .rc2Pro
-            && resolve(connected: false, vendorID: 0x2717, productID: 0x32B8) == .generic
-            && resolve(connected: true, vendorID: 0x2717, productID: 0x1234) == .generic
-            && resolve(connected: true, vendorID: 0x046D, productID: 0x32B8) == .generic
-            && fallbackName(vendorID: 0x2717, productID: 0x32B8) == "MI RC 2 Pro"
-            && fallbackName(vendorID: 0x046D, productID: 0xC52B) == "MI RC"
-            && rc2ProVendorID == RemoteIdentity.defaultVendorID
-            && rc2ProProductID == RemoteIdentity.defaultProductID
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(displayName(reported: "小米蓝牙语音遥控器", vendorID: 0x2717, productID: 0x32B8) == "MI RC 2 Pro"
+                   && displayName(reported: nil, vendorID: 0x2717, productID: 0x32B8) == "MI RC 2 Pro"
+                   && displayName(reported: "Xiaomi Bluetooth Remote", vendorID: 0x046D, productID: 0xC52B) == "Xiaomi Bluetooth Remote"
+                   && displayName(reported: nil, vendorID: 0x046D, productID: 0xC52B) == "MI RC"
+                   && displayName(reported: "", vendorID: 0x046D, productID: 0xC52B) == "MI RC",
+                   "RemoteModel 显示名称解析")
+        ctx.expect(resolve(connected: true, vendorID: 0x2717, productID: 0x32B8) == .rc2Pro
+                   && resolve(connected: false, vendorID: 0x2717, productID: 0x32B8) == .generic
+                   && resolve(connected: true, vendorID: 0x2717, productID: 0x1234) == .generic
+                   && resolve(connected: true, vendorID: 0x046D, productID: 0x32B8) == .generic
+                   && fallbackName(vendorID: 0x2717, productID: 0x32B8) == "MI RC 2 Pro"
+                   && fallbackName(vendorID: 0x046D, productID: 0xC52B) == "MI RC"
+                   && rc2ProVendorID == RemoteIdentity.defaultVendorID
+                   && rc2ProProductID == RemoteIdentity.defaultProductID,
+                   "RemoteModel 型号与默认 VID/PID 判定")
     }
 }

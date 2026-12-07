@@ -2,59 +2,174 @@ name: CI
 
 on:
   push:
-    branches: [master, main, 'feat/**', 'fix/**']
   pull_request:
   workflow_dispatch:
 
 jobs:
-  build-test:
+  test:
     # GitHub 的 macOS 27 镜像标签为 xcode-27（默认 Xcode 27.1 正式版 / macOS 27 SDK）
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      - name: 工具链信息
-        run: swiftc --version && xcodebuild -version && sw_vers
-      - name: 构建
-        run: ./build.sh
-      - name: 自检
-        # FAIL 行转成 ::error 注解：Actions 日志需登录才能看，注解走公开 API 可匿名读，
-        # 便于在无 gh 登录的环境远程诊断 CI 失败。
+      - name: 工具链与脚本语法检查
+        run: |
+          swiftc --version
+          xcodebuild -version
+          sw_vers
+          bash -n scripts/*.sh
+      - name: Debug 构建（含编译错误注解）
+        shell: bash
+        run: |
+          set -o pipefail
+          set +e
+          ./build.sh 2>&1 | tee build-debug.log
+          code=${PIPESTATUS[0]}
+          python3 - <<'PY'
+          import re, pathlib
+          pat = re.compile(r'^([^:\n]+\.swift):(\d+):(\d+): error: (.+)$')
+          for line in pathlib.Path("build-debug.log").read_text(encoding="utf-8", errors="replace").splitlines():
+              m = pat.match(line)
+              if m:
+                  f, ln, col, msg = m.groups()
+                  print(f"::error file={f},line={ln},col={col}::{msg}")
+          PY
+          exit "${code}"
+      - name: 模块化自检与套件过滤校验
+        shell: bash
         run: |
           set +e
           .build/AgentController --self-test 2>&1 | tee selftest.log
           code=${PIPESTATUS[0]}
-          grep '^FAIL' selftest.log | head -10 | while IFS= read -r line; do
-            echo "::error::${line}"
-          done
+          python3 - <<'PY'
+          import re, pathlib
+          pat = re.compile(r'^FAIL \[([^\]]+)\] ([^:]+):(\d+) (.+)$')
+          lines = pathlib.Path("selftest.log").read_text(encoding="utf-8", errors="replace").splitlines()
+          emitted = 0
+          for line in lines:
+              m = pat.match(line)
+              if m:
+                  suite, f, ln, msg = m.groups()
+                  print(f"::error file={f},line={ln}::[{suite}] {msg}")
+                  emitted += 1
+              elif line.startswith("FAIL"):
+                  print(f"::error::{line}")
+                  emitted += 1
+          PY
           if [ "${code}" != "0" ] && ! grep -q '^FAIL' selftest.log; then
             echo "::error::self-test 异常退出 code=${code}，无 FAIL 行（可能是崩溃/信号），尾部输出："
-            tail -5 selftest.log | while IFS= read -r line; do echo "::error::tail: ${line}"; done
+            tail -10 selftest.log | while IFS= read -r line; do echo "::error::tail: ${line}"; done
           fi
-          exit "${code}"
+          if [ "${code}" != "0" ]; then exit "${code}"; fi
+          # 校验 --self-test <suite> 单套件过滤与未知套件退出码 2
+          .build/AgentController --self-test mapping >/dev/null
+          .build/AgentController --self-test nonexistent >/dev/null 2>unknown-suite.err
+          unknown_code=$?
+          if [ "${unknown_code}" != "2" ]; then
+            echo "::error::未知套件应以退出码 2 退出，实得 ${unknown_code}"
+            exit 1
+          fi
+          cat unknown-suite.err
+      - name: Release 构建（含编译错误注解）
         shell: bash
-      - name: 界面快照（隐藏 --snapshot，开发核对用）
-        # 真实 NSWindow 渲染各窗口状态并截图；不影响构建结论
-        continue-on-error: true
-        timeout-minutes: 6
         run: |
-          # runner 默认开启「降低透明度」，系统级材质会画成不透明；尝试关闭（失败不影响）
+          set -o pipefail
+          set +e
+          RELEASE=1 ./build.sh 2>&1 | tee build-release.log
+          code=${PIPESTATUS[0]}
+          python3 - <<'PY'
+          import re, pathlib
+          pat = re.compile(r'^([^:\n]+\.swift):(\d+):(\d+): error: (.+)$')
+          for line in pathlib.Path("build-release.log").read_text(encoding="utf-8", errors="replace").splitlines():
+              m = pat.match(line)
+              if m:
+                  f, ln, col, msg = m.groups()
+                  print(f"::error file={f},line={ln},col={col}::{msg}")
+          PY
+          exit "${code}"
+
+  package-gate:
+    needs: test
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 生成 CI 临时代码签名证书（AgentController Dev）
+        shell: bash
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/ci-signing.keychain-db"
+          KC_PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$KC_PW"
+          CERT_DIR="$RUNNER_TEMP/ci-cert"
+          mkdir -p "$CERT_DIR"
+          openssl req -x509 -newkey rsa:2048 -days 2 -nodes \
+            -keyout "$CERT_DIR/dev.key" -out "$CERT_DIR/dev.crt" \
+            -subj "/CN=AgentController Dev" \
+            -addext "keyUsage=critical,digitalSignature" \
+            -addext "extendedKeyUsage=codeSigning"
+          openssl pkcs12 -export -legacy \
+            -in "$CERT_DIR/dev.crt" -inkey "$CERT_DIR/dev.key" \
+            -out "$CERT_DIR/dev.p12" -passout "pass:$KC_PW"
+          security create-keychain -p "$KC_PW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PW" "$KC"
+          security import "$CERT_DIR/dev.p12" -k "$KC" -P "$KC_PW" -f pkcs12 -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          sudo -n security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain "$CERT_DIR/dev.crt" 2>/dev/null || true
+          rm -rf "$CERT_DIR"
+          echo "AGENTCONTROLLER_SIGNING_KEYCHAIN=$KC" >> "$GITHUB_ENV"
+      - name: 正式打包与 package-lint 门禁
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/package.sh
+          scripts/package-lint.sh
+      - name: 构建实机测试包（AgentController-Test.zip）
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/package-test.sh
+          ls -lh dist/AgentController-Test.zip
+      - name: 上传测试包工件
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentController-Test
+          path: dist/AgentController-Test.zip
+          if-no-files-found: error
+      - name: 清理临时钥匙串
+        if: always() && env.AGENTCONTROLLER_SIGNING_KEYCHAIN != ''
+        run: security delete-keychain "$AGENTCONTROLLER_SIGNING_KEYCHAIN" || true
+
+  ui-snapshots:
+    needs: test
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建用于界面快照
+        run: ./build.sh
+      - name: 严格界面快照（--snapshot）
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
           defaults write com.apple.universalaccess reduceTransparency -bool false || true
-          defaults read com.apple.universalaccess reduceTransparency || true
-          # runner 虚拟屏默认 1024x768，放不下原型的 1120x700 标准窗；尽力调大（各虚拟化方案择一，失败不影响）
           if [ -x "/Library/Application Support/VMware Tools/vmware-resolutionSet" ]; then
             sudo "/Library/Application Support/VMware Tools/vmware-resolutionSet" 1600 1000 || true
           elif [ -x "/Library/Application Support/Veertu/Anka/addons/change_res" ]; then
             "/Library/Application Support/Veertu/Anka/addons/change_res" 1600x1000x32@30 || true
           fi
-          sleep 3
-          system_profiler SPDisplaysDataType 2>/dev/null | grep -i -E "resolution|virtual|display type" || true
-          ls "/Library/Application Support/" | grep -i -E "vmware|veertu|anka|parallels|tart" || true
+          sleep 2
           .build/AgentController --snapshot snapshots 2>&1 | tail -80
-        shell: bash
+          COUNT=$(find snapshots -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')
+          echo "Generated snapshots: $COUNT"
+          [ "$COUNT" -gt 0 ]
       - name: 上传界面快照
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ui-snapshots
           path: snapshots/
-          if-no-files-found: warn
+          if-no-files-found: error

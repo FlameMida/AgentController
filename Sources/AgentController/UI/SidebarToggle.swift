@@ -23,14 +23,21 @@ enum SidebarToggle {
     }
 
     static func selfCheck() -> Bool {
-        menuTitle(hidden: false) == "隐藏边栏"
-            && menuTitle(hidden: true) == "显示边栏"
-            && visibility(hidden: true) == .detailOnly
-            && visibility(hidden: false) == .all
-            && hidden(from: .detailOnly)
-            && !hidden(from: .all)
-            && !hidden(from: .doubleColumn)
-            && !hidden(from: .automatic)
-            && [true, false].allSatisfy { hidden(from: visibility(hidden: $0)) == $0 }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(menuTitle(hidden: false) == "隐藏边栏" && menuTitle(hidden: true) == "显示边栏",
+                   "SidebarToggle 菜单标题")
+        ctx.expect(visibility(hidden: true) == .detailOnly
+                   && visibility(hidden: false) == .all
+                   && hidden(from: .detailOnly)
+                   && !hidden(from: .all)
+                   && !hidden(from: .doubleColumn)
+                   && !hidden(from: .automatic)
+                   && [true, false].allSatisfy { hidden(from: visibility(hidden: $0)) == $0 },
+                   "SidebarToggle 可见性状态往返")
     }
 }

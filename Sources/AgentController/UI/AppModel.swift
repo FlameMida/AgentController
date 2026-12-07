@@ -87,9 +87,17 @@ enum KeyDisplay {
     static func badge(_ k: RemoteKey) -> String { info[k]?.badge ?? k.rawValue }
     static func usage(_ k: RemoteKey) -> String { info[k]?.usage ?? "" }
 
-    /// 自测：13 键元数据齐备。
+    /// 自测：全部 RemoteKey 元数据齐备。
     static func selfCheck() -> Bool {
-        RemoteKey.allCases.allSatisfy { info[$0] != nil }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        for key in RemoteKey.allCases {
+            ctx.expect(info[key] != nil, "KeyDisplay 元数据齐备: \(key.rawValue)")
+        }
     }
 }
 
@@ -176,14 +184,20 @@ enum ActionSummary {
 
     /// 自测（不依赖 AppKit 查询路径的分支）。
     static func selfCheck() -> Bool {
-        describe(nil) == "无"
-            && describe(.keyStroke(key: "return", mods: [])) == "发送按键 · Return ⏎"
-            && describe(.keyStroke(key: "k", mods: ["right_option"])) == "发送按键 · ⌥K（右）"
-            && describe(.system("mission_control")) == "调度中心"
-            && describe(.layerMomentary(1)) == "按住进入快捷控制模式"
-            && describe(.tabJump(dir: -1, index: nil)) == "上一个标签页"
-            && describe(.overlay("window_picker")) == "窗口选择器浮层"
-            && describe(.layerToggle(2)) == "开关App 控制模式"
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(describe(nil) == "无", "ActionSummary nil")
+        ctx.expect(describe(.keyStroke(key: "return", mods: [])) == "发送按键 · Return ⏎", "ActionSummary return")
+        ctx.expect(describe(.keyStroke(key: "k", mods: ["right_option"])) == "发送按键 · ⌥K（右）", "ActionSummary right_option")
+        ctx.expect(describe(.system("mission_control")) == "调度中心", "ActionSummary mission_control")
+        ctx.expect(describe(.layerMomentary(1)) == "按住进入快捷控制模式", "ActionSummary layerMomentary")
+        ctx.expect(describe(.tabJump(dir: -1, index: nil)) == "上一个标签页", "ActionSummary tabJump")
+        ctx.expect(describe(.overlay("window_picker")) == "窗口选择器浮层", "ActionSummary overlay")
+        ctx.expect(describe(.layerToggle(2)) == "开关App 控制模式", "ActionSummary layerToggle")
     }
 }
 

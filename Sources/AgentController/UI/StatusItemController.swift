@@ -211,18 +211,25 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     nonisolated static func selfCheck() -> Bool {
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    nonisolated static func selfCheck(into ctx: TestContext) {
         let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)
         let mid = glassPanelFrame(size: CGSize(width: 300, height: 200),
                                   anchor: CGRect(x: 1000, y: 875, width: 30, height: 25), visible: visible)
         let edge = glassPanelFrame(size: CGSize(width: 300, height: 200),
                                    anchor: CGRect(x: 1420, y: 875, width: 20, height: 25), visible: visible)
-        // 玻璃面板窗含自绘阴影边距：可见面板仍在状态栏图标下方 8pt、水平居中
         let i = GlassPanelShadow.insets
         let win = CGSize(width: 300 + i.leading + i.trailing, height: 200 + i.top + i.bottom)
         let padded = glassPanelWindowFrame(size: win, anchor: CGRect(x: 1000, y: 875, width: 30, height: 25),
                                            visible: visible)
-        let paddedOK = padded.minX + i.leading == 865 && padded.maxY - i.top == 867 && padded.size == win
-        return paddedOK && mid.midX == 1015 && mid.maxY == 867 && edge.maxX == 1432 && edge.width == 300
+        ctx.expect(padded.minX + i.leading == 865 && padded.maxY - i.top == 867 && padded.size == win,
+                   "StatusItemController 玻璃面板阴影边距定位")
+        ctx.expect(mid.midX == 1015 && mid.maxY == 867 && edge.maxX == 1432 && edge.width == 300,
+                   "StatusItemController 玻璃面板居中与边缘夹紧")
     }
 
     private func showGlassPanel(below button: NSStatusBarButton) {

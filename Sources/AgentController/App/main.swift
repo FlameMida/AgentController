@@ -8,7 +8,9 @@ import AppKit
 
 // 纯逻辑自检不触碰 BLE/hidutil，允许在 GUI 正在运行时并行执行（打包校验需要）。
 let startupArgs = Array(CommandLine.arguments.dropFirst())
-if startupArgs == ["--self-test"] { exit(SelfTest.run()) }
+if startupArgs.first == "--self-test" {
+    exit(SelfTest.run(arguments: Array(startupArgs.dropFirst())))
+}
 
 // 单实例锁在参数解析【之后】获取：--help / --doctor / --list-audio-devices /
 // --login-item status 等只读子命令在解析中就 exit，不与运行中的实例争用
@@ -28,7 +30,7 @@ while let argument = args.first {
         AudioBridge.listOutputDevices().forEach { print($0) }
         exit(0)
     case "--self-test":
-        exit(SelfTest.run())
+        exit(SelfTest.run(arguments: args))
     case "--doctor":
         // 体检是 standalone 只读 + 残留清理；但有活实例时 hidutil 中转映射正在使用，
         // 不是残留——探测到活实例就跳过清理，绝不把在用的映射当残留清掉。
@@ -153,6 +155,7 @@ while let argument = args.first {
         RunLoop.main.run()
     case "--help", "-h":
         print("AgentController                     GUI 模式（设置窗口 + 引擎）")
+        print("AgentController --self-test [suite] 运行内置自检（可用套件: \(SelfTest.suiteNames.joined(separator: ", "))）")
         print("AgentController --ui-preview        GUI 但不启动引擎（开发验证）")
         print("AgentController [--list-audio-devices] [--output <name>] [--wav <path>] [--gain <dB>] [--verbose]")
         print("                [--keys] [--config <path>] [--doubao] [--run-action '<action json>']")

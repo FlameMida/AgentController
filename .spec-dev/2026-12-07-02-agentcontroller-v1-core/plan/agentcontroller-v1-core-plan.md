@@ -138,19 +138,19 @@
   - `SelfTest.suiteNames: [String]`
   - `SelfTest.run(arguments: [String]) -> Int32`（`[]` 跑全量；`[name]` 跑单套件；未知/多余参数向 stderr 输出可用套件表并返回 `2`）
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
   在 `SelfTest.swift` 与 CLI 验证命令中编写以下 Scenario 测试：
   1. `模块子断言失败时输出精确文件行号与公开错误注解`：在纯逻辑单元测试里创建捕获输出的 `TestContext(suite: "mapping") { lines.append($0) }`，显式执行一次 `ctx.expect(false, "demo assertion", file: "/repo/Sources/AgentController/Mapping/MappingEngine.swift", line: 412)`，断言捕获行精确匹配 `"FAIL [mapping] Sources/AgentController/Mapping/MappingEngine.swift:412 demo assertion"` 且 `ctx.failedCount == 1`；再执行 `ctx.expect(true, "ok")` 断言不增加 `failedCount`。
   2. `命令行按套件名过滤运行单测及未知套件报错`：在纯逻辑单元测试里测试 `SelfTest.parseSuiteSelection([])` -> `.all`、`SelfTest.parseSuiteSelection(["mapping"])` -> `.single("mapping")`、`SelfTest.parseSuiteSelection(["nonexistent"])` -> `.unknown("nonexistent")`；并在 CLI 集成测试中执行 `.build/AgentController --self-test mapping`（断言退出码 `0` 且仅运行 `mapping`）与 `.build/AgentController --self-test nonexistent`（断言退出码 `2` 且 stderr 包含可用套件列表）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先保留旧 `main.swift` 的 `startupArgs == ["--self-test"]` 入口与最小 `TestContext` 桩，运行：
   `./build.sh && .build/AgentController --self-test mapping`
   预期：返回退出码 `2` 并报 `未知参数: mapping`（无法按套件过滤）；`TestContext` 输出格式测试断言失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `Sources/AgentController/App/TestContext.swift`，实现 `TestContext`（提取 `Sources/...` 相对路径并在失败时严格输出 `FAIL [<suite>] <relpath>:<line> <message>`）。
   2. 重构 `SelfTest.swift` 为 7 个具名套件（`audio` / `config` / `mapping` / `actions` / `hid` / `health` / `ui`），提供 `SelfTest.parseSuiteSelection(_:)` 与 `SelfTest.run(arguments:)`；更新各模块 `selfCheck(into ctx: TestContext)` 让每一条子断言携带真实的 `#filePath`/`#line`；更新 `main.swift` 在单实例锁之前处理 `startupArgs.first == "--self-test"` 并透传剩余参数。
@@ -164,17 +164,17 @@
      - 移除 `--snapshot` 的 `continue-on-error: true`，校验截图目录非空且无错误退出，上传 `ui-snapshots`。
   4. 同步升级 `.github/workflows/release.yml` 为 `AgentController`、`AgentController Dev`、`com.agentcontroller.app` 与 `.build/AgentController`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：
   `bash -n scripts/*.sh && ./build.sh && .build/AgentController --self-test mapping && (.build/AgentController --self-test nonexistent 2>&1; echo "exit=$?")`
   预期：`--self-test mapping` 以退出码 `0` 通过；`--self-test nonexistent` 输出可用套件列表并以 `exit=2` 退出；全量 `.build/AgentController --self-test` 输出 `SELF-TEST PASS`。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T02): add modular --self-test suite diagnostics and full-branch xcode-27 CI gates"`
 
-红转绿记录：
+红转绿记录：有效红经 `xcode-27` CI Run `47824415661` 确认（`TestContext` 输出格式与 `SelfTest.parseSuiteSelection` 双双失败）；实现后经 `xcode-27` CI Run `47826456601` 全绿（`test` 3m54s、`package-gate` 含临时证书+`package-lint.sh`+`AgentController-Test.zip` 7m15s、`ui-snapshots` 严格模式 3m54s）。
 
 ---
 

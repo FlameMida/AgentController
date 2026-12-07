@@ -160,29 +160,36 @@ enum RC2ProGeometry {
     }
 
     static func selfCheck() -> Bool {
-        var ok = true
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
         func near(_ a: CGPoint, _ x: CGFloat, _ y: CGFloat) -> Bool {
             abs(a.x - x) <= 0.5 && abs(a.y - y) <= 0.5
         }
-        if canvas != CGSize(width: 180, height: 480) { ok = false }
-        if body != CGRect(x: 40.4, y: 6, width: 99.2, height: 448) { ok = false }
+        ctx.expect(canvas == CGSize(width: 180, height: 480)
+                   && body == CGRect(x: 40.4, y: 6, width: 99.2, height: 448), "RC2ProGeometry 画布与机身尺寸")
         let ratio = body.height / body.width
-        if !(ratio >= 4.46 && ratio <= 4.56) { ok = false }
+        ctx.expect(ratio >= 4.46 && ratio <= 4.56, "RC2ProGeometry 机身纵横比")
         let expected: [(RemoteKey, CGFloat, CGFloat)] = [
             (.power, 62.1, 37.2), (.voice, 118.2, 37.2), (.up, 90, 75.7), (.left, 55, 110.7),
             (.right, 125, 110.7), (.down, 90, 145.7), (.ok, 90, 110.7), (.back, 67.9, 179.5),
             (.home, 67.9, 222), (.menu, 67.9, 264.3), (.volUp, 112.6, 180.9),
             (.volDown, 112.6, 220.7), (.tv, 112.6, 264.3),
         ]
-        for (k, x, y) in expected where !near(anchor(of: k), x, y) { ok = false }
-        for k in RemoteKey.xiaomi13Keys {
-            if key(at: anchor(of: k)) != k { ok = false }
-            if RemoteDiagramGeometry.key(at: RemoteDiagram.anchor(of: k, model: .generic)) != k { ok = false }
-            if RemoteDiagram.anchor(of: k, model: .rc2Pro) != anchor(of: k) { ok = false }
+        for (k, x, y) in expected {
+            ctx.expect(near(anchor(of: k), x, y), "RC2ProGeometry 锚点 \(k.rawValue)")
         }
-        if key(at: CGPoint(x: 10, y: 10)) != nil { ok = false }
-        if key(at: CGPoint(x: 90, y: 400)) != nil { ok = false }
-        return ok
+        for k in RemoteKey.xiaomi13Keys {
+            ctx.expect(key(at: anchor(of: k)) == k
+                       && RemoteDiagramGeometry.key(at: RemoteDiagram.anchor(of: k, model: .generic)) == k
+                       && RemoteDiagram.anchor(of: k, model: .rc2Pro) == anchor(of: k),
+                       "RC2ProGeometry 命中回环 \(k.rawValue)")
+        }
+        ctx.expect(key(at: CGPoint(x: 10, y: 10)) == nil && key(at: CGPoint(x: 90, y: 400)) == nil,
+                   "RC2ProGeometry 空白区不命中")
     }
 }
 

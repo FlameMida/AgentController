@@ -261,17 +261,25 @@ final class HealthMonitor: @unchecked Sendable {
     }
 
     static func keyChannelFaultSelfCheck() -> Bool {
+        let ctx = TestContext(suite: "health")
+        keyChannelFaultSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func keyChannelFaultSelfCheck(into ctx: TestContext) {
         var ok = HealthSources(keysEnabled: true, bleConnected: true, tapAlive: true, mappingInstalled: true)
-        var cases: [(HealthSources, Bool)] = [(ok, false)]
-        var s = ok; s.bleConnected = false; cases.append((s, false))            // 未连接 → 灰点，不是红点
-        s = ok; s.suspended = true; s.mappingInstalled = false; cases.append((s, false)) // 暂停期间不按故障判定
-        s = ok; s.inputMonitoringGranted = false; cases.append((s, false))      // 权限横幅负责
-        s = ok; s.mappingQueryFailed = true; cases.append((s, false))
-        s = ok; s.tapAlive = false; cases.append((s, true))
-        s = ok; s.mappingInstalled = false; cases.append((s, true))
-        s = ok; s.keysEnabled = false; s.tapAlive = false; cases.append((s, false))
+        var cases: [(String, HealthSources, Bool)] = [("全正常", ok, false)]
+        var s = ok; s.bleConnected = false; cases.append(("未连接不报故障", s, false))
+        s = ok; s.suspended = true; s.mappingInstalled = false; cases.append(("暂停不报故障", s, false))
+        s = ok; s.inputMonitoringGranted = false; cases.append(("输入监控归权限横幅", s, false))
+        s = ok; s.mappingQueryFailed = true; cases.append(("查询失败不报红点", s, false))
+        s = ok; s.tapAlive = false; cases.append(("tap失效报故障", s, true))
+        s = ok; s.mappingInstalled = false; cases.append(("映射缺失报故障", s, true))
+        s = ok; s.keysEnabled = false; s.tapAlive = false; cases.append(("按键关闭不报故障", s, false))
         ok.suspended = false
-        return cases.allSatisfy { isKeyChannelFault($0.0) == $0.1 }
+        for (label, sample, expected) in cases {
+            ctx.expect(isKeyChannelFault(sample) == expected, "HealthMonitor.isKeyChannelFault: \(label)")
+        }
     }
 
     static func describe(_ st: HealthState) -> String {

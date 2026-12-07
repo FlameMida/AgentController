@@ -120,8 +120,15 @@ enum StatusIssue: Equatable {
     }
 
     static func selfCheck() -> Bool {
-        var ok = true
-        func check(_ c: Bool) { if !c { ok = false } }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        func check(_ c: Bool, _ msg: String = "StatusIssue", file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(c, msg, file: file, line: line)
+        }
 
         check(current(degraded: true, missingPermission: "输入监控", connected: false, suspended: true) == .degraded)
         check(current(degraded: false, missingPermission: "输入监控", connected: false, suspended: false) == .permission("输入监控"))
@@ -159,7 +166,6 @@ enum StatusIssue: Equatable {
         let s = StatusIssue.paused
         check(s.bannerTitle == "遥控已暂停" && s.bannerDetail == "按键与手势暂不生效，真实键盘不受影响。"
               && s.bannerAction == nil)
-        return ok
     }
 }
 

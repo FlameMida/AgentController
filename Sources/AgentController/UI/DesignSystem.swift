@@ -198,9 +198,14 @@ enum GlassSurface {
     }
 
     static func selfCheck() -> Bool {
-        var ok = true
-        func check(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[GlassSurface.selfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        func check(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "GlassSurface: \(msg)", file: file, line: line)
         }
         check(appearance(kind: .overlay, glassAvailable: true, reduceTransparency: false) == .liquidGlass,
               "overlay + glass = liquidGlass")
@@ -214,7 +219,6 @@ enum GlassSurface {
                       "reduceTransparency = opaque (\(kind), glass=\(glass))")
             }
         }
-        return ok
     }
 }
 

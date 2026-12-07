@@ -295,21 +295,26 @@ final class ActionRunner: ActionRunning, @unchecked Sendable {
 
     // MARK: - selfCheck（不发送事件，仅验证表正确性）
     static func selfCheck() -> Bool {
-        guard !keyCodes.isEmpty, !modifiers.isEmpty else { return false }
-        guard keyCodes["return"] == 36,
-              keyCodes["right_arrow"] == 124,
-              keyCodes["a"] == 0,
-              keyCodes["tab"] == 48,
-              keyCodes["space"] == 49 else { return false }
-        guard modifiers["left_cmd"]?.deviceBit == 0x08,
-              modifiers["right_cmd"]?.deviceBit == 0x10,
-              modifiers["left_shift"]?.deviceBit == 0x02,
-              modifiers["right_shift"]?.deviceBit == 0x04,
-              modifiers["left_option"]?.deviceBit == 0x20,
-              modifiers["right_option"]?.deviceBit == 0x40,
-              modifiers["left_ctrl"]?.deviceBit == 0x01,
-              modifiers["right_ctrl"]?.deviceBit == 0x2000 else { return false }
-        return true
+        let ctx = TestContext(suite: "actions")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(!keyCodes.isEmpty && !modifiers.isEmpty, "ActionRunner 键表/修饰表非空")
+        ctx.expect(keyCodes["return"] == 36
+                   && keyCodes["right_arrow"] == 124
+                   && keyCodes["a"] == 0
+                   && keyCodes["tab"] == 48
+                   && keyCodes["space"] == 49, "ActionRunner 核心键码正确")
+        ctx.expect(modifiers["left_cmd"]?.deviceBit == 0x08
+                   && modifiers["right_cmd"]?.deviceBit == 0x10
+                   && modifiers["left_shift"]?.deviceBit == 0x02
+                   && modifiers["right_shift"]?.deviceBit == 0x04
+                   && modifiers["left_option"]?.deviceBit == 0x20
+                   && modifiers["right_option"]?.deviceBit == 0x40
+                   && modifiers["left_ctrl"]?.deviceBit == 0x01
+                   && modifiers["right_ctrl"]?.deviceBit == 0x2000, "ActionRunner 修饰键设备位正确")
     }
 }
 

@@ -91,6 +91,12 @@ enum WindowSwitcher {
     }
 
     nonisolated static func filterSelfCheck() -> Bool {
+        let ctx = TestContext(suite: "actions")
+        filterSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    nonisolated static func filterSelfCheck(into ctx: TestContext) {
         let r = CGRect(x: 0, y: 0, width: 800, height: 600)
         func c(_ id: CGWindowID, layer: Int = 0, bounds: CGRect = r, alpha: Double = 1, on: Bool,
                title: String = "", ax: AXMeta?, axOK: Bool = true, spaces: Int?) -> Candidate {
@@ -115,8 +121,9 @@ enum WindowSwitcher {
             c(11, on: false, ax: nil, axOK: false, spaces: nil),// 无 AX、无 Space、无标题：丢
         ]
         let out = filterStandardWindows(list)
-        return out.map(\.windowID) == [1, 4, 5, 10]
-            && out[0].title == "文档 1" && out[1].onOtherSpace && out[2].isMinimized
+        ctx.expect(out.map(\.windowID) == [1, 4, 5, 10], "WindowSwitcher 过滤标准窗口并去重", detail: "\(out.map(\.windowID))")
+        ctx.expect(out.count == 4 && out[0].title == "文档 1" && out[1].onOtherSpace && out[2].isMinimized,
+                   "WindowSwitcher 保留 AX 标题、跨桌面与最小化标记")
     }
 
     // MARK: - 纯逻辑（可单测）

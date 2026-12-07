@@ -69,9 +69,14 @@ enum SlotResolver {
     }
 
     static func selfCheck() -> Bool {
-        var ok = true
-        func check(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[SlotResolver.selfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        func check(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "SlotResolver: \(msg)", file: file, line: line)
         }
         let ghostty = "com.mitchellh.ghostty"
         let ctrlC = Action.keyStroke(key: "c", mods: ["control"])
@@ -121,6 +126,5 @@ enum SlotResolver {
 
         let same = removingOverride(config: cfg, profile: "global", key: .home, slot: .tap)
         check(same.profiles["global"]?["home"]?.tap == .system("show_desktop"), "global untouched")
-        return ok
     }
 }

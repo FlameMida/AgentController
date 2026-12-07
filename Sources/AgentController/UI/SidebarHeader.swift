@@ -46,9 +46,14 @@ enum SidebarHeaderLayout {
     }
 
     static func selfCheck() -> Bool {
-        var ok = true
-        func check(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[SidebarHeaderLayout.selfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        func check(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "SidebarHeaderLayout: \(msg)", file: file, line: line)
         }
         check(fillFraction(percent: 82) == 0.82, "82")
         check(fillFraction(percent: 0) == 0, "0")
@@ -72,7 +77,6 @@ enum SidebarHeaderLayout {
         check(batteryText(percent: nil, connected: true) == "正在读取电量…", "text reading")
         check(batteryText(percent: nil, connected: false) == "电量待连接", "text waiting")
         check(headerHeight == rowHeights.reduce(0, +) + 2 * rowSpacing && headerHeight == 62, "height")
-        return ok
     }
 }
 

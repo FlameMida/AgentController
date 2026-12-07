@@ -92,21 +92,25 @@ enum RemoteDiagramGeometry {
 
     /// 自测：关键点命中。
     static func selfCheck() -> Bool {
-        key(at: CGPoint(x: 90, y: 168)) == .ok
-            && key(at: CGPoint(x: 90, y: 116)) == .up
-            && key(at: CGPoint(x: 142, y: 168)) == .right
-            && key(at: CGPoint(x: 90, y: 220)) == .down
-            && key(at: CGPoint(x: 38, y: 168)) == .left
-            && key(at: CGPoint(x: 57, y: 46)) == .power
-            && key(at: CGPoint(x: 123, y: 46)) == .voice
-            && key(at: CGPoint(x: 57, y: 271)) == .back
-            && key(at: CGPoint(x: 57, y: 317)) == .home
-            && key(at: CGPoint(x: 57, y: 363)) == .menu
-            && key(at: CGPoint(x: 123, y: 363)) == .tv
-            && key(at: CGPoint(x: 123, y: 273)) == .volUp
-            && key(at: CGPoint(x: 123, y: 315)) == .volDown
-            && key(at: CGPoint(x: 10, y: 10)) == nil
-            && key(at: CGPoint(x: 90, y: 460)) == nil
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        let hits: [(CGPoint, RemoteKey?)] = [
+            (CGPoint(x: 90, y: 168), .ok), (CGPoint(x: 90, y: 116), .up),
+            (CGPoint(x: 142, y: 168), .right), (CGPoint(x: 90, y: 220), .down),
+            (CGPoint(x: 38, y: 168), .left), (CGPoint(x: 57, y: 46), .power),
+            (CGPoint(x: 123, y: 46), .voice), (CGPoint(x: 57, y: 271), .back),
+            (CGPoint(x: 57, y: 317), .home), (CGPoint(x: 57, y: 363), .menu),
+            (CGPoint(x: 123, y: 363), .tv), (CGPoint(x: 123, y: 273), .volUp),
+            (CGPoint(x: 123, y: 315), .volDown), (CGPoint(x: 10, y: 10), nil),
+            (CGPoint(x: 90, y: 460), nil),
+        ]
+        for (p, expected) in hits {
+            ctx.expect(key(at: p) == expected, "RemoteDiagramGeometry 命中 (\(Int(p.x)),\(Int(p.y)))")
+        }
     }
 }
 

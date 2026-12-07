@@ -760,9 +760,14 @@ extension MappingEngine {
     /// 纯逻辑自测：用虚拟时钟模拟事件序列，断言产出的 action / layer 序列。
     /// 不依赖真实硬件或真实定时器。全部通过返回 true。
     static func selfCheck() -> Bool {
-        var ok = true
-        func expect(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.selfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        func expect(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine: \(msg)", file: file, line: line)
         }
 
         // 每个场景独立构建引擎，避免跨场景串扰。
@@ -936,16 +941,18 @@ extension MappingEngine {
             up(engine, .up); up(engine, .ok)
             expect(runner.actions == [.system("mission_control")], "G profile slot overlay inherits gesture")
         }
-
-        if ok { print("[MappingEngine.selfCheck] all scenarios passed") }
-        return ok
     }
 
     /// M3 分流快照 + TapEngine 判定的纯逻辑自测（同步 dispatch + 虚拟时钟）。
     static func tapRouteSelfCheck() -> Bool {
-        var ok = true
-        func expect(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.tapRouteSelfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        tapRouteSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func tapRouteSelfCheck(into ctx: TestContext) {
+        func expect(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine.tapRoute: \(msg)", file: file, line: line)
         }
 
         // 配置：up/down/left 纯原生（up 带 layers 仍算纯原生——层由 effectiveLayer 把关）；
@@ -1032,17 +1039,19 @@ extension MappingEngine {
         cfg2.profiles["global"]?["up"]?.hold = .system("mute")
         engine.setConfig(cfg2)
         expect(engine.tapRoute.nativeDirections == [.up, .down, .left, .right], "7 config cannot capture base arrows")
-
-        if ok { print("[MappingEngine.tapRouteSelfCheck] all scenarios passed") }
-        return ok
     }
 
     /// M5 v2 uiCapture 路由纯逻辑自测：浮层打开时事件全部转交 handler、快照置位、
     /// 方向键分流判定改吞给引擎；关闭后恢复正常分发。
     static func uiCaptureSelfCheck() -> Bool {
-        var ok = true
-        func expect(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.uiCaptureSelfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        uiCaptureSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func uiCaptureSelfCheck(into ctx: TestContext) {
+        func expect(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine.uiCapture: \(msg)", file: file, line: line)
         }
         let clock = ManualClock()
         let runner = RecordingRunner()
@@ -1082,9 +1091,6 @@ extension MappingEngine {
         expect(!engine.tapRoute.uiCapture, "4 关闭后快照复位")
         down(.back); clock.advance(10); up(.back)
         expect(runner.actions == [.keyStroke(key: "delete", mods: [])], "4 关闭后恢复分发")
-
-        if ok { print("[MappingEngine.uiCaptureSelfCheck] passed") }
-        return ok
     }
 
     /// resetInputState 加固自测：瞬时层回落、OK 物理态清除、在途定时器作废、孤儿 keyUp 无副作用。
@@ -1092,9 +1098,14 @@ extension MappingEngine {
     /// setActiveProfile → 按 OK → 产出动作 的完整链路，钉死用户的实际场景。
     /// 单独成一条是因为 makeTestConfig 是简化配置，测不到预设与引擎规则的接缝。
     static func baseOverrideSelfCheck() -> Bool {
-        var ok = true
-        func expect(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.baseOverrideSelfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        baseOverrideSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func baseOverrideSelfCheck(into ctx: TestContext) {
+        func expect(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine.baseOverride: \(msg)", file: file, line: line)
         }
         let clock = ManualClock()
         let runner = RecordingRunner()
@@ -1119,13 +1130,17 @@ extension MappingEngine {
         tapOK()
         expect(runner.actions == [.keyStroke(key: "return", mods: [])],
                "切走后 OK 回到普通 Return，实得 \(runner.actions)")
-        return ok
     }
 
     static func resetSelfCheck() -> Bool {
-        var ok = true
-        func expect(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.resetSelfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        resetSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func resetSelfCheck(into ctx: TestContext) {
+        func expect(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine.reset: \(msg)", file: file, line: line)
         }
         let clock = ManualClock()
         let runner = RecordingRunner()
@@ -1159,17 +1174,19 @@ extension MappingEngine {
         // 3) reset 后正常按键流程不受影响。
         down(.back); clock.advance(10); up(.back)
         expect(runner.actions == [.keyStroke(key: "delete", mods: [])], "3 reset 后受保护 Delete 正常 tap")
-
-        if ok { print("[MappingEngine.resetSelfCheck] passed") }
-        return ok
     }
 
     /// 全局逃生键自测（P2）：长按菜单 1.5s 在锁定层/浮层捕获态/基础层三种状态下的行为，
     /// 以及提前松开不触发。
     static func escapeHatchSelfCheck() -> Bool {
-        var ok = true
-        func expect(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.escapeHatchSelfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        escapeHatchSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func escapeHatchSelfCheck(into ctx: TestContext) {
+        func expect(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine.escapeHatch: \(msg)", file: file, line: line)
         }
         func makeEngine() -> (MappingEngine, RecordingRunner, RecordingDelegate, ManualClock) {
             let clock = ManualClock()
@@ -1231,16 +1248,18 @@ extension MappingEngine {
             up(e, .menu); up(e, .ok); c.advance(500)
             expect(d.layers == [1, 0], "4 OK 松开无重复层通知")
         }
-
-        if ok { print("[MappingEngine.escapeHatchSelfCheck] passed") }
-        return ok
     }
 
     /// 暂停遥控自测：suspend 清层/丢事件/钩子单发幂等，resume 恢复正常分发。
     static func suspendSelfCheck() -> Bool {
-        var ok = true
-        func expect(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.suspendSelfCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        suspendSelfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func suspendSelfCheck(into ctx: TestContext) {
+        func expect(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine.suspend: \(msg)", file: file, line: line)
         }
         let clock = ManualClock()
         let runner = RecordingRunner()
@@ -1278,9 +1297,6 @@ extension MappingEngine {
         expect(!engine.isSuspended && hooks == [true, false], "4 恢复态与钩子")
         down(.back); clock.advance(10); up(.back)
         expect(runner.actions == [.keyStroke(key: "delete", mods: [])], "4 恢复后正常 tap")
-
-        if ok { print("[MappingEngine.suspendSelfCheck] passed") }
-        return ok
     }
 }
 
@@ -1291,9 +1307,14 @@ extension MappingEngine {
     /// 用真实引擎（同步调度 + 虚拟时钟）逐键核对：基础状态短按的实际产出
     /// 必须等于 `BaseTapNote.baseAction` 的推导。fireTap 改动而说明未改时此处变红。
     static func baseTapNoteParityCheck() -> Bool {
-        var ok = true
-        func check(_ cond: Bool, _ msg: String) {
-            if !cond { ok = false; print("[MappingEngine.baseTapNoteParityCheck] FAIL: \(msg)") }
+        let ctx = TestContext(suite: "mapping")
+        baseTapNoteParityCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func baseTapNoteParityCheck(into ctx: TestContext) {
+        func check(_ cond: Bool, _ msg: String, file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, "MappingEngine.baseTapNoteParity: \(msg)", file: file, line: line)
         }
         var cfg = MappingConfig()
         cfg.settings.holdMs = 100
@@ -1332,6 +1353,5 @@ extension MappingEngine {
             }
         }
         check(fixture.profiles["global"]?["ok"]?.tap == .system("spotlight"), "fixture unchanged")
-        return ok
     }
 }

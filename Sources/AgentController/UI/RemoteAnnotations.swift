@@ -153,57 +153,68 @@ enum RemoteAnnotationLayout {
     }
 
     static func selfCheck() -> Bool {
-        var ok = true
-        if showsAnnotations(panelWidth: 499) != false || showsAnnotations(panelWidth: 500) != true { ok = false }
-        // 原型标准窗 1120：内容 1120-216-48=856 → 面板 520、缩放 1；1024 宽窗仍显示标注；窄窗 780 退回 240
-        if panelLayout(contentWidth: 856) != PanelLayout(annotated: true, panelWidth: 520, scale: 1) { ok = false }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(showsAnnotations(panelWidth: 499) == false && showsAnnotations(panelWidth: 500) == true,
+                   "RemoteAnnotationLayout 标注显示阈值")
+        ctx.expect(panelLayout(contentWidth: 856) == PanelLayout(annotated: true, panelWidth: 520, scale: 1),
+                   "RemoteAnnotationLayout 1120 标准窗布局")
         let mid = panelLayout(contentWidth: 736)
-        if !mid.annotated || abs(mid.panelWidth - 458) > 0.5 { ok = false }
-        // runner 屏 1024 上默认窗被收窄到 984：内容约 688 仍显示标注（缩约 0.78）
-        if !panelLayout(contentWidth: 688).annotated { ok = false }
-        if panelLayout(contentWidth: 520).annotated { ok = false }
+        ctx.expect(mid.annotated && abs(mid.panelWidth - 458) <= 0.5
+                   && panelLayout(contentWidth: 688).annotated
+                   && !panelLayout(contentWidth: 520).annotated,
+                   "RemoteAnnotationLayout 响应式缩放与窄窗回退")
         for model in [RemoteModel.generic, .rc2Pro] {
             let expectedY = model == .rc2Pro ? rc2ProLabelY : genericLabelY
             let ls = labels(model: model)
-            if ls.count != 13 || Set(ls.map(\.key)).count != 13 { ok = false }
-            if Set(ls.filter { $0.side == .left }.map(\.key)) != [.power, .up, .left, .back, .home, .menu] { ok = false }
+            ctx.expect(ls.count == 13 && Set(ls.map(\.key)).count == 13
+                       && Set(ls.filter { $0.side == .left }.map(\.key)) == [.power, .up, .left, .back, .home, .menu],
+                       "RemoteAnnotationLayout 13 键分组 (\(model))")
+            var geometryOK = true
             for l in ls {
-                if let y = expectedY[l.key], abs(l.labelY - y) > 0.5 { ok = false }
-                if l.labelX != (l.side == .left ? 158 : 342) || l.elbowX != (l.side == .left ? 166 : 334) { ok = false }
+                if let y = expectedY[l.key], abs(l.labelY - y) > 0.5 { geometryOK = false }
+                if l.labelX != (l.side == .left ? 158 : 342) || l.elbowX != (l.side == .left ? 166 : 334) { geometryOK = false }
                 let a = RemoteDiagram.anchor(of: l.key, model: model)
                 let r = radius(of: l.key, model: model)
                 let ex = a.x + diagramOrigin.x + (l.side == .left ? -r : r)
-                if abs(l.end.x - ex) > 0.5 || abs(l.end.y - (a.y + diagramOrigin.y)) > 0.5 { ok = false }
+                if abs(l.end.x - ex) > 0.5 || abs(l.end.y - (a.y + diagramOrigin.y)) > 0.5 { geometryOK = false }
             }
             for s in [Side.left, .right] {
                 let ys = ls.filter { $0.side == s }.map(\.labelY).sorted()
-                for (a, b) in zip(ys, ys.dropFirst()) where b - a < 30 { ok = false }
+                for (a, b) in zip(ys, ys.dropFirst()) where b - a < 30 { geometryOK = false }
             }
+            ctx.expect(geometryOK, "RemoteAnnotationLayout 坐标与间距无冲突 (\(model))")
         }
-        // 抽查原型坐标
-        if let p = labels(model: .generic).first(where: { $0.key == .power }),
-           abs(p.end.x - 200) > 0.5 || abs(p.end.y - 46) > 0.5 { ok = false }
-        if let p = labels(model: .rc2Pro).first(where: { $0.key == .tv }),
-           abs(p.end.x - 290.6) > 0.5 || abs(p.end.y - 264.3) > 0.5 { ok = false }
-        if next(after: .power, direction: .down) != .voice { ok = false }
-        if next(after: .ok, direction: .up) != .left { ok = false }
-        if next(after: .tv, direction: .down) != .tv { ok = false }
-        if next(after: .power, direction: .left) != .power { ok = false }
+        if let p = labels(model: .generic).first(where: { $0.key == .power }) {
+            ctx.expect(abs(p.end.x - 200) <= 0.5 && abs(p.end.y - 46) <= 0.5, "RemoteAnnotationLayout generic power 坐标")
+        }
+        if let p = labels(model: .rc2Pro).first(where: { $0.key == .tv }) {
+            ctx.expect(abs(p.end.x - 290.6) <= 0.5 && abs(p.end.y - 264.3) <= 0.5, "RemoteAnnotationLayout rc2Pro tv 坐标")
+        }
+        ctx.expect(next(after: .power, direction: .down) == .voice
+                   && next(after: .ok, direction: .up) == .left
+                   && next(after: .tv, direction: .down) == .tv
+                   && next(after: .power, direction: .left) == .power,
+                   "RemoteAnnotationLayout 键盘导航顺序")
         let ghostty = "com.mitchellh.ghostty"
         let desk = Action.system("show_desktop")
-        if accessibilityText(key: .home, layer: .base,
-                             resolution: SlotResolution(action: desk, source: .inherited), profile: ghostty)
-            != "主页键，短按，" + ActionSummary.describe(desk) + "，继承全局" { ok = false }
-        if accessibilityText(key: .home, layer: .layer2,
-                             resolution: SlotResolution(action: desk, source: .appOverride), profile: ghostty)
-            != "主页键，" + modeDisplayName(2) + "，" + ActionSummary.describe(desk) + "，App 覆盖" { ok = false }
-        if accessibilityText(key: .home, layer: .base,
-                             resolution: SlotResolution(action: desk, source: .appOverride), profile: "global")
-            != "主页键，短按，" + ActionSummary.describe(desk) + "，已设置" { ok = false }
-        if accessibilityText(key: .home, layer: .base,
-                             resolution: SlotResolution(action: nil, source: .unset), profile: "global")
-            != "主页键，短按，无，未设置" { ok = false }
-        return ok
+        ctx.expect(accessibilityText(key: .home, layer: .base,
+                                     resolution: SlotResolution(action: desk, source: .inherited), profile: ghostty)
+                   == "主页键，短按，" + ActionSummary.describe(desk) + "，继承全局"
+                   && accessibilityText(key: .home, layer: .layer2,
+                                        resolution: SlotResolution(action: desk, source: .appOverride), profile: ghostty)
+                   == "主页键，" + modeDisplayName(2) + "，" + ActionSummary.describe(desk) + "，App 覆盖"
+                   && accessibilityText(key: .home, layer: .base,
+                                        resolution: SlotResolution(action: desk, source: .appOverride), profile: "global")
+                   == "主页键，短按，" + ActionSummary.describe(desk) + "，已设置"
+                   && accessibilityText(key: .home, layer: .base,
+                                        resolution: SlotResolution(action: nil, source: .unset), profile: "global")
+                   == "主页键，短按，无，未设置",
+                   "RemoteAnnotationLayout 辅助功能朗读文案")
     }
 }
 

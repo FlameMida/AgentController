@@ -77,39 +77,43 @@ enum SystemMenuCatalog {
 
     /// 浮层数据模型自测：条目非空、标题唯一、system 动作名全部在执行目录内。
     static func selfCheck() -> Bool {
-        guard !items.isEmpty, Set(items.map(\.title)).count == items.count else { return false }
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(!items.isEmpty && Set(items.map(\.title)).count == items.count, "SystemMenuCatalog 标题唯一非空")
         let known = Set(WorkspaceActions.actionNames
                         + ["play_pause", "mute", "volume_up", "volume_down",
                            "lock_screen", "display_sleep", "mission_control"])
         for item in items {
             switch item.action {
-            case .system(let name): if !known.contains(name) { return false }
-            case .focusInput: break
-            case .keyStroke: break   // 退出当前 App = ⌘Q
-            case .overlay(let name): if name != "open_settings" { return false }
-            default: return false
+            case .system(let name): ctx.expect(known.contains(name), "SystemMenuCatalog 已知系统动作: \(name)")
+            case .focusInput, .keyStroke: break
+            case .overlay(let name): ctx.expect(name == "open_settings", "SystemMenuCatalog 浮层动作: \(name)")
+            default: ctx.expect(false, "SystemMenuCatalog 不支持的动作: \(item.title)")
             }
         }
-        // 实体音量 +/- 已是全局快捷键，系统菜单不再重复；保留无实体键的静音。
         let systemNames = items.compactMap { item -> String? in
             if case .system(let name) = item.action { return name }
             return nil
         }
-        guard systemNames.contains("mute"),
-              !systemNames.contains("volume_up"), !systemNames.contains("volume_down") else { return false }
-        // 危险项必须集中在末尾且要求按住确认；常规区必须刚好铺满整行（无孤行）
+        ctx.expect(systemNames.contains("mute") && !systemNames.contains("volume_up") && !systemNames.contains("volume_down"),
+                   "SystemMenuCatalog 含静音且不含重复音量键")
         let dangerousIdx = items.enumerated().filter { $0.element.dangerous }.map(\.offset)
-        guard dangerousIdx == Array((items.count - dangerousIdx.count)..<items.count) else { return false }
-        guard (items.count - dangerousIdx.count) % columns == 0 else { return false }
-        // 方向移动纯逻辑抽查（行宽 [3,3,3,3] 共 12 项）
+        ctx.expect(dangerousIdx == Array((items.count - dangerousIdx.count)..<items.count)
+                   && (items.count - dangerousIdx.count) % columns == 0,
+                   "SystemMenuCatalog 危险项集中末尾且常规区铺满整行")
         let rows = rowWidths
-        return move(0, key: .right, rows: rows) == 1
-            && move(0, key: .left, rows: rows) == 11
-            && move(1, key: .down, rows: rows) == 4
-            && move(4, key: .down, rows: rows) == 7
-            && move(8, key: .down, rows: rows) == 11
-            && move(11, key: .up, rows: rows) == 8
-            && move(1, key: .up, rows: rows) == 1
+        ctx.expect(move(0, key: .right, rows: rows) == 1
+                   && move(0, key: .left, rows: rows) == 11
+                   && move(1, key: .down, rows: rows) == 4
+                   && move(4, key: .down, rows: rows) == 7
+                   && move(8, key: .down, rows: rows) == 11
+                   && move(11, key: .up, rows: rows) == 8
+                   && move(1, key: .up, rows: rows) == 1,
+                   "SystemMenuCatalog 网格方向移动")
     }
 }
 
@@ -816,12 +820,18 @@ struct HintFlowLayout: Layout {
     }
 
     nonisolated static func selfCheck() -> Bool {
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    nonisolated static func selfCheck(into ctx: TestContext) {
         let s = CGSize(width: 100, height: 24)
         let one = arrange(sizes: [s, s, s], spacing: 10, lineSpacing: 6, maxWidth: 1000)
         let two = arrange(sizes: [s, s, s], spacing: 10, lineSpacing: 6, maxWidth: 215)
-        return one.size == CGSize(width: 320, height: 24)
-            && two.size == CGSize(width: 210, height: 54)
-            && two.origins[2] == CGPoint(x: 55, y: 30)
+        ctx.expect(one.size == CGSize(width: 320, height: 24), "HintFlowLayout 单行理想宽")
+        ctx.expect(two.size == CGSize(width: 210, height: 54) && two.origins[2] == CGPoint(x: 55, y: 30),
+                   "HintFlowLayout 超宽换行居中")
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

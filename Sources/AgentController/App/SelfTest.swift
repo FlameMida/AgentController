@@ -73,19 +73,74 @@ private func rms(_ a: [Int16], _ b: [Int16]) -> Double {
     return (a.isEmpty ? 0 : (acc / Double(a.count)).squareRoot())
 }
 
-enum SelfTest {
-    private static var failures = 0
 
-    private static func expect(_ cond: Bool, _ name: String, _ detail: String = "") {
-        if cond {
-            print("  ok  \(name)")
-        } else {
-            failures += 1
-            print("FAIL  \(name)\(detail.isEmpty ? "" : " — \(detail)")")
-        }
+enum SuiteSelection: Equatable {
+    case all
+    case single(String)
+    case unknown(String)
+    case invalidUsage
+}
+
+enum SelfTest {
+    static let suiteNames: [String] = ["audio", "config", "mapping", "actions", "hid", "health", "ui"]
+
+    static func parseSuiteSelection(_ arguments: [String]) -> SuiteSelection {
+        if arguments.isEmpty { return .all }
+        if arguments.count > 1 { return .invalidUsage }
+        let name = arguments[0]
+        return suiteNames.contains(name) ? .single(name) : .unknown(name)
     }
 
     static func run() -> Int32 {
+        run(arguments: [])
+    }
+
+    static func run(arguments: [String]) -> Int32 {
+        let targets: [String]
+        switch parseSuiteSelection(arguments) {
+        case .all:
+            targets = suiteNames
+        case .single(let name):
+            targets = [name]
+        case .unknown(let name):
+            let msg = "未知测试套件: \(name)\n可用套件: \(suiteNames.joined(separator: ", "))\n"
+            FileHandle.standardError.write(Data(msg.utf8))
+            return 2
+        case .invalidUsage:
+            let msg = "用法: AgentController --self-test [suite]\n可用套件: \(suiteNames.joined(separator: ", "))\n"
+            FileHandle.standardError.write(Data(msg.utf8))
+            return 2
+        }
+
+        var totalFailed = 0
+        for name in targets {
+            let ctx = TestContext(suite: name)
+            runSuite(name, into: ctx)
+            totalFailed += ctx.failedCount
+        }
+        print(totalFailed == 0 ? "SELF-TEST PASS" : "SELF-TEST FAIL (\(totalFailed))")
+        return totalFailed == 0 ? 0 : 1
+    }
+
+    private static func runSuite(_ name: String, into ctx: TestContext) {
+        switch name {
+        case "audio":   runAudio(ctx)
+        case "config":  runConfig(ctx)
+        case "mapping": runMapping(ctx)
+        case "actions": runActions(ctx)
+        case "hid":     runHID(ctx)
+        case "health":  runHealth(ctx)
+        case "ui":      runUI(ctx)
+        default: break
+        }
+    }
+
+    private static func runAudio(_ ctx: TestContext) {
+        func expect(_ cond: Bool, _ name: String, _ detail: String = "",
+                    file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, name, detail: detail, file: file, line: line)
+        }
+
         // 1. 正弦波 round-trip：RMS 误差应在满量程 5% 以内
         do {
             let n = 4000
@@ -231,13 +286,19 @@ enum SelfTest {
                    == [0x0D, 0x7A], "ATVV v1 MIC_CLOSE 使用单字节 stream ID")
         }
 
-        // M2 模块自测
-        expect(MappingEngine.selfCheck(), "MappingEngine 状态机自测")
-        expect(MappingEngine.tapRouteSelfCheck(), "M3 方向键分流快照/判定自测")
-        expect(ActionRunner.selfCheck(), "ActionRunner 键表/修饰位自测")
-        expect(WorkspaceActions.selfCheck(), "WorkspaceActions 工作区动作目录自测")
-        expect(Set(KeyRemapper.table.map(\.key)).isSuperset(of: [.volUp, .volDown]),
-               "音量键进入映射引擎（基础音量 / AI 数字 2、3）")
+        // 电量特征解析：实机 GATT 0x2A19 当前上报 0x61（97%）。
+        expect(ATVVBridge.parseBatteryLevel(Data([0x61])) == 97, "Battery Level 0x61 → 97%")
+        expect(ATVVBridge.parseBatteryLevel(Data([0xFF])) == nil, "Battery Level 无效值 0xFF 忽略（不显示成满电）")
+        expect(ATVVBridge.parseBatteryLevel(Data([0x64])) == 100, "Battery Level 0x64 → 100%")
+        expect(ATVVBridge.parseBatteryLevel(Data([0x00])) == 0, "Battery Level 0x00 → 0%")
+        expect(ATVVBridge.parseBatteryLevel(Data()) == nil, "Battery Level 空包忽略")
+    }
+
+    private static func runConfig(_ ctx: TestContext) {
+        func expect(_ cond: Bool, _ name: String, _ detail: String = "",
+                    file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, name, detail: detail, file: file, line: line)
+        }
 
         // M4-1. Action JSON 编解码往返（全部新旧 case）
         do {
@@ -289,92 +350,6 @@ enum SelfTest {
                    && cfg.profiles["global"]?["voice"]?.tap == .voice,
                    "旧配置 JSON 向后兼容")
         } catch { expect(false, "旧配置 JSON 向后兼容", "\(error)") }
-
-        // M4-4. Macro 步骤序列纯逻辑（假 primitives 记录顺序与延时；嵌套限深 1 层）
-        do {
-            final class Recorder: MacroPrimitives {
-                var log: [String] = []
-                func perform(_ action: Action) { log.append("act(\(actionTag(action)))") }
-                func typeText(_ text: String) { log.append("text(\(text))") }
-                func wait(ms: Int) { log.append("wait(\(ms))") }
-                private func actionTag(_ a: Action) -> String {
-                    if case .keyStroke(let k, _) = a { return k }
-                    return "?"
-                }
-            }
-            let steps: [MacroStep] = [
-                .action(.keyStroke(key: "a", mods: [])),
-                .delay(ms: 50),
-                .text("hi"),
-                .action(.macro(steps: [.text("in"),
-                                       .action(.macro(steps: [.text("deep")]))])), // 第 2 层应被忽略
-            ]
-            let rec = Recorder()
-            MacroEngine.execute(steps, primitives: rec, depth: 0)
-            expect(rec.log == ["act(a)", "wait(20)", "wait(50)", "wait(20)", "text(hi)",
-                               "wait(20)", "text(in)", "wait(20)"],
-                   "Macro 步骤顺序/间隔/嵌套限深", "\(rec.log)")
-        }
-
-        // M4-4b. 宏 text 分段不拆 UTF-16 代理对（第 20 个单元恰为 emoji 前半时整对顺延到下一段）
-        do {
-            let text = String(repeating: "a", count: 19) + "\u{1F600}" + "bc"
-            let chunks = MacroEngine.utf16Chunks(text, size: 20)
-            expect(chunks.map(\.count) == [19, 4]
-                   && chunks.allSatisfy { String(decoding: $0, as: UTF16.self).unicodeScalars
-                       .allSatisfy { $0 != "\u{FFFD}" } }
-                   && chunks.flatMap { $0 } == Array(text.utf16),
-                   "宏 text 分段不拆代理对", "\(chunks.map(\.count))")
-            expect(MacroEngine.utf16Chunks("", size: 20).isEmpty
-                   && MacroEngine.utf16Chunks(String(repeating: "x", count: 40), size: 20).map(\.count) == [20, 20],
-                   "宏 text 分段边界")
-        }
-
-        // M4-5. MouseMode 加速曲线纯函数
-        expect(MouseMode.speed(afterSeconds: 0) == 4.0, "MouseMode 初速 4px/tick")
-        expect(abs(MouseMode.speed(afterSeconds: 0.75) - 22.0) < 0.001, "MouseMode 中点 22px/tick")
-        expect(MouseMode.speed(afterSeconds: 1.5) == 40.0, "MouseMode 1.5s 满速 40px/tick")
-        expect(MouseMode.speed(afterSeconds: 10) == 40.0, "MouseMode 满速封顶")
-        expect(MouseMode.speed(afterSeconds: -1) == 4.0, "MouseMode 负时长取初速")
-
-        // M4-6. MouseMode 方向向量（对角线/相消）
-        do {
-            let d1 = MouseMode.delta(dirs: [.up, .right], speed: 10)
-            expect(d1.dx == 10 && d1.dy == -10, "MouseMode 对角线向量")
-            let d2 = MouseMode.delta(dirs: [.left, .right], speed: 10)
-            expect(d2.dx == 0 && d2.dy == 0, "MouseMode 反向相消")
-        }
-
-        // M4-7. FocusInput 终端白名单判定
-        expect(FocusInput.isTerminalApp("com.mitchellh.ghostty")
-               && FocusInput.isTerminalApp("com.apple.Terminal")
-               && FocusInput.isTerminalApp("com.googlecode.iterm2"), "FocusInput 终端白名单命中")
-        expect(!FocusInput.isTerminalApp("com.google.Chrome")
-               && !FocusInput.isTerminalApp(nil), "FocusInput 非终端/空 bundle 判非")
-        let focusRoot = CGRect(x: 0, y: 0, width: 1200, height: 900)
-        let sidebarSearch = FocusInput.candidateScore(
-            role: "AXSearchField", label: "Search",
-            frame: CGRect(x: 20, y: 80, width: 220, height: 32), rootFrame: focusRoot,
-            focused: false, editable: true)
-        let bottomComposer = FocusInput.candidateScore(
-            role: "AXTextArea", label: "Message composer",
-            frame: CGRect(x: 280, y: 720, width: 800, height: 120), rootFrame: focusRoot,
-            focused: false, editable: true)
-        expect(bottomComposer > sidebarSearch, "FocusInput 底部编辑区优先于侧栏搜索框")
-
-        // M4-8. WindowSwitcher 纯逻辑（循环下标 + 全局目标挑选）
-        expect(WindowSwitcher.nextIndex(after: 0, count: 3) == 1
-               && WindowSwitcher.nextIndex(after: 2, count: 3) == 0
-               && WindowSwitcher.nextIndex(after: 5, count: 0) == 0, "WindowSwitcher 循环下标")
-        do {
-            typealias W = WindowSwitcher.WindowInfo
-            let wins = [W(pid: 1, windowID: 11, title: "front"),
-                        W(pid: 2, windowID: 22, title: ""),
-                        W(pid: 3, windowID: 33, title: "titled")]
-            expect(WindowSwitcher.pickGlobalTarget(wins)?.windowID == 33, "全局切换有标题优先")
-            expect(WindowSwitcher.pickGlobalTarget([wins[0], wins[1]])?.windowID == 22, "全局切换无标题兜底")
-            expect(WindowSwitcher.pickGlobalTarget([wins[0]]) == nil, "单窗口不切换")
-        }
 
         // Presets-1. 所有预设的每个 KeyBinding 能被 JSONEncoder/Decoder 无损往返
         do {
@@ -529,156 +504,6 @@ enum SelfTest {
                    "含未知动作的整份配置解码失败（触发 main 回退默认配置）")
         }
 
-        // 加固-2. hidutil UserKeyMapping 输出解析（install 保存前值 / uninstall 恢复用）
-        do {
-            expect(KeyRemapper.parseUserKeyMapping("")?.isEmpty == true, "空输出 → 空映射")
-            expect(KeyRemapper.parseUserKeyMapping("RegistryID  Key  Value\n100001209 UserKeyMapping (null)\n")?.isEmpty == true,
-                   "(null) → 空映射")
-            expect(KeyRemapper.parseUserKeyMapping("100001209 UserKeyMapping (\n)\n")?.isEmpty == true,
-                   "空数组 → 空映射")
-            // 实机 --get 输出原样（含表头、缩进）
-            let sample = """
-            RegistryID  Key                   Value
-            100001209   UserKeyMapping   (
-                    {
-                    HIDKeyboardModifierMappingDst = 30064771177;
-                    HIDKeyboardModifierMappingSrc = 30064771146;
-                },
-                    {
-                    HIDKeyboardModifierMappingDst = 30064771178;
-                    HIDKeyboardModifierMappingSrc = 30064771173;
-                }
-            )
-            """
-            let pairs = KeyRemapper.parseUserKeyMapping(sample)
-            expect(pairs?.count == 2
-                   && pairs?[0].src == 30064771146 && pairs?[0].dst == 30064771177
-                   && pairs?[1].src == 30064771173 && pairs?[1].dst == 30064771178,
-                   "plist 风格条目解析", "\(String(describing: pairs))")
-            expect(KeyRemapper.parseUserKeyMapping("hidutil: unexpected error") == nil,
-                   "无法识别输出 → nil（解析失败，按空映射恢复并记日志）")
-            expect(KeyRemapper.parseUserKeyMapping("( { HIDKeyboardModifierMappingSrc = 1; } )") == nil,
-                   "条目缺 Dst → nil（解析失败）")
-        }
-
-        // 终审-1. hidutil 映射在位判据：完整 (src,dst) 对比（缺失/错目标/同源重复都不算在位）。
-        do {
-            let good = KeyRemapper.expectedMappingPairs
-            expect(KeyRemapper.mappingSatisfied(good), "映射在位：完整正确表 → true")
-            expect(KeyRemapper.mappingSatisfied(good + [((0x700000000 as UInt64) + 0x999, (0x700000000 as UInt64) + 0x998)]),
-                   "映射在位：额外第三方条目不影响判定")
-            expect(!KeyRemapper.mappingSatisfied(Array(good.dropFirst())),
-                   "映射在位：缺一条 → false")
-            var wrongDst = good
-            wrongDst[0].dst &+= 1
-            expect(!KeyRemapper.mappingSatisfied(wrongDst),
-                   "映射在位：目标被改错 → false（健康检查会修复）")
-            expect(!KeyRemapper.mappingSatisfied(good + [(good[0].src, good[0].dst &+ 1)]),
-                   "映射在位：同源冲突重复条目 → false")
-        }
-
-        // D11. Secure Input 映射形态：期间 tap 收不到按键，映射切到不依赖 tap 的安全形态。
-        do {
-            typealias KR = KeyRemapper
-            expect(KR.mappingMode(secureInput: false, suspended: false) == .relay
-                   && KR.mappingMode(secureInput: false, suspended: true) == .relay
-                   && KR.mappingMode(secureInput: true, suspended: false) == .secureInput
-                   && KR.mappingMode(secureInput: true, suspended: true) == .secureInputPaused,
-                   "Secure Input 形态判据：非安全输入=中转；安全输入=安全形态；安全输入+暂停=全静默")
-            let relay = KR.pairs(for: .relay)
-            let secure = KR.pairs(for: .secureInput)
-            let paused = KR.pairs(for: .secureInputPaused)
-            let srcOf: (RemoteKey) -> UInt32 = { k in KR.table.first { $0.key == k }!.src }
-            let nativeSrcs = Set(KR.nativeInSecureInput.map(srcOf))
-            expect(secure.allSatisfy { !nativeSrcs.contains($0.src) }
-                   && Set(secure.map(\.src)) == Set(relay.map(\.src)).subtracting(nativeSrcs),
-                   "Secure Input：方向/OK/音量不映射（回原生），其余本程序源键仍被接管")
-            expect(secure.filter { $0.src != 0x3E }.allSatisfy { $0.dst == KR.inertUsage }
-                   && secure.contains { $0.src == 0x3E && $0.dst == 0x70 },
-                   "Secure Input：Home/菜单/TV/电源 → F21 静默；语音 F5 仍静默")
-            expect([RemoteKey.home, .menu, .tv, .power].allSatisfy { k in secure.contains { $0.src == srcOf(k) } },
-                   "Secure Input：有副作用的原生键（Home/Application/`/电源）不放行")
-            expect(Set(paused.map(\.src)) == Set(relay.map(\.src)) && paused.allSatisfy { $0.dst == KR.inertUsage },
-                   "Secure Input + 暂停：遥控键全部静默（D9 暂停语义不破）")
-            // 真键盘不受影响：所有形态只触碰本程序源键（与正常中转表同一源集合的子集）
-            let ours = Set(relay.map(\.src))
-            expect([secure, paused].allSatisfy { Set($0.map(\.src)).isSubset(of: ours) },
-                   "Secure Input 形态不引入新源键（真键盘与残留清理口径不变）")
-            let wide: ([(src: UInt32, dst: UInt32)]) -> [(src: UInt64, dst: UInt64)] = { ps in
-                ps.map { (0x700000000 + UInt64($0.src), 0x700000000 + UInt64($0.dst)) }
-            }
-            expect(KR.mappingSatisfied(wide(secure), mode: .secureInput)
-                   && !KR.mappingSatisfied(wide(relay), mode: .secureInput)
-                   && !KR.mappingSatisfied(wide(secure), mode: .relay)
-                   && KR.mappingSatisfied(wide(paused), mode: .secureInputPaused)
-                   && !KR.mappingSatisfied(wide(secure), mode: .secureInputPaused),
-                   "在位判据按形态校验：Secure Input 期间中转表算不在位（健康检查不会修回中转表），反之亦然")
-            // 状态迁移（无 tap：只切形态不写 hidutil）
-            let saved = KR.mode
-            let eng = TapEngine(delegate: nil)
-            eng.applySecureInput(true)
-            let m1 = KR.mode
-            eng.applySecureInput(true)
-            let m2 = KR.mode
-            eng.applySecureInput(false)
-            let m3 = KR.mode
-            expect(m1 == .secureInput && m2 == .secureInput && m3 == .relay && !eng.isSecureInputActive,
-                   "Secure Input 迁移：进入切安全形态、重复进入幂等、退出恢复中转表", "\(m1) \(m2) \(m3)")
-            KR.setMode(saved)
-        }
-
-        // 终审-2. 单实例锁 owner 信息解析（GUI/CLI 分流提示的判定依据）。
-        do {
-            let owner = HealthMonitor.parseLockOwner(Data(#"{"pid":1234,"mode":"cli"}"#.utf8))
-            expect(owner == HealthMonitor.LockOwner(pid: 1234, mode: "cli"), "锁 owner JSON 解析")
-            expect(HealthMonitor.parseLockOwner(Data()) == nil, "锁 owner 空内容 → nil")
-            expect(HealthMonitor.parseLockOwner(Data("garbage".utf8)) == nil, "锁 owner 坏内容 → nil")
-            if let data = try? JSONEncoder().encode(HealthMonitor.LockOwner(pid: getpid(), mode: "gui")) {
-                expect(HealthMonitor.parseLockOwner(data)?.mode == "gui", "锁 owner 编码往返")
-            } else { expect(false, "锁 owner 编码往返") }
-        }
-
-        // 终审-3. 健康态三态化：映射查询失败 ≠ 缺失（保留旧值 + degraded 提示）。
-        do {
-            var s = HealthSources(keysEnabled: true, bleConnected: true, tapAlive: true,
-                                  mappingInstalled: true, accessibilityGranted: true,
-                                  inputMonitoringGranted: true)
-            s.mappingQueryFailed = true
-            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
-                expect(why.count == 1 && why[0].contains("查询失败"),
-                       "健康态：查询失败 → degraded 提示（映射仍按在位算）", "\(why)")
-            } else {
-                expect(false, "健康态：查询失败应为 degraded",
-                       HealthMonitor.describe(HealthMonitor.computeOverall(s)))
-            }
-            s.suspended = true
-            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
-                expect(why.allSatisfy { !$0.contains("查询失败") }, "健康态：暂停期间不报查询失败", "\(why)")
-            }
-        }
-
-        // 终审-4. 方向键分流：鼠标模式捕获态 → 吞给引擎（MouseMode 消费），autorepeat 吞弃。
-        do {
-            var r = TapRoute()
-            r.nativeDirections = [.up, .down, .left, .right]
-            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: r) == .rewrite(126),
-                   "鼠标模式关闭：方向仍原生改写")
-            r.mouseCapture = true
-            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: r) == .engine,
-                   "鼠标模式：方向 → engine")
-            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: true, route: r) == .drop,
-                   "鼠标模式：autorepeat → drop")
-            r.mouseCapture = false
-            r.systemUICapture = true
-            expect(KeyRemapper.directionVerdict(key: .left, isRepeat: false, route: r) == .engine
-                   && KeyRemapper.directionVerdict(key: .right, isRepeat: true, route: r) == .drop,
-                   "调度中心模式：方向 → engine，autorepeat → drop")
-            var ui = r
-            ui.uiCapture = true
-            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: ui) == .engine,
-                   "浮层捕获优先级不受鼠标位影响")
-        }
-
         // 终审-5. 宏 delay 解码限界：负数拒绝、超大 clamp 到 60s（防 useconds_t trap）。
         do {
             let d = JSONDecoder()
@@ -691,172 +516,6 @@ enum SelfTest {
                        == .delay(ms: 0), "宏 delay 0 合法")
         }
 
-        // 加固-3. resetInputState：清瞬时层/OK 物理态/在途定时器（设备移除/睡眠/tap 失效恢复路径）
-        expect(MappingEngine.resetSelfCheck(), "MappingEngine resetInputState 自测")
-        expect(MappingEngine.escapeHatchSelfCheck(), "全局逃生键（长按菜单 1.5s）自测")
-        expect(MappingEngine.suspendSelfCheck(), "暂停遥控 suspend/resume 状态机自测")
-
-        // 暂停遥控：健康判定与自动重装豁免（纯逻辑）。
-        do {
-            var s = HealthSources()
-            s.keysEnabled = true
-            s.bleConnected = true
-            s.tapAlive = false          // 暂停期间 tap/映射不按故障判定
-            s.mappingInstalled = false
-            s.suspended = true
-            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
-                expect(why.count == 1 && why[0].contains("暂停"), "健康态：暂停 → 仅提示不算故障", "\(why)")
-            } else {
-                expect(false, "健康态：暂停应为 degraded 提示", HealthMonitor.describe(HealthMonitor.computeOverall(s)))
-            }
-            s.suspended = false
-            if case .broken = HealthMonitor.computeOverall(s) {} else {
-                expect(false, "健康态：恢复后 tap 失效重新按故障判定")
-            }
-            expect(TapEngine.shouldAutoReinstall(tapEnabled: true, mappingInstalled: false)
-                   && !TapEngine.shouldAutoReinstall(tapEnabled: true, mappingInstalled: true)
-                   && !TapEngine.shouldAutoReinstall(tapEnabled: false, mappingInstalled: false),
-                   "TapEngine 自动重装判据：在位/无 tap 豁免（暂停期间照常重装，映射是吞键前提）")
-            // 暂停遥控：遥控器完全惰性，真键盘不受影响
-            let relayCodes = KeyRemapper.table.map(\.keycode)
-            let realKeyboard: [Int64] = [0, 36, 49, 51, 53, 123, 124, 125, 126, 96, 122]  // a/Return/Space/Delete/Esc/方向/F5/F1
-            expect(relayCodes.allSatisfy { TapEngine.swallowWhileSuspended(keycode: $0, suspended: true) }
-                   && !relayCodes.contains { TapEngine.swallowWhileSuspended(keycode: $0, suspended: false) }
-                   && !realKeyboard.contains { TapEngine.swallowWhileSuspended(keycode: $0, suspended: true) },
-                   "暂停遥控：全部遥控中转键（方向/OK/Home/菜单/TV/电源/音量）吞弃，真键盘放行，恢复后不吞")
-            let ignored = VoiceBridgeApp.sessionPlan(switchInput: true, doubao: true, suspended: true)
-            let live = VoiceBridgeApp.sessionPlan(switchInput: true, doubao: true, suspended: false)
-            let mac = VoiceBridgeApp.sessionPlan(switchInput: false, doubao: true, suspended: false)
-            expect(!ignored.switchMic && !ignored.trigger && !ignored.forwardAudio
-                   && live.switchMic && live.trigger && live.forwardAudio
-                   && !mac.switchMic && mac.trigger && mac.forwardAudio,
-                   "暂停遥控：语音键会话被忽略（不切麦克风、不触发豆包、不转发音频）")
-        }
-
-        // M6-1. EnvironmentCheck API 健全性：只断言可调用不崩、返回结构完整，
-        //       不断言具体授权状态（取决于运行环境）。
-        do {
-            func stateTag(_ s: EnvCheckState) -> String {
-                switch s {
-                case .granted: return "granted"
-                case .denied: return "denied"
-                case .unknown: return "unknown"
-                }
-            }
-            let ax = EnvironmentCheck.accessibility()
-            expect(ax.guideURL?.scheme == "x-apple.systempreferences",
-                   "EnvCheck 辅助功能可调用+设置面板URL", stateTag(ax.state))
-            let im = EnvironmentCheck.inputMonitoring()
-            expect(im.guideURL?.scheme == "x-apple.systempreferences",
-                   "EnvCheck 输入监控可调用+设置面板URL", stateTag(im.state))
-            let bh = EnvironmentCheck.blackHole()
-            expect(bh.guideURL?.host == "existential.audio",
-                   "EnvCheck BlackHole 可调用+官方下载URL", stateTag(bh.state))
-            let rc = EnvironmentCheck.remoteConnected()
-            expect((rc.state == .granted || rc.state == .denied)
-                   && rc.guideURL?.scheme == "x-apple.systempreferences",
-                   "EnvCheck 遥控器枚举可调用+蓝牙面板URL", stateTag(rc.state))
-
-            expect(!PermissionGate.needsOnboarding(
-                hasCompletedOnboarding: true, bluetooth: .allowedAlways,
-                accessibility: .granted, inputMonitoring: .granted),
-                "启动权限门槛：向导完成且三项授权齐全 → 不弹")
-            expect(PermissionGate.needsOnboarding(
-                hasCompletedOnboarding: true, bluetooth: .denied,
-                accessibility: .granted, inputMonitoring: .granted),
-                "启动权限门槛：蓝牙撤权 → 重弹向导")
-            expect(PermissionGate.needsOnboarding(
-                hasCompletedOnboarding: true, bluetooth: .allowedAlways,
-                accessibility: .denied, inputMonitoring: .granted),
-                "启动权限门槛：辅助功能撤权 → 重弹向导")
-            expect(PermissionGate.needsOnboarding(
-                hasCompletedOnboarding: false, bluetooth: .allowedAlways,
-                accessibility: .granted, inputMonitoring: .granted),
-                "启动权限门槛：首次启动 → 弹向导")
-            expect(PermissionGate.shouldUseReauth(
-                hasCompletedOnboarding: true, bluetooth: .allowedAlways,
-                lostCorePermissions: ["辅助功能"]),
-                "启动权限路由：仅核心权限撤销 → 精简重授权")
-            expect(!PermissionGate.shouldUseReauth(
-                hasCompletedOnboarding: true, bluetooth: .denied,
-                lostCorePermissions: ["辅助功能"]),
-                "启动权限路由：蓝牙与核心权限同时失效 → 完整向导")
-        }
-
-        // 稳定性-1. HealthMonitor.computeOverall 四源汇聚纯逻辑
-        do {
-            var s = HealthSources(keysEnabled: true, bleConnected: true, tapAlive: true,
-                                  mappingInstalled: true, accessibilityGranted: true,
-                                  inputMonitoringGranted: true)
-            expect(HealthMonitor.computeOverall(s) == .healthy, "健康态：四源全好 → healthy")
-            s.bleConnected = false
-            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
-                expect(why.count == 1 && why[0].contains("蓝牙"), "健康态：BLE 断开 → degraded(蓝牙)", "\(why)")
-            } else { expect(false, "健康态：BLE 断开 → degraded") }
-            s.tapAlive = false
-            if case .broken(let why) = HealthMonitor.computeOverall(s) {
-                expect(why.contains(where: { $0.contains("CGEventTap") }), "健康态：tap 失效 → broken", "\(why)")
-            } else { expect(false, "健康态：tap 失效 → broken") }
-            s = HealthSources(keysEnabled: false, bleConnected: true, tapAlive: false,
-                              mappingInstalled: false, accessibilityGranted: true,
-                              inputMonitoringGranted: true)
-            expect(HealthMonitor.computeOverall(s) == .healthy, "健康态：未启用按键模式时 tap/映射不参与判定")
-            s.accessibilityGranted = false
-            if case .broken = HealthMonitor.computeOverall(s) {
-                expect(true, "健康态：辅助功能撤权 → broken")
-            } else { expect(false, "健康态：辅助功能撤权 → broken") }
-            s = HealthSources(keysEnabled: true, bleConnected: true, tapAlive: true,
-                              mappingInstalled: false, accessibilityGranted: true,
-                              inputMonitoringGranted: true)
-            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
-                expect(why.contains(where: { $0.contains("中转映射") }), "健康态：映射缺失 → degraded(映射)", "\(why)")
-            } else { expect(false, "健康态：映射缺失 → degraded") }
-        }
-
-        // 稳定性-2. 单实例锁：路径生成 + flock 独占互斥（同进程二次 open 也拿不到）
-        do {
-            expect(HealthMonitor.lockFilePath().hasSuffix("AgentController/agentcontroller.lock"),
-                   "锁文件路径生成", HealthMonitor.lockFilePath())
-            let tmp = NSTemporaryDirectory() + "miremote-selftest-\(getpid()).lock"
-            defer { unlink(tmp) }
-            let fd1 = HealthMonitor.tryLock(path: tmp)
-            expect(fd1 != nil, "首次加锁成功")
-            expect(HealthMonitor.tryLock(path: tmp) == nil, "锁被持有时二次加锁失败（独占非阻塞）")
-            if let fd1 { flock(fd1, LOCK_UN); close(fd1) }
-            let fd2 = HealthMonitor.tryLock(path: tmp)
-            expect(fd2 != nil, "释放后可重新加锁")
-            if let fd2 { flock(fd2, LOCK_UN); close(fd2) }
-        }
-
-        // 稳定性-3. --login-item 参数解析三态 + 非法值
-        do {
-            expect(LoginItemCommand(rawValue: "on") == .on
-                   && LoginItemCommand(rawValue: "off") == .off
-                   && LoginItemCommand(rawValue: "status") == .status, "--login-item 三态解析")
-            expect(LoginItemCommand(rawValue: "enable") == nil
-                   && LoginItemCommand(rawValue: "") == nil, "--login-item 非法值拒绝")
-        }
-
-        // 稳定性-4. RepairReport 结构与文案纯逻辑（needsUser/exitCode/lines）
-        do {
-            let allOK = RepairReport(items: [
-                RepairItem(name: "甲", status: .ok, message: "已就绪", guideURL: nil),
-                RepairItem(name: "乙", status: .repaired, message: "已清理", guideURL: nil),
-                RepairItem(name: "丙", status: .info, message: "仅提示", guideURL: nil),
-            ])
-            expect(!allOK.needsUser && allOK.exitCode == 0, "RepairReport 全好/已修/提示 → 退出码 0")
-            let bad = RepairReport(items: [
-                RepairItem(name: "权限", status: .needsUser, message: "去系统设置勾选",
-                           guideURL: URL(string: "x-apple.systempreferences:com.apple.preference.security")),
-            ])
-            expect(bad.needsUser && bad.exitCode == 1, "RepairReport 有需处理项 → 退出码 1")
-            let lines = bad.lines()
-            expect(lines.count == 1 && lines[0].contains("[需处理]") && lines[0].contains("权限")
-                   && lines[0].contains("去系统设置勾选") && lines[0].contains("x-apple.systempreferences"),
-                   "RepairReport 文案含标记/名称/指引/URL", lines.first ?? "")
-            expect(allOK.lines().allSatisfy { !$0.contains("http") },
-                   "非需处理项不拼接 guideURL")
-        }
         // M5-1. ConfigStore 写回往返（临时文件；pretty/sortedKeys 编码稳定）
         do {
             let tmp = FileManager.default.temporaryDirectory
@@ -908,27 +567,6 @@ enum SelfTest {
                    "配置备份：已有备份不被覆盖")
         }
 
-        // M5-2. Action 人类可读摘要（ActionPicker 关闭态 / 预设预览共用的纯函数）
-        expect(ActionSummary.selfCheck(), "ActionSummary 摘要渲染")
-
-        // M5-3. RemoteDiagram 几何命中测试（13 键 + 空白区）
-        expect(RemoteDiagramGeometry.selfCheck(), "RemoteDiagram 命中测试")
-
-        // M5-4. 键展示元数据齐备（13 键中文名/usage/徽标）
-        expect(KeyDisplay.selfCheck(), "KeyDisplay 13 键元数据齐备")
-
-        // 电量特征解析：实机 GATT 0x2A19 当前上报 0x61（97%）。
-        expect(ATVVBridge.parseBatteryLevel(Data([0x61])) == 97, "Battery Level 0x61 → 97%")
-        expect(ATVVBridge.parseBatteryLevel(Data([0xFF])) == nil, "Battery Level 无效值 0xFF 忽略（不显示成满电）")
-        expect(ATVVBridge.parseBatteryLevel(Data([0x64])) == 100, "Battery Level 0x64 → 100%")
-        expect(ATVVBridge.parseBatteryLevel(Data([0x00])) == 0, "Battery Level 0x00 → 0%")
-        expect(ATVVBridge.parseBatteryLevel(Data()) == nil, "Battery Level 空包忽略")
-
-        // ===== M5 v2：浮层体系 / uiCapture 路由 / 默认配置 v2 =====
-
-        // v2-1. uiCapture 路由纯逻辑：捕获态事件全量转交浮层、方向键分流吞给引擎、关闭恢复。
-        expect(MappingEngine.uiCaptureSelfCheck(), "MappingEngine uiCapture 路由自测")
-
         // v2-2. Action.overlay JSON 往返 + 未知浮层名不影响解码（名字是自由字符串）。
         do {
             let a = Action.overlay("window_picker")
@@ -938,30 +576,6 @@ enum SelfTest {
                 Action.self, from: Data(#"{"type":"overlay","value":"system_menu"}"#.utf8))
             expect(parsed == .overlay("system_menu"), "overlay JSON 字面量解析")
         } catch { expect(false, "Action.overlay JSON", "\(error)") }
-
-        // v2-3. show_desktop 走 Mission Control 系统入口，不依赖用户 Fn/F11 快捷键偏好。
-        expect(WorkspaceActions.shortcuts[.showDesktop] == nil,
-               "show_desktop 使用直接系统入口而非易失效的 Fn+F11")
-        TransientSystemUI.markMissionControlEntered(nowNs: 100)
-        expect(TransientSystemUI.isMissionControlActive(nowNs: 101),
-               "Mission Control 进入后方向捕获态有效")
-        expect(TransientSystemUI.consumeMissionControlExit(nowNs: 101),
-               "Mission Control 进入后退出令牌可消费")
-        expect(!TransientSystemUI.consumeMissionControlExit(nowNs: 102),
-               "Mission Control 退出令牌只消费一次")
-        TransientSystemUI.markMissionControlEntered(nowNs: 100)
-        expect(!TransientSystemUI.consumeMissionControlExit(nowNs: 21_000_000_000),
-               "Mission Control 退出令牌超时自动作废")
-
-        // v2-4. 浮层数据模型：系统功能菜单目录 + 网格移动纯逻辑。
-        expect(SystemMenuCatalog.selfCheck(), "系统功能菜单目录/网格移动自测")
-        expect(WindowPickerFlow.nextAfterMenu(currentAppOnly: false) == true
-               && WindowPickerFlow.nextAfterMenu(currentAppOnly: true) == nil,
-               "窗口选择器菜单键：全局 → 当前 App → 关闭")
-        expect(WindowSwitcher.globalListOptions.rawValue == CGWindowListOption.excludeDesktopElements.rawValue
-               && !WindowSwitcher.globalListOptions.contains(.optionOnScreenOnly)
-               && WindowSwitcher.visibleListOptions.contains(.optionOnScreenOnly),
-               "窗口选择器全局范围使用 optionAll 跨桌面")
 
         // v2-5. 默认配置 v2 结构断言（DESIGN §3.1b 心智模型）。
         do {
@@ -1030,7 +644,7 @@ enum SelfTest {
                    "飞书 TV 仍进控制模式，且 HUD 列出飞书静音")
 
             // 端到端：默认配置下切到飞书，按一次 OK 必须真的发出 ⌘Return（用户实际场景）。
-            expect(MappingEngine.baseOverrideSelfCheck(), "飞书 OK 短按端到端产出 ⌘Return")
+            MappingEngine.baseOverrideSelfCheck(into: ctx)
 
             expect(!HintBarCatalog.visible(overlayActive: false, layer: 0)
                    && HintBarCatalog.visible(overlayActive: false, layer: 1)
@@ -1169,16 +783,696 @@ enum SelfTest {
             expect(bad == nil, "预设不占用 v2 导航键 base 槽位", bad ?? "")
         }
 
-        // M5-5. 录制键名反查表：常用键可反查、别名不夺位
-        expect(KeyNameLookup.canonical[36] == "return"
-               && KeyNameLookup.canonical[53] == "escape"
-               && KeyNameLookup.canonical[51] == "delete"
-               && KeyNameLookup.canonical[126] == "up_arrow",
-               "KeyNameLookup 反查表规范名")
-        // 修饰键设备位 → 名称
-        expect(KeyNameLookup.mods(fromRawFlags: 0x08 | 0x02).sorted() == ["left_cmd", "left_shift"]
-               && KeyNameLookup.mods(fromRawFlags: 0x40) == ["right_option"],
-               "KeyNameLookup 左右修饰位解析")
+        // FX-1. doubleMs 收敛（P7）：默认配置里存在双击绑定的键（Zoom TV），故 doubleMs 必须 >0。
+        do {
+            let cfg = defaultConfig()
+            let hasDouble = cfg.profiles.values.contains { profile in
+                profile.values.contains { $0.double != nil }
+            }
+            expect(hasDouble, "默认配置存在双击绑定（Zoom TV）")
+            expect(cfg.settings.doubleMs == 250 && MappingConfig.Settings().doubleMs == 250,
+                   "doubleMs 默认 250（有双击绑定时窗口必须 >0）", "\(cfg.settings.doubleMs)")
+        }
+
+        // FX-2. 鼠标模式入口（P4）：默认配置电源长按 = mouse_mode。
+        expect(defaultConfig().profiles["global"]?["power"]?.hold == .mouseMode,
+               "默认配置：电源长按=鼠标模式入口")
+
+        // FX-4. app_mru_back 是合法的 system 动作 JSON（可绑定）。
+        do {
+            let parsed = try? JSONDecoder().decode(
+                Action.self, from: Data(#"{"type":"system","value":"app_mru_back"}"#.utf8))
+            expect(parsed == .system("app_mru_back"), "system(app_mru_back) JSON 可解析绑定")
+        }
+
+        // FX-5. vibe 对齐抽查：ChatGPT 桌面预设入库、飞书静音键改官方值、
+        // 零同按原则下预设不占 TV hold（长按让位全局 App 轮盘）、不含 OK 手势。
+        do {
+            expect(Presets.workPresets.contains { $0.id == "ai_chatgpt_desktop" }
+                   && Presets.chatGPT.bundleID == "com.openai.chat"
+                   && Presets.chatGPT.bindings["menu"]?.layers?["2"] == .keyStroke(key: "k", mods: ["left_cmd"]),
+                   "ChatGPT 桌面预设（控制模式菜单=Cmd+K）")
+            expect(Presets.feishu.bundleID == "com.electron.lark"
+                   && Presets.feishu.bindings["menu"]?.layers?["2"]
+                       == .keyStroke(key: "d", mods: ["left_option", "left_shift"])
+                   && Presets.feishu.bindings["tv"] == nil
+                   && Presets.feishu.bindings["ok"]?.tap == .keyStroke(key: "return", mods: ["left_cmd"]),
+                   "飞书：OK=⌘Enter 发送、静音进控制模式菜单、TV 归还控制模式")
+            expect(Presets.weChat.bindings["menu"]?.layers?["2"] != nil
+                   && Presets.weChat.bindings["menu"]?.tap == nil,
+                   "微信控制模式菜单=文件传输助手宏且不占菜单 base 槽")
+            var combo: String? = nil
+            outer: for p in Presets.layerPresets + Presets.workPresets {
+                for (key, b) in p.bindings {
+                    if let g = b.gesture, !g.isEmpty { combo = "\(p.id).\(key).gesture"; break outer }
+                    if key == "tv", b.hold != nil { combo = "\(p.id).tv.hold"; break outer }
+                }
+            }
+            expect(combo == nil, "工作/层预设零同按：无手势、TV hold 让位轮盘", combo ?? "")
+        }
+
+        // CZ-1. Settings 新增覆盖项向后兼容：旧 JSON（无新字段）照常解码为 nil/默认。
+        do {
+            let old = #"{"holdMs":350,"doubleMs":250}"#
+            let s = try? JSONDecoder().decode(MappingConfig.Settings.self, from: Data(old.utf8))
+            expect(s != nil && s?.remoteVendorID == nil && s?.remoteProductID == nil
+                   && s?.voiceOutputDevice == nil && s?.terminalApps == nil,
+                   "旧 settings JSON 解码兼容（新字段全 nil）")
+            let new = #"{"holdMs":350,"doubleMs":250,"remoteVendorID":4660,"remoteProductID":43981,"voiceOutputDevice":"Loopback Audio","terminalApps":["com.example.term"]}"#
+            let s2 = try? JSONDecoder().decode(MappingConfig.Settings.self, from: Data(new.utf8))
+            expect(s2?.remoteVendorID == 0x1234 && s2?.remoteProductID == 0xABCD
+                   && s2?.voiceOutputDevice == "Loopback Audio"
+                   && s2?.terminalApps == ["com.example.term"],
+                   "新 settings 字段解码")
+        }
+
+        // CZ-2. 遥控器 VID/PID 注入贯通：hidutil matching 串与 VID/PID 同步生成，
+        // 默认值与历史硬编码字面量逐字节一致。
+        do {
+            expect(RemoteIdentity.hidutilMatching(vendorID: 0x2717, productID: 0x32B8)
+                   == #"{"VendorID":0x2717,"ProductID":0x32B8}"#,
+                   "hidutil matching 默认串与旧硬编码一致")
+            RemoteIdentity.configure(vendorID: 0x1234, productID: 0xABCD)
+            expect(RemoteIdentity.vendorID == 0x1234
+                   && RemoteIdentity.hidutilMatching == #"{"VendorID":0x1234,"ProductID":0xABCD}"#,
+                   "配置注入的 VID/PID 贯通到 matching 串")
+            RemoteIdentity.configure(vendorID: nil, productID: nil)
+            expect(RemoteIdentity.vendorID == 0x2717 && RemoteIdentity.productID == 0x32B8,
+                   "VID/PID 配置缺省回落内置默认")
+        }
+
+        // CZ-4. 语音触发三级合并：CLI 覆盖 配置(voiceProfiles.global) 覆盖 内置默认。
+        do {
+            let d = AppServices.startupVoiceTriggerConfig(globalRule: nil, cliKey: nil, cliMode: nil, cliIME: nil)
+            expect(d == VoiceTriggerConfig(), "无配置无 CLI = 内置默认（右Option/hold/豆包）")
+            let rule = VoiceTriggerRule(keyName: "fn", mode: "tap", imeBundlePrefix: "com.example.ime")
+            let c = AppServices.startupVoiceTriggerConfig(globalRule: rule, cliKey: nil, cliMode: nil, cliIME: nil)
+            expect(c.keyName == "fn" && c.mode == .tap && c.imeBundlePrefix == "com.example.ime",
+                   "配置 global 规则覆盖内置默认")
+            let cli = AppServices.startupVoiceTriggerConfig(
+                globalRule: rule, cliKey: "f13", cliMode: "double", cliIME: .some(nil))
+            expect(cli.keyName == "f13" && cli.mode == .double && cli.imeBundlePrefix == nil,
+                   "CLI 三件套覆盖配置（--ime none → 不切输入法）")
+            let bad = AppServices.startupVoiceTriggerConfig(
+                globalRule: rule, cliKey: "no_such_key", cliMode: "no_such_mode", cliIME: nil)
+            expect(bad.keyName == "fn" && bad.mode == .tap, "CLI 坏值安全回落配置值")
+        }
+
+        // ===== T01: AgentController V1 品牌包名、旧配置导入与 RemoteKey 扩展预留 =====
+        do {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-t01-import-\(ProcessInfo.processInfo.processIdentifier)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let legacyURL = root.appendingPathComponent("MiRemote/config.json")
+            let targetURL = root.appendingPathComponent("AgentController/config.json")
+            try? FileManager.default.createDirectory(at: legacyURL.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            var legacyCfg = MappingConfig()
+            legacyCfg.profiles["global"] = [
+                "ok": KeyBinding(tap: .openApp("com.example.custom")),
+            ]
+            _ = ConfigStore.save(legacyCfg, to: legacyURL)
+
+            let imported = ConfigStore.importLegacyIfNeeded(from: legacyURL, to: targetURL)
+            let loadedImported = ConfigStore.load(from: targetURL)
+            expect(imported
+                   && loadedImported?.profiles["global"]?["ok"]?.tap == .openApp("com.example.custom")
+                   && FileManager.default.fileExists(atPath: legacyURL.path),
+                   "首次启动自动导入旧版 MiRemote 配置且不删除旧文件")
+
+            var existingCfg = MappingConfig()
+            existingCfg.profiles["global"] = [
+                "ok": KeyBinding(tap: .openApp("com.example.newer")),
+            ]
+            _ = ConfigStore.save(existingCfg, to: targetURL)
+            let reimported = ConfigStore.importLegacyIfNeeded(from: legacyURL, to: targetURL)
+            let loadedExisting = ConfigStore.load(from: targetURL)
+            expect(!reimported
+                   && loadedExisting?.profiles["global"]?["ok"]?.tap == .openApp("com.example.newer"),
+                   "已有 AgentController 配置不被旧 MiRemote 配置覆盖")
+
+            expect(ConfigStore.defaultURL().path.hasSuffix("/AgentController/config.json"),
+                   "默认配置路径迁至 AgentController/config.json", ConfigStore.defaultURL().path)
+            expect(HealthMonitor.lockFilePath().hasSuffix("/AgentController/agentcontroller.lock"),
+                   "单实例锁路径迁至 AgentController/agentcontroller.lock", HealthMonitor.lockFilePath())
+            expect(EventListener.socketPath().hasSuffix("/AgentController/events.sock"),
+                   "事件 socket 路径迁至 AgentController/events.sock", EventListener.socketPath())
+            expect(SettingsWindowLayout.mainTitle == "AgentController 设置",
+                   "设置窗标题升级为 AgentController 设置", SettingsWindowLayout.mainTitle)
+        }
+
+        do {
+            let extendedRaw = ["mute", "playPause", "inputSource", "youtube", "netflix", "star"]
+            let decodedKeys = extendedRaw.compactMap(RemoteKey.init(rawValue:))
+            expect(decodedKeys.count == 6 && RemoteKey.xiaomi13Keys.count == 13,
+                   "新旧配置编解码兼容扩展 RemoteKey 枚举：6 扩展键存在且保留 13 键基准",
+                   "\(decodedKeys.map(\.rawValue))")
+            var cfg = MappingConfig()
+            cfg.profiles["global"] = [
+                "mute": KeyBinding(tap: .system("mute")),
+                "inputSource": KeyBinding(tap: .overlay("app_wheel")),
+                "star": KeyBinding(tap: .focusInput),
+                "ok": KeyBinding(tap: .keyStroke(key: "return", mods: [])),
+            ]
+            if let encoded = try? JSONEncoder().encode(cfg),
+               let back = try? JSONDecoder().decode(MappingConfig.self, from: encoded) {
+                expect(back.profiles["global"]?["mute"]?.tap == .system("mute")
+                       && back.profiles["global"]?["inputSource"]?.tap == .overlay("app_wheel")
+                       && back.profiles["global"]?["star"]?.tap == .focusInput
+                       && back.profiles["global"]?["ok"]?.tap == .keyStroke(key: "return", mods: []),
+                       "含扩展 RemoteKey 的配置 JSON 无损往返")
+            } else {
+                expect(false, "含扩展 RemoteKey 的配置 JSON 无损往返")
+            }
+            let hasEmojiInKeyDisplay = RemoteKey.allCases.contains { k in
+                let texts = [KeyDisplay.name(k), KeyDisplay.badge(k), KeyDisplay.usage(k)]
+                return texts.contains { s in
+                    s.unicodeScalars.contains { $0.value >= 0x1F000 }
+                }
+            }
+            expect(KeyDisplay.selfCheck() && !hasEmojiInKeyDisplay,
+                   "KeyDisplay 覆盖全部 RemoteKey 且零 Emoji")
+        }
+    }
+
+    private static func runMapping(_ ctx: TestContext) {
+        func expect(_ cond: Bool, _ name: String, _ detail: String = "",
+                    file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, name, detail: detail, file: file, line: line)
+        }
+
+        MappingEngine.selfCheck(into: ctx)
+        MappingEngine.tapRouteSelfCheck(into: ctx)
+        MappingEngine.uiCaptureSelfCheck(into: ctx)
+        MappingEngine.baseOverrideSelfCheck(into: ctx)
+        MappingEngine.resetSelfCheck(into: ctx)
+        MappingEngine.escapeHatchSelfCheck(into: ctx)
+        MappingEngine.suspendSelfCheck(into: ctx)
+        BaseTapNote.selfCheck(into: ctx)
+        MappingEngine.baseTapNoteParityCheck(into: ctx)
+        SlotResolver.selfCheck(into: ctx)
+
+        // FX-3. MRU 回切纯逻辑（P6）：压栈去重/截断 + 回切目标挑选。
+        do {
+            var s: [String] = []
+            s = KeyMapperApp.mruPush(s, "a")
+            s = KeyMapperApp.mruPush(s, "b")
+            s = KeyMapperApp.mruPush(s, "c")
+            expect(s == ["c", "b", "a"], "MRU 压栈最新在前", "\(s)")
+            s = KeyMapperApp.mruPush(s, "b")
+            expect(s == ["b", "c", "a"], "MRU 重复项上浮去重", "\(s)")
+            s = KeyMapperApp.mruPush(s, "d")
+            expect(s == ["d", "b", "c", "a"], "MRU 容量 5 内不截断", "\(s)")
+            s = KeyMapperApp.mruPush(s, "e"); s = KeyMapperApp.mruPush(s, "f")
+            expect(s == ["f", "e", "d", "b", "c"], "MRU 容量截断到 5", "\(s)")
+            expect(KeyMapperApp.mruBackTarget(s, current: "f") == "e", "MRU 回切=第一个非当前项")
+            expect(KeyMapperApp.mruBackTarget(["d"], current: "d") == nil, "MRU 只有当前项时无目标")
+            expect(KeyMapperApp.mruBackTarget([], current: nil) == nil, "MRU 空栈无目标")
+        }
+
+        // ===== T02: 模块化 --self-test 诊断输出与套件过滤 =====
+        do {
+            var lines: [String] = []
+            let ctx = TestContext(suite: "mapping", output: { lines.append($0) })
+            ctx.expect(false, "demo assertion",
+                       file: "/repo/Sources/AgentController/Mapping/MappingEngine.swift",
+                       line: 412)
+            ctx.expect(true, "ok assertion")
+            expect(ctx.failedCount == 1 && ctx.passedCount == 1
+                   && lines.first == "FAIL [mapping] Sources/AgentController/Mapping/MappingEngine.swift:412 demo assertion",
+                   "模块子断言失败时输出精确文件行号与公开错误注解",
+                   lines.first ?? "<empty>")
+
+            expect(SelfTest.parseSuiteSelection([]) == .all
+                   && SelfTest.parseSuiteSelection(["mapping"]) == .single("mapping")
+                   && SelfTest.parseSuiteSelection(["nonexistent"]) == .unknown("nonexistent")
+                   && SelfTest.parseSuiteSelection(["mapping", "extra"]) == .invalidUsage,
+                   "命令行按套件名过滤运行单测及未知套件报错",
+                   "single=\(SelfTest.parseSuiteSelection(["mapping"])) unknown=\(SelfTest.parseSuiteSelection(["nonexistent"]))")
+        }
+    }
+
+    private static func runActions(_ ctx: TestContext) {
+        func expect(_ cond: Bool, _ name: String, _ detail: String = "",
+                    file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, name, detail: detail, file: file, line: line)
+        }
+
+        ActionRunner.selfCheck(into: ctx)
+        WorkspaceActions.selfCheck(into: ctx)
+
+        // M4-4. Macro 步骤序列纯逻辑（假 primitives 记录顺序与延时；嵌套限深 1 层）
+        do {
+            final class Recorder: MacroPrimitives {
+                var log: [String] = []
+                func perform(_ action: Action) { log.append("act(\(actionTag(action)))") }
+                func typeText(_ text: String) { log.append("text(\(text))") }
+                func wait(ms: Int) { log.append("wait(\(ms))") }
+                private func actionTag(_ a: Action) -> String {
+                    if case .keyStroke(let k, _) = a { return k }
+                    return "?"
+                }
+            }
+            let steps: [MacroStep] = [
+                .action(.keyStroke(key: "a", mods: [])),
+                .delay(ms: 50),
+                .text("hi"),
+                .action(.macro(steps: [.text("in"),
+                                       .action(.macro(steps: [.text("deep")]))])), // 第 2 层应被忽略
+            ]
+            let rec = Recorder()
+            MacroEngine.execute(steps, primitives: rec, depth: 0)
+            expect(rec.log == ["act(a)", "wait(20)", "wait(50)", "wait(20)", "text(hi)",
+                               "wait(20)", "text(in)", "wait(20)"],
+                   "Macro 步骤顺序/间隔/嵌套限深", "\(rec.log)")
+        }
+
+        // M4-4b. 宏 text 分段不拆 UTF-16 代理对（第 20 个单元恰为 emoji 前半时整对顺延到下一段）
+        do {
+            let text = String(repeating: "a", count: 19) + "\u{1F600}" + "bc"
+            let chunks = MacroEngine.utf16Chunks(text, size: 20)
+            expect(chunks.map(\.count) == [19, 4]
+                   && chunks.allSatisfy { String(decoding: $0, as: UTF16.self).unicodeScalars
+                       .allSatisfy { $0 != "\u{FFFD}" } }
+                   && chunks.flatMap { $0 } == Array(text.utf16),
+                   "宏 text 分段不拆代理对", "\(chunks.map(\.count))")
+            expect(MacroEngine.utf16Chunks("", size: 20).isEmpty
+                   && MacroEngine.utf16Chunks(String(repeating: "x", count: 40), size: 20).map(\.count) == [20, 20],
+                   "宏 text 分段边界")
+        }
+
+        // M4-5. MouseMode 加速曲线纯函数
+        expect(MouseMode.speed(afterSeconds: 0) == 4.0, "MouseMode 初速 4px/tick")
+        expect(abs(MouseMode.speed(afterSeconds: 0.75) - 22.0) < 0.001, "MouseMode 中点 22px/tick")
+        expect(MouseMode.speed(afterSeconds: 1.5) == 40.0, "MouseMode 1.5s 满速 40px/tick")
+        expect(MouseMode.speed(afterSeconds: 10) == 40.0, "MouseMode 满速封顶")
+        expect(MouseMode.speed(afterSeconds: -1) == 4.0, "MouseMode 负时长取初速")
+
+        // M4-6. MouseMode 方向向量（对角线/相消）
+        do {
+            let d1 = MouseMode.delta(dirs: [.up, .right], speed: 10)
+            expect(d1.dx == 10 && d1.dy == -10, "MouseMode 对角线向量")
+            let d2 = MouseMode.delta(dirs: [.left, .right], speed: 10)
+            expect(d2.dx == 0 && d2.dy == 0, "MouseMode 反向相消")
+        }
+
+        // M4-7. FocusInput 终端白名单判定
+        expect(FocusInput.isTerminalApp("com.mitchellh.ghostty")
+               && FocusInput.isTerminalApp("com.apple.Terminal")
+               && FocusInput.isTerminalApp("com.googlecode.iterm2"), "FocusInput 终端白名单命中")
+        expect(!FocusInput.isTerminalApp("com.google.Chrome")
+               && !FocusInput.isTerminalApp(nil), "FocusInput 非终端/空 bundle 判非")
+        let focusRoot = CGRect(x: 0, y: 0, width: 1200, height: 900)
+        let sidebarSearch = FocusInput.candidateScore(
+            role: "AXSearchField", label: "Search",
+            frame: CGRect(x: 20, y: 80, width: 220, height: 32), rootFrame: focusRoot,
+            focused: false, editable: true)
+        let bottomComposer = FocusInput.candidateScore(
+            role: "AXTextArea", label: "Message composer",
+            frame: CGRect(x: 280, y: 720, width: 800, height: 120), rootFrame: focusRoot,
+            focused: false, editable: true)
+        expect(bottomComposer > sidebarSearch, "FocusInput 底部编辑区优先于侧栏搜索框")
+
+        // M4-8. WindowSwitcher 纯逻辑（循环下标 + 全局目标挑选）
+        expect(WindowSwitcher.nextIndex(after: 0, count: 3) == 1
+               && WindowSwitcher.nextIndex(after: 2, count: 3) == 0
+               && WindowSwitcher.nextIndex(after: 5, count: 0) == 0, "WindowSwitcher 循环下标")
+        do {
+            typealias W = WindowSwitcher.WindowInfo
+            let wins = [W(pid: 1, windowID: 11, title: "front"),
+                        W(pid: 2, windowID: 22, title: ""),
+                        W(pid: 3, windowID: 33, title: "titled")]
+            expect(WindowSwitcher.pickGlobalTarget(wins)?.windowID == 33, "全局切换有标题优先")
+            expect(WindowSwitcher.pickGlobalTarget([wins[0], wins[1]])?.windowID == 22, "全局切换无标题兜底")
+            expect(WindowSwitcher.pickGlobalTarget([wins[0]]) == nil, "单窗口不切换")
+        }
+
+        // v2-3. show_desktop 走 Mission Control 系统入口，不依赖用户 Fn/F11 快捷键偏好。
+        expect(WorkspaceActions.shortcuts[.showDesktop] == nil,
+               "show_desktop 使用直接系统入口而非易失效的 Fn+F11")
+        TransientSystemUI.markMissionControlEntered(nowNs: 100)
+        expect(TransientSystemUI.isMissionControlActive(nowNs: 101),
+               "Mission Control 进入后方向捕获态有效")
+        expect(TransientSystemUI.consumeMissionControlExit(nowNs: 101),
+               "Mission Control 进入后退出令牌可消费")
+        expect(!TransientSystemUI.consumeMissionControlExit(nowNs: 102),
+               "Mission Control 退出令牌只消费一次")
+        TransientSystemUI.markMissionControlEntered(nowNs: 100)
+        expect(!TransientSystemUI.consumeMissionControlExit(nowNs: 21_000_000_000),
+               "Mission Control 退出令牌超时自动作废")
+
+        expect(WindowSwitcher.globalListOptions.rawValue == CGWindowListOption.excludeDesktopElements.rawValue
+               && !WindowSwitcher.globalListOptions.contains(.optionOnScreenOnly)
+               && WindowSwitcher.visibleListOptions.contains(.optionOnScreenOnly),
+               "窗口选择器全局范围使用 optionAll 跨桌面")
+
+        // CZ-3. 终端白名单可追加：配置项与内置列表合并，互不覆盖。
+        do {
+            FocusInput.extraTerminalBundles = ["com.example.myterm"]
+            expect(FocusInput.isTerminalApp("com.example.myterm")
+                   && FocusInput.isTerminalApp("com.apple.Terminal")
+                   && !FocusInput.isTerminalApp("com.google.Chrome"),
+                   "终端白名单配置追加生效且内置列表保留")
+            FocusInput.extraTerminalBundles = []
+        }
+
+        WindowSwitcher.filterSelfCheck(into: ctx)
+
+        expect(WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: ""), appName: "magpie") == "无标题窗口"
+               && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "magpie"), appName: "magpie") == "无标题窗口"
+               && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "收件箱"), appName: "magpie") == "收件箱"
+               && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "", onOtherSpace: true), appName: "x") == "其他桌面",
+               "窗口选择器：副标题取窗口标题，不重复 App 名")
+    }
+
+    private static func runHID(_ ctx: TestContext) {
+        func expect(_ cond: Bool, _ name: String, _ detail: String = "",
+                    file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, name, detail: detail, file: file, line: line)
+        }
+
+        expect(Set(KeyRemapper.table.map(\.key)).isSuperset(of: [.volUp, .volDown]),
+               "音量键进入映射引擎（基础音量 / AI 数字 2、3）")
+
+        // 加固-2. hidutil UserKeyMapping 输出解析（install 保存前值 / uninstall 恢复用）
+        do {
+            expect(KeyRemapper.parseUserKeyMapping("")?.isEmpty == true, "空输出 → 空映射")
+            expect(KeyRemapper.parseUserKeyMapping("RegistryID  Key  Value\n100001209 UserKeyMapping (null)\n")?.isEmpty == true,
+                   "(null) → 空映射")
+            expect(KeyRemapper.parseUserKeyMapping("100001209 UserKeyMapping (\n)\n")?.isEmpty == true,
+                   "空数组 → 空映射")
+            // 实机 --get 输出原样（含表头、缩进）
+            let sample = """
+            RegistryID  Key                   Value
+            100001209   UserKeyMapping   (
+                    {
+                    HIDKeyboardModifierMappingDst = 30064771177;
+                    HIDKeyboardModifierMappingSrc = 30064771146;
+                },
+                    {
+                    HIDKeyboardModifierMappingDst = 30064771178;
+                    HIDKeyboardModifierMappingSrc = 30064771173;
+                }
+            )
+            """
+            let pairs = KeyRemapper.parseUserKeyMapping(sample)
+            expect(pairs?.count == 2
+                   && pairs?[0].src == 30064771146 && pairs?[0].dst == 30064771177
+                   && pairs?[1].src == 30064771173 && pairs?[1].dst == 30064771178,
+                   "plist 风格条目解析", "\(String(describing: pairs))")
+            expect(KeyRemapper.parseUserKeyMapping("hidutil: unexpected error") == nil,
+                   "无法识别输出 → nil（解析失败，按空映射恢复并记日志）")
+            expect(KeyRemapper.parseUserKeyMapping("( { HIDKeyboardModifierMappingSrc = 1; } )") == nil,
+                   "条目缺 Dst → nil（解析失败）")
+        }
+
+        // 终审-1. hidutil 映射在位判据：完整 (src,dst) 对比（缺失/错目标/同源重复都不算在位）。
+        do {
+            let good = KeyRemapper.expectedMappingPairs
+            expect(KeyRemapper.mappingSatisfied(good), "映射在位：完整正确表 → true")
+            expect(KeyRemapper.mappingSatisfied(good + [((0x700000000 as UInt64) + 0x999, (0x700000000 as UInt64) + 0x998)]),
+                   "映射在位：额外第三方条目不影响判定")
+            expect(!KeyRemapper.mappingSatisfied(Array(good.dropFirst())),
+                   "映射在位：缺一条 → false")
+            var wrongDst = good
+            wrongDst[0].dst &+= 1
+            expect(!KeyRemapper.mappingSatisfied(wrongDst),
+                   "映射在位：目标被改错 → false（健康检查会修复）")
+            expect(!KeyRemapper.mappingSatisfied(good + [(good[0].src, good[0].dst &+ 1)]),
+                   "映射在位：同源冲突重复条目 → false")
+        }
+
+        // D11. Secure Input 映射形态：期间 tap 收不到按键，映射切到不依赖 tap 的安全形态。
+        do {
+            typealias KR = KeyRemapper
+            expect(KR.mappingMode(secureInput: false, suspended: false) == .relay
+                   && KR.mappingMode(secureInput: false, suspended: true) == .relay
+                   && KR.mappingMode(secureInput: true, suspended: false) == .secureInput
+                   && KR.mappingMode(secureInput: true, suspended: true) == .secureInputPaused,
+                   "Secure Input 形态判据：非安全输入=中转；安全输入=安全形态；安全输入+暂停=全静默")
+            let relay = KR.pairs(for: .relay)
+            let secure = KR.pairs(for: .secureInput)
+            let paused = KR.pairs(for: .secureInputPaused)
+            let srcOf: (RemoteKey) -> UInt32 = { k in KR.table.first { $0.key == k }!.src }
+            let nativeSrcs = Set(KR.nativeInSecureInput.map(srcOf))
+            expect(secure.allSatisfy { !nativeSrcs.contains($0.src) }
+                   && Set(secure.map(\.src)) == Set(relay.map(\.src)).subtracting(nativeSrcs),
+                   "Secure Input：方向/OK/音量不映射（回原生），其余本程序源键仍被接管")
+            expect(secure.filter { $0.src != 0x3E }.allSatisfy { $0.dst == KR.inertUsage }
+                   && secure.contains { $0.src == 0x3E && $0.dst == 0x70 },
+                   "Secure Input：Home/菜单/TV/电源 → F21 静默；语音 F5 仍静默")
+            expect([RemoteKey.home, .menu, .tv, .power].allSatisfy { k in secure.contains { $0.src == srcOf(k) } },
+                   "Secure Input：有副作用的原生键（Home/Application/`/电源）不放行")
+            expect(Set(paused.map(\.src)) == Set(relay.map(\.src)) && paused.allSatisfy { $0.dst == KR.inertUsage },
+                   "Secure Input + 暂停：遥控键全部静默（D9 暂停语义不破）")
+            // 真键盘不受影响：所有形态只触碰本程序源键（与正常中转表同一源集合的子集）
+            let ours = Set(relay.map(\.src))
+            expect([secure, paused].allSatisfy { Set($0.map(\.src)).isSubset(of: ours) },
+                   "Secure Input 形态不引入新源键（真键盘与残留清理口径不变）")
+            let wide: ([(src: UInt32, dst: UInt32)]) -> [(src: UInt64, dst: UInt64)] = { ps in
+                ps.map { (0x700000000 + UInt64($0.src), 0x700000000 + UInt64($0.dst)) }
+            }
+            expect(KR.mappingSatisfied(wide(secure), mode: .secureInput)
+                   && !KR.mappingSatisfied(wide(relay), mode: .secureInput)
+                   && !KR.mappingSatisfied(wide(secure), mode: .relay)
+                   && KR.mappingSatisfied(wide(paused), mode: .secureInputPaused)
+                   && !KR.mappingSatisfied(wide(secure), mode: .secureInputPaused),
+                   "在位判据按形态校验：Secure Input 期间中转表算不在位（健康检查不会修回中转表），反之亦然")
+            // 状态迁移（无 tap：只切形态不写 hidutil）
+            let saved = KR.mode
+            let eng = TapEngine(delegate: nil)
+            eng.applySecureInput(true)
+            let m1 = KR.mode
+            eng.applySecureInput(true)
+            let m2 = KR.mode
+            eng.applySecureInput(false)
+            let m3 = KR.mode
+            expect(m1 == .secureInput && m2 == .secureInput && m3 == .relay && !eng.isSecureInputActive,
+                   "Secure Input 迁移：进入切安全形态、重复进入幂等、退出恢复中转表", "\(m1) \(m2) \(m3)")
+            KR.setMode(saved)
+        }
+
+        // 终审-4. 方向键分流：鼠标模式捕获态 → 吞给引擎（MouseMode 消费），autorepeat 吞弃。
+        do {
+            var r = TapRoute()
+            r.nativeDirections = [.up, .down, .left, .right]
+            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: r) == .rewrite(126),
+                   "鼠标模式关闭：方向仍原生改写")
+            r.mouseCapture = true
+            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: r) == .engine,
+                   "鼠标模式：方向 → engine")
+            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: true, route: r) == .drop,
+                   "鼠标模式：autorepeat → drop")
+            r.mouseCapture = false
+            r.systemUICapture = true
+            expect(KeyRemapper.directionVerdict(key: .left, isRepeat: false, route: r) == .engine
+                   && KeyRemapper.directionVerdict(key: .right, isRepeat: true, route: r) == .drop,
+                   "调度中心模式：方向 → engine，autorepeat → drop")
+            var ui = r
+            ui.uiCapture = true
+            expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: ui) == .engine,
+                   "浮层捕获优先级不受鼠标位影响")
+        }
+
+        // 暂停遥控：健康判定与自动重装豁免（纯逻辑）。
+        do {
+            var s = HealthSources()
+            s.keysEnabled = true
+            s.bleConnected = true
+            s.tapAlive = false          // 暂停期间 tap/映射不按故障判定
+            s.mappingInstalled = false
+            s.suspended = true
+            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
+                expect(why.count == 1 && why[0].contains("暂停"), "健康态：暂停 → 仅提示不算故障", "\(why)")
+            } else {
+                expect(false, "健康态：暂停应为 degraded 提示", HealthMonitor.describe(HealthMonitor.computeOverall(s)))
+            }
+            s.suspended = false
+            if case .broken = HealthMonitor.computeOverall(s) {} else {
+                expect(false, "健康态：恢复后 tap 失效重新按故障判定")
+            }
+            expect(TapEngine.shouldAutoReinstall(tapEnabled: true, mappingInstalled: false)
+                   && !TapEngine.shouldAutoReinstall(tapEnabled: true, mappingInstalled: true)
+                   && !TapEngine.shouldAutoReinstall(tapEnabled: false, mappingInstalled: false),
+                   "TapEngine 自动重装判据：在位/无 tap 豁免（暂停期间照常重装，映射是吞键前提）")
+            // 暂停遥控：遥控器完全惰性，真键盘不受影响
+            let relayCodes = KeyRemapper.table.map(\.keycode)
+            let realKeyboard: [Int64] = [0, 36, 49, 51, 53, 123, 124, 125, 126, 96, 122]  // a/Return/Space/Delete/Esc/方向/F5/F1
+            expect(relayCodes.allSatisfy { TapEngine.swallowWhileSuspended(keycode: $0, suspended: true) }
+                   && !relayCodes.contains { TapEngine.swallowWhileSuspended(keycode: $0, suspended: false) }
+                   && !realKeyboard.contains { TapEngine.swallowWhileSuspended(keycode: $0, suspended: true) },
+                   "暂停遥控：全部遥控中转键（方向/OK/Home/菜单/TV/电源/音量）吞弃，真键盘放行，恢复后不吞")
+            let ignored = VoiceBridgeApp.sessionPlan(switchInput: true, doubao: true, suspended: true)
+            let live = VoiceBridgeApp.sessionPlan(switchInput: true, doubao: true, suspended: false)
+            let mac = VoiceBridgeApp.sessionPlan(switchInput: false, doubao: true, suspended: false)
+            expect(!ignored.switchMic && !ignored.trigger && !ignored.forwardAudio
+                   && live.switchMic && live.trigger && live.forwardAudio
+                   && !mac.switchMic && mac.trigger && mac.forwardAudio,
+                   "暂停遥控：语音键会话被忽略（不切麦克风、不触发豆包、不转发音频）")
+        }
+    }
+
+    private static func runHealth(_ ctx: TestContext) {
+        func expect(_ cond: Bool, _ name: String, _ detail: String = "",
+                    file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, name, detail: detail, file: file, line: line)
+        }
+
+        // 终审-2. 单实例锁 owner 信息解析（GUI/CLI 分流提示的判定依据）。
+        do {
+            let owner = HealthMonitor.parseLockOwner(Data(#"{"pid":1234,"mode":"cli"}"#.utf8))
+            expect(owner == HealthMonitor.LockOwner(pid: 1234, mode: "cli"), "锁 owner JSON 解析")
+            expect(HealthMonitor.parseLockOwner(Data()) == nil, "锁 owner 空内容 → nil")
+            expect(HealthMonitor.parseLockOwner(Data("garbage".utf8)) == nil, "锁 owner 坏内容 → nil")
+            if let data = try? JSONEncoder().encode(HealthMonitor.LockOwner(pid: getpid(), mode: "gui")) {
+                expect(HealthMonitor.parseLockOwner(data)?.mode == "gui", "锁 owner 编码往返")
+            } else { expect(false, "锁 owner 编码往返") }
+        }
+
+        // 终审-3. 健康态三态化：映射查询失败 ≠ 缺失（保留旧值 + degraded 提示）。
+        do {
+            var s = HealthSources(keysEnabled: true, bleConnected: true, tapAlive: true,
+                                  mappingInstalled: true, accessibilityGranted: true,
+                                  inputMonitoringGranted: true)
+            s.mappingQueryFailed = true
+            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
+                expect(why.count == 1 && why[0].contains("查询失败"),
+                       "健康态：查询失败 → degraded 提示（映射仍按在位算）", "\(why)")
+            } else {
+                expect(false, "健康态：查询失败应为 degraded",
+                       HealthMonitor.describe(HealthMonitor.computeOverall(s)))
+            }
+            s.suspended = true
+            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
+                expect(why.allSatisfy { !$0.contains("查询失败") }, "健康态：暂停期间不报查询失败", "\(why)")
+            }
+        }
+
+        // M6-1. EnvironmentCheck API 健全性：只断言可调用不崩、返回结构完整，
+        //       不断言具体授权状态（取决于运行环境）。
+        do {
+            func stateTag(_ s: EnvCheckState) -> String {
+                switch s {
+                case .granted: return "granted"
+                case .denied: return "denied"
+                case .unknown: return "unknown"
+                }
+            }
+            let ax = EnvironmentCheck.accessibility()
+            expect(ax.guideURL?.scheme == "x-apple.systempreferences",
+                   "EnvCheck 辅助功能可调用+设置面板URL", stateTag(ax.state))
+            let im = EnvironmentCheck.inputMonitoring()
+            expect(im.guideURL?.scheme == "x-apple.systempreferences",
+                   "EnvCheck 输入监控可调用+设置面板URL", stateTag(im.state))
+            let bh = EnvironmentCheck.blackHole()
+            expect(bh.guideURL?.host == "existential.audio",
+                   "EnvCheck BlackHole 可调用+官方下载URL", stateTag(bh.state))
+            let rc = EnvironmentCheck.remoteConnected()
+            expect((rc.state == .granted || rc.state == .denied)
+                   && rc.guideURL?.scheme == "x-apple.systempreferences",
+                   "EnvCheck 遥控器枚举可调用+蓝牙面板URL", stateTag(rc.state))
+
+            expect(!PermissionGate.needsOnboarding(
+                hasCompletedOnboarding: true, bluetooth: .allowedAlways,
+                accessibility: .granted, inputMonitoring: .granted),
+                "启动权限门槛：向导完成且三项授权齐全 → 不弹")
+            expect(PermissionGate.needsOnboarding(
+                hasCompletedOnboarding: true, bluetooth: .denied,
+                accessibility: .granted, inputMonitoring: .granted),
+                "启动权限门槛：蓝牙撤权 → 重弹向导")
+            expect(PermissionGate.needsOnboarding(
+                hasCompletedOnboarding: true, bluetooth: .allowedAlways,
+                accessibility: .denied, inputMonitoring: .granted),
+                "启动权限门槛：辅助功能撤权 → 重弹向导")
+            expect(PermissionGate.needsOnboarding(
+                hasCompletedOnboarding: false, bluetooth: .allowedAlways,
+                accessibility: .granted, inputMonitoring: .granted),
+                "启动权限门槛：首次启动 → 弹向导")
+            expect(PermissionGate.shouldUseReauth(
+                hasCompletedOnboarding: true, bluetooth: .allowedAlways,
+                lostCorePermissions: ["辅助功能"]),
+                "启动权限路由：仅核心权限撤销 → 精简重授权")
+            expect(!PermissionGate.shouldUseReauth(
+                hasCompletedOnboarding: true, bluetooth: .denied,
+                lostCorePermissions: ["辅助功能"]),
+                "启动权限路由：蓝牙与核心权限同时失效 → 完整向导")
+        }
+
+        // 稳定性-1. HealthMonitor.computeOverall 四源汇聚纯逻辑
+        do {
+            var s = HealthSources(keysEnabled: true, bleConnected: true, tapAlive: true,
+                                  mappingInstalled: true, accessibilityGranted: true,
+                                  inputMonitoringGranted: true)
+            expect(HealthMonitor.computeOverall(s) == .healthy, "健康态：四源全好 → healthy")
+            s.bleConnected = false
+            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
+                expect(why.count == 1 && why[0].contains("蓝牙"), "健康态：BLE 断开 → degraded(蓝牙)", "\(why)")
+            } else { expect(false, "健康态：BLE 断开 → degraded") }
+            s.tapAlive = false
+            if case .broken(let why) = HealthMonitor.computeOverall(s) {
+                expect(why.contains(where: { $0.contains("CGEventTap") }), "健康态：tap 失效 → broken", "\(why)")
+            } else { expect(false, "健康态：tap 失效 → broken") }
+            s = HealthSources(keysEnabled: false, bleConnected: true, tapAlive: false,
+                              mappingInstalled: false, accessibilityGranted: true,
+                              inputMonitoringGranted: true)
+            expect(HealthMonitor.computeOverall(s) == .healthy, "健康态：未启用按键模式时 tap/映射不参与判定")
+            s.accessibilityGranted = false
+            if case .broken = HealthMonitor.computeOverall(s) {
+                expect(true, "健康态：辅助功能撤权 → broken")
+            } else { expect(false, "健康态：辅助功能撤权 → broken") }
+            s = HealthSources(keysEnabled: true, bleConnected: true, tapAlive: true,
+                              mappingInstalled: false, accessibilityGranted: true,
+                              inputMonitoringGranted: true)
+            if case .degraded(let why) = HealthMonitor.computeOverall(s) {
+                expect(why.contains(where: { $0.contains("中转映射") }), "健康态：映射缺失 → degraded(映射)", "\(why)")
+            } else { expect(false, "健康态：映射缺失 → degraded") }
+        }
+
+        // 稳定性-2. 单实例锁：路径生成 + flock 独占互斥（同进程二次 open 也拿不到）
+        do {
+            expect(HealthMonitor.lockFilePath().hasSuffix("AgentController/agentcontroller.lock"),
+                   "锁文件路径生成", HealthMonitor.lockFilePath())
+            let tmp = NSTemporaryDirectory() + "miremote-selftest-\(getpid()).lock"
+            defer { unlink(tmp) }
+            let fd1 = HealthMonitor.tryLock(path: tmp)
+            expect(fd1 != nil, "首次加锁成功")
+            expect(HealthMonitor.tryLock(path: tmp) == nil, "锁被持有时二次加锁失败（独占非阻塞）")
+            if let fd1 { flock(fd1, LOCK_UN); close(fd1) }
+            let fd2 = HealthMonitor.tryLock(path: tmp)
+            expect(fd2 != nil, "释放后可重新加锁")
+            if let fd2 { flock(fd2, LOCK_UN); close(fd2) }
+        }
+
+        // 稳定性-3. --login-item 参数解析三态 + 非法值
+        do {
+            expect(LoginItemCommand(rawValue: "on") == .on
+                   && LoginItemCommand(rawValue: "off") == .off
+                   && LoginItemCommand(rawValue: "status") == .status, "--login-item 三态解析")
+            expect(LoginItemCommand(rawValue: "enable") == nil
+                   && LoginItemCommand(rawValue: "") == nil, "--login-item 非法值拒绝")
+        }
+
+        // 稳定性-4. RepairReport 结构与文案纯逻辑（needsUser/exitCode/lines）
+        do {
+            let allOK = RepairReport(items: [
+                RepairItem(name: "甲", status: .ok, message: "已就绪", guideURL: nil),
+                RepairItem(name: "乙", status: .repaired, message: "已清理", guideURL: nil),
+                RepairItem(name: "丙", status: .info, message: "仅提示", guideURL: nil),
+            ])
+            expect(!allOK.needsUser && allOK.exitCode == 0, "RepairReport 全好/已修/提示 → 退出码 0")
+            let bad = RepairReport(items: [
+                RepairItem(name: "权限", status: .needsUser, message: "去系统设置勾选",
+                           guideURL: URL(string: "x-apple.systempreferences:com.apple.preference.security")),
+            ])
+            expect(bad.needsUser && bad.exitCode == 1, "RepairReport 有需处理项 → 退出码 1")
+            let lines = bad.lines()
+            expect(lines.count == 1 && lines[0].contains("[需处理]") && lines[0].contains("权限")
+                   && lines[0].contains("去系统设置勾选") && lines[0].contains("x-apple.systempreferences"),
+                   "RepairReport 文案含标记/名称/指引/URL", lines.first ?? "")
+            expect(allOK.lines().allSatisfy { !$0.contains("http") },
+                   "非需处理项不拼接 guideURL")
+        }
+
         // EV-1. Agent 事件 JSON 行协议解析（合法/未知字段/非法/未知事件）
         do {
             let full = AgentEvent.parse(line:
@@ -1259,143 +1553,48 @@ enum SelfTest {
             expect(!FileManager.default.fileExists(atPath: script.path), "部分安装 uninstall 移除发信脚本")
         }
 
-        // ===== 体验修复批次（persona 报告 N-29/P2/P4/P6/P7）=====
+        HealthMonitor.keyChannelFaultSelfCheck(into: ctx)
+    }
 
-        // FX-1. doubleMs 收敛（P7）：默认配置里存在双击绑定的键（Zoom TV），故 doubleMs 必须 >0。
-        do {
-            let cfg = defaultConfig()
-            let hasDouble = cfg.profiles.values.contains { profile in
-                profile.values.contains { $0.double != nil }
-            }
-            expect(hasDouble, "默认配置存在双击绑定（Zoom TV）")
-            expect(cfg.settings.doubleMs == 250 && MappingConfig.Settings().doubleMs == 250,
-                   "doubleMs 默认 250（有双击绑定时窗口必须 >0）", "\(cfg.settings.doubleMs)")
+    private static func runUI(_ ctx: TestContext) {
+        func expect(_ cond: Bool, _ name: String, _ detail: String = "",
+                    file: StaticString = #filePath, line: UInt = #line) {
+            ctx.expect(cond, name, detail: detail, file: file, line: line)
         }
 
-        // FX-2. 鼠标模式入口（P4）：默认配置电源长按 = mouse_mode。
-        expect(defaultConfig().profiles["global"]?["power"]?.hold == .mouseMode,
-               "默认配置：电源长按=鼠标模式入口")
+        ActionSummary.selfCheck(into: ctx)
+        RemoteDiagramGeometry.selfCheck(into: ctx)
+        KeyDisplay.selfCheck(into: ctx)
+        SystemMenuCatalog.selfCheck(into: ctx)
 
-        // FX-3. MRU 回切纯逻辑（P6）：压栈去重/截断 + 回切目标挑选。
-        do {
-            var s: [String] = []
-            s = KeyMapperApp.mruPush(s, "a")
-            s = KeyMapperApp.mruPush(s, "b")
-            s = KeyMapperApp.mruPush(s, "c")
-            expect(s == ["c", "b", "a"], "MRU 压栈最新在前", "\(s)")
-            s = KeyMapperApp.mruPush(s, "b")
-            expect(s == ["b", "c", "a"], "MRU 重复项上浮去重", "\(s)")
-            s = KeyMapperApp.mruPush(s, "d")
-            expect(s == ["d", "b", "c", "a"], "MRU 容量 5 内不截断", "\(s)")
-            s = KeyMapperApp.mruPush(s, "e"); s = KeyMapperApp.mruPush(s, "f")
-            expect(s == ["f", "e", "d", "b", "c"], "MRU 容量截断到 5", "\(s)")
-            expect(KeyMapperApp.mruBackTarget(s, current: "f") == "e", "MRU 回切=第一个非当前项")
-            expect(KeyMapperApp.mruBackTarget(["d"], current: "d") == nil, "MRU 只有当前项时无目标")
-            expect(KeyMapperApp.mruBackTarget([], current: nil) == nil, "MRU 空栈无目标")
-        }
+        expect(WindowPickerFlow.nextAfterMenu(currentAppOnly: false) == true
+               && WindowPickerFlow.nextAfterMenu(currentAppOnly: true) == nil,
+               "窗口选择器菜单键：全局 → 当前 App → 关闭")
 
-        // FX-4. app_mru_back 是合法的 system 动作 JSON（可绑定）。
-        do {
-            let parsed = try? JSONDecoder().decode(
-                Action.self, from: Data(#"{"type":"system","value":"app_mru_back"}"#.utf8))
-            expect(parsed == .system("app_mru_back"), "system(app_mru_back) JSON 可解析绑定")
-        }
+        // M5-5. 录制键名反查表：常用键可反查、别名不夺位
+        expect(KeyNameLookup.canonical[36] == "return"
+               && KeyNameLookup.canonical[53] == "escape"
+               && KeyNameLookup.canonical[51] == "delete"
+               && KeyNameLookup.canonical[126] == "up_arrow",
+               "KeyNameLookup 反查表规范名")
+        // 修饰键设备位 → 名称
+        expect(KeyNameLookup.mods(fromRawFlags: 0x08 | 0x02).sorted() == ["left_cmd", "left_shift"]
+               && KeyNameLookup.mods(fromRawFlags: 0x40) == ["right_option"],
+               "KeyNameLookup 左右修饰位解析")
 
-        // FX-5. vibe 对齐抽查：ChatGPT 桌面预设入库、飞书静音键改官方值、
-        // 零同按原则下预设不占 TV hold（长按让位全局 App 轮盘）、不含 OK 手势。
-        do {
-            expect(Presets.workPresets.contains { $0.id == "ai_chatgpt_desktop" }
-                   && Presets.chatGPT.bundleID == "com.openai.chat"
-                   && Presets.chatGPT.bindings["menu"]?.layers?["2"] == .keyStroke(key: "k", mods: ["left_cmd"]),
-                   "ChatGPT 桌面预设（控制模式菜单=Cmd+K）")
-            expect(Presets.feishu.bundleID == "com.electron.lark"
-                   && Presets.feishu.bindings["menu"]?.layers?["2"]
-                       == .keyStroke(key: "d", mods: ["left_option", "left_shift"])
-                   && Presets.feishu.bindings["tv"] == nil
-                   && Presets.feishu.bindings["ok"]?.tap == .keyStroke(key: "return", mods: ["left_cmd"]),
-                   "飞书：OK=⌘Enter 发送、静音进控制模式菜单、TV 归还控制模式")
-            expect(Presets.weChat.bindings["menu"]?.layers?["2"] != nil
-                   && Presets.weChat.bindings["menu"]?.tap == nil,
-                   "微信控制模式菜单=文件传输助手宏且不占菜单 base 槽")
-            var combo: String? = nil
-            outer: for p in Presets.layerPresets + Presets.workPresets {
-                for (key, b) in p.bindings {
-                    if let g = b.gesture, !g.isEmpty { combo = "\(p.id).\(key).gesture"; break outer }
-                    if key == "tv", b.hold != nil { combo = "\(p.id).tv.hold"; break outer }
-                }
-            }
-            expect(combo == nil, "工作/层预设零同按：无手势、TV hold 让位轮盘", combo ?? "")
-        }
+        GlassSurface.selfCheck(into: ctx)
+        RemoteModel.selfCheck(into: ctx)
+        SidebarHeaderLayout.selfCheck(into: ctx)
+        SidebarToggle.selfCheck(into: ctx)
+        SettingsWindowLayout.selfCheck(into: ctx)
+        StatusItemController.selfCheck(into: ctx)
+        HintFlowLayout.selfCheck(into: ctx)
+        StatusIssue.selfCheck(into: ctx)
+        RC2ProGeometry.selfCheck(into: ctx)
+        expect(RC2ProGeometry.volSnapSelfCheck(), "RC 2 Pro 音量键：两侧边缘像素对齐（0.7–1.0 × 1x/2x）")
+        RemoteAnnotationLayout.selfCheck(into: ctx)
+        FeelDefaults.selfCheck(into: ctx)
 
-        // CZ-1. Settings 新增覆盖项向后兼容：旧 JSON（无新字段）照常解码为 nil/默认。
-        do {
-            let old = #"{"holdMs":350,"doubleMs":250}"#
-            let s = try? JSONDecoder().decode(MappingConfig.Settings.self, from: Data(old.utf8))
-            expect(s != nil && s?.remoteVendorID == nil && s?.remoteProductID == nil
-                   && s?.voiceOutputDevice == nil && s?.terminalApps == nil,
-                   "旧 settings JSON 解码兼容（新字段全 nil）")
-            let new = #"{"holdMs":350,"doubleMs":250,"remoteVendorID":4660,"remoteProductID":43981,"voiceOutputDevice":"Loopback Audio","terminalApps":["com.example.term"]}"#
-            let s2 = try? JSONDecoder().decode(MappingConfig.Settings.self, from: Data(new.utf8))
-            expect(s2?.remoteVendorID == 0x1234 && s2?.remoteProductID == 0xABCD
-                   && s2?.voiceOutputDevice == "Loopback Audio"
-                   && s2?.terminalApps == ["com.example.term"],
-                   "新 settings 字段解码")
-        }
-
-        // CZ-2. 遥控器 VID/PID 注入贯通：hidutil matching 串与 VID/PID 同步生成，
-        // 默认值与历史硬编码字面量逐字节一致。
-        do {
-            expect(RemoteIdentity.hidutilMatching(vendorID: 0x2717, productID: 0x32B8)
-                   == #"{"VendorID":0x2717,"ProductID":0x32B8}"#,
-                   "hidutil matching 默认串与旧硬编码一致")
-            RemoteIdentity.configure(vendorID: 0x1234, productID: 0xABCD)
-            expect(RemoteIdentity.vendorID == 0x1234
-                   && RemoteIdentity.hidutilMatching == #"{"VendorID":0x1234,"ProductID":0xABCD}"#,
-                   "配置注入的 VID/PID 贯通到 matching 串")
-            RemoteIdentity.configure(vendorID: nil, productID: nil)
-            expect(RemoteIdentity.vendorID == 0x2717 && RemoteIdentity.productID == 0x32B8,
-                   "VID/PID 配置缺省回落内置默认")
-        }
-
-        // CZ-3. 终端白名单可追加：配置项与内置列表合并，互不覆盖。
-        do {
-            FocusInput.extraTerminalBundles = ["com.example.myterm"]
-            expect(FocusInput.isTerminalApp("com.example.myterm")
-                   && FocusInput.isTerminalApp("com.apple.Terminal")
-                   && !FocusInput.isTerminalApp("com.google.Chrome"),
-                   "终端白名单配置追加生效且内置列表保留")
-            FocusInput.extraTerminalBundles = []
-        }
-
-        // CZ-4. 语音触发三级合并：CLI 覆盖 配置(voiceProfiles.global) 覆盖 内置默认。
-        do {
-            let d = AppServices.startupVoiceTriggerConfig(globalRule: nil, cliKey: nil, cliMode: nil, cliIME: nil)
-            expect(d == VoiceTriggerConfig(), "无配置无 CLI = 内置默认（右Option/hold/豆包）")
-            let rule = VoiceTriggerRule(keyName: "fn", mode: "tap", imeBundlePrefix: "com.example.ime")
-            let c = AppServices.startupVoiceTriggerConfig(globalRule: rule, cliKey: nil, cliMode: nil, cliIME: nil)
-            expect(c.keyName == "fn" && c.mode == .tap && c.imeBundlePrefix == "com.example.ime",
-                   "配置 global 规则覆盖内置默认")
-            let cli = AppServices.startupVoiceTriggerConfig(
-                globalRule: rule, cliKey: "f13", cliMode: "double", cliIME: .some(nil))
-            expect(cli.keyName == "f13" && cli.mode == .double && cli.imeBundlePrefix == nil,
-                   "CLI 三件套覆盖配置（--ime none → 不切输入法）")
-            let bad = AppServices.startupVoiceTriggerConfig(
-                globalRule: rule, cliKey: "no_such_key", cliMode: "no_such_mode", cliIME: nil)
-            expect(bad.keyName == "fn" && bad.mode == .tap, "CLI 坏值安全回落配置值")
-        }
-
-        // ===== UI 重设计（settings-ui-redesign）=====
-        expect(GlassSurface.selfCheck(), "ui-redesign: GlassSurface 外观选择")
-        expect(BaseTapNote.selfCheck(), "ui-redesign: BaseTapNote 文案")
-        expect(MappingEngine.baseTapNoteParityCheck(), "ui-redesign: BaseTapNote 与 fireTap 对拍")
-        expect(SlotResolver.selfCheck(), "ui-redesign: SlotResolver 来源与恢复继承")
-        expect(RemoteModel.selfCheck(), "ui-redesign: RemoteModel 型号判定")
-        expect(SidebarHeaderLayout.selfCheck(), "ui-redesign: 侧栏头三行与电量")
-        expect(SidebarToggle.selfCheck(), "ui-redesign: 侧栏收起状态映射")
-        expect(SettingsWindowLayout.selfCheck(), "ui-redesign: 设置窗尺寸与标题")
-        expect(StatusItemController.selfCheck(), "ui-redesign: 菜单栏玻璃面板定位")
-        expect(HintFlowLayout.selfCheck(), "ui-redesign: 提示条按内容加宽、超宽换行")
-        expect(HealthMonitor.keyChannelFaultSelfCheck(), "菜单栏健康点：只有按键通道故障才红，暂停/未连接/权限/查询失败不红")
         expect(StatusDotKind(degraded: false, connected: true, suspended: false) == .ok
                && StatusDotKind(degraded: true, connected: true, suspended: false) == .fault
                && StatusDotKind(degraded: true, connected: true, suspended: true) == .fault
@@ -1405,96 +1604,5 @@ enum SelfTest {
                && StatusDotKind.paused.color == StatusDotKind.off.color
                && StatusDotKind.paused.color != StatusDotKind.ok.color,
                "菜单栏健康点：红=按键通道异常，灰=已暂停/未连接，绿=已连接且未暂停（暂停变灰为用户决定，偏离原型）")
-        expect(WindowSwitcher.filterSelfCheck(), "窗口选择器：只列标准窗口、按 ID 去重、保留其他桌面与最小化")
-        expect(WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: ""), appName: "magpie") == "无标题窗口"
-               && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "magpie"), appName: "magpie") == "无标题窗口"
-               && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "收件箱"), appName: "magpie") == "收件箱"
-               && WindowSwitcher.subtitle(for: .init(pid: 1, windowID: 1, title: "", onOtherSpace: true), appName: "x") == "其他桌面",
-               "窗口选择器：副标题取窗口标题，不重复 App 名")
-        expect(StatusIssue.selfCheck(), "ui-redesign: 问题优先级与横幅过滤")
-        expect(RC2ProGeometry.selfCheck(), "ui-redesign: RC 2 Pro 示意图几何与 13 键命中")
-        expect(RC2ProGeometry.volSnapSelfCheck(), "RC 2 Pro 音量键：两侧边缘像素对齐（0.7–1.0 × 1x/2x）")
-        expect(RemoteAnnotationLayout.selfCheck(), "ui-redesign: 遥控器标注布局与键盘顺序")
-        expect(FeelDefaults.selfCheck(), "ui-redesign: 按键手感恢复默认")
-    // ===== UI 重设计 end =====
-
-        // ===== T01: AgentController V1 品牌包名、旧配置导入与 RemoteKey 扩展预留 =====
-        do {
-            let root = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ac-t01-import-\(ProcessInfo.processInfo.processIdentifier)")
-            defer { try? FileManager.default.removeItem(at: root) }
-            let legacyURL = root.appendingPathComponent("MiRemote/config.json")
-            let targetURL = root.appendingPathComponent("AgentController/config.json")
-            try? FileManager.default.createDirectory(at: legacyURL.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
-            var legacyCfg = MappingConfig()
-            legacyCfg.profiles["global"] = [
-                "ok": KeyBinding(tap: .openApp("com.example.custom")),
-            ]
-            _ = ConfigStore.save(legacyCfg, to: legacyURL)
-
-            let imported = ConfigStore.importLegacyIfNeeded(from: legacyURL, to: targetURL)
-            let loadedImported = ConfigStore.load(from: targetURL)
-            expect(imported
-                   && loadedImported?.profiles["global"]?["ok"]?.tap == .openApp("com.example.custom")
-                   && FileManager.default.fileExists(atPath: legacyURL.path),
-                   "首次启动自动导入旧版 MiRemote 配置且不删除旧文件")
-
-            var existingCfg = MappingConfig()
-            existingCfg.profiles["global"] = [
-                "ok": KeyBinding(tap: .openApp("com.example.newer")),
-            ]
-            _ = ConfigStore.save(existingCfg, to: targetURL)
-            let reimported = ConfigStore.importLegacyIfNeeded(from: legacyURL, to: targetURL)
-            let loadedExisting = ConfigStore.load(from: targetURL)
-            expect(!reimported
-                   && loadedExisting?.profiles["global"]?["ok"]?.tap == .openApp("com.example.newer"),
-                   "已有 AgentController 配置不被旧 MiRemote 配置覆盖")
-
-            expect(ConfigStore.defaultURL().path.hasSuffix("/AgentController/config.json"),
-                   "默认配置路径迁至 AgentController/config.json", ConfigStore.defaultURL().path)
-            expect(HealthMonitor.lockFilePath().hasSuffix("/AgentController/agentcontroller.lock"),
-                   "单实例锁路径迁至 AgentController/agentcontroller.lock", HealthMonitor.lockFilePath())
-            expect(EventListener.socketPath().hasSuffix("/AgentController/events.sock"),
-                   "事件 socket 路径迁至 AgentController/events.sock", EventListener.socketPath())
-            expect(SettingsWindowLayout.mainTitle == "AgentController 设置",
-                   "设置窗标题升级为 AgentController 设置", SettingsWindowLayout.mainTitle)
-        }
-
-        do {
-            let extendedRaw = ["mute", "playPause", "inputSource", "youtube", "netflix", "star"]
-            let decodedKeys = extendedRaw.compactMap(RemoteKey.init(rawValue:))
-            expect(decodedKeys.count == 6 && RemoteKey.xiaomi13Keys.count == 13,
-                   "新旧配置编解码兼容扩展 RemoteKey 枚举：6 扩展键存在且保留 13 键基准",
-                   "\(decodedKeys.map(\.rawValue))")
-            var cfg = MappingConfig()
-            cfg.profiles["global"] = [
-                "mute": KeyBinding(tap: .system("mute")),
-                "inputSource": KeyBinding(tap: .overlay("app_wheel")),
-                "star": KeyBinding(tap: .focusInput),
-                "ok": KeyBinding(tap: .keyStroke(key: "return", mods: [])),
-            ]
-            if let encoded = try? JSONEncoder().encode(cfg),
-               let back = try? JSONDecoder().decode(MappingConfig.self, from: encoded) {
-                expect(back.profiles["global"]?["mute"]?.tap == .system("mute")
-                       && back.profiles["global"]?["inputSource"]?.tap == .overlay("app_wheel")
-                       && back.profiles["global"]?["star"]?.tap == .focusInput
-                       && back.profiles["global"]?["ok"]?.tap == .keyStroke(key: "return", mods: []),
-                       "含扩展 RemoteKey 的配置 JSON 无损往返")
-            } else {
-                expect(false, "含扩展 RemoteKey 的配置 JSON 无损往返")
-            }
-            let hasEmojiInKeyDisplay = RemoteKey.allCases.contains { k in
-                let texts = [KeyDisplay.name(k), KeyDisplay.badge(k), KeyDisplay.usage(k)]
-                return texts.contains { s in
-                    s.unicodeScalars.contains { $0.value >= 0x1F000 }
-                }
-            }
-            expect(KeyDisplay.selfCheck() && !hasEmojiInKeyDisplay,
-                   "KeyDisplay 覆盖全部 RemoteKey 且零 Emoji")
-        }
-
-        print(failures == 0 ? "SELF-TEST PASS" : "SELF-TEST FAIL (\(failures))")
-        return failures == 0 ? 0 : 1
     }
 }

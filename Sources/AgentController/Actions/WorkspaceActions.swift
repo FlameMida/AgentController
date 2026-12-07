@@ -220,20 +220,27 @@ enum WorkspaceActions {
 
     /// 纯逻辑自检，不发送任何系统事件。
     static func selfCheck() -> Bool {
+        let ctx = TestContext(suite: "actions")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
         let actions = Set(WorkspaceAction.allCases.map(\.rawValue))
         let described = Set(descriptors.map { $0.action.rawValue })
-        guard actions.count == WorkspaceAction.allCases.count,
-              described == actions,
-              descriptors.allSatisfy({ !$0.title.isEmpty && !$0.category.isEmpty && !$0.shortcut.isEmpty }),
-              actionNames.allSatisfy({ !$0.isEmpty && $0 == $0.lowercased() }) else { return false }
-
+        ctx.expect(actions.count == WorkspaceAction.allCases.count && described == actions,
+                   "WorkspaceActions 描述目录与枚举完全对齐")
+        ctx.expect(descriptors.allSatisfy({ !$0.title.isEmpty && !$0.category.isEmpty && !$0.shortcut.isEmpty }),
+                   "WorkspaceActions 标题/分类/快捷键非空")
+        ctx.expect(actionNames.allSatisfy({ !$0.isEmpty && $0 == $0.lowercased() }),
+                   "WorkspaceActions 动作名全小写")
         let shortcutActions = Set(shortcuts.keys)
-        guard shortcutActions == Set(WorkspaceAction.allCases.filter {
+        ctx.expect(shortcutActions == Set(WorkspaceAction.allCases.filter {
             $0 != .focusInput && $0 != .showDesktop
-        }) else { return false }
-        return shortcuts.values.allSatisfy { shortcut in
+        }), "WorkspaceActions 快捷键表覆盖全部组合键动作")
+        ctx.expect(shortcuts.values.allSatisfy { shortcut in
             shortcut.modifiers.count == Set(shortcut.modifiers.map(\.rawValue)).count
-        }
+        }, "WorkspaceActions 快捷键无重复修饰键")
     }
 
     private static func chord(_ keyCode: CGKeyCode, _ modifiers: [WorkspaceModifier]) -> WorkspaceShortcut {

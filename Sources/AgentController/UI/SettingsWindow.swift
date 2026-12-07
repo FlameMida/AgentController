@@ -57,17 +57,27 @@ enum SettingsWindowLayout {
     }
 
     static func selfCheck() -> Bool {
-        title(sidebarHidden: false, page: .voice) == "AgentController 设置"
-            && title(sidebarHidden: true, page: .voice) == "语音"
-            && title(sidebarHidden: true, page: .mapping) == "按键映射"
-            && sidebarMinThickness <= sidebarThickness && sidebarThickness <= sidebarMaxThickness
-            && sidebarThickness + detailMinThickness <= minSize.width + 20
-            && sidebarThicknessFor(windowWidth: 1120, glass: true) == 232
-            && sidebarThicknessFor(windowWidth: 780, glass: true) == 192
-            && sidebarThicknessFor(windowWidth: 780, glass: false) == 176
-            && !isNarrow(windowWidth: 1120) && !isNarrow(windowWidth: 1024)
-            && !isNarrow(windowWidth: 960) && isNarrow(windowWidth: 959) && isNarrow(windowWidth: 780)
-            && defaultSize == CGSize(width: 1120, height: 700)
+        let ctx = TestContext(suite: "ui")
+        selfCheck(into: ctx)
+        return ctx.failedCount == 0
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        ctx.expect(title(sidebarHidden: false, page: .voice) == "AgentController 设置"
+                   && title(sidebarHidden: true, page: .voice) == "语音"
+                   && title(sidebarHidden: true, page: .mapping) == "按键映射",
+                   "SettingsWindowLayout 标题随侧栏收起切换")
+        ctx.expect(sidebarMinThickness <= sidebarThickness && sidebarThickness <= sidebarMaxThickness
+                   && sidebarThickness + detailMinThickness <= minSize.width + 20,
+                   "SettingsWindowLayout 分栏宽度约束")
+        ctx.expect(sidebarThicknessFor(windowWidth: 1120, glass: true) == 232
+                   && sidebarThicknessFor(windowWidth: 780, glass: true) == 192
+                   && sidebarThicknessFor(windowWidth: 780, glass: false) == 176,
+                   "SettingsWindowLayout 宽窄侧栏与玻璃边距")
+        ctx.expect(!isNarrow(windowWidth: 1120) && !isNarrow(windowWidth: 1024)
+                   && !isNarrow(windowWidth: 960) && isNarrow(windowWidth: 959) && isNarrow(windowWidth: 780)
+                   && defaultSize == CGSize(width: 1120, height: 700),
+                   "SettingsWindowLayout 窄窗断点与默认尺寸")
     }
 }
 
