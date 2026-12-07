@@ -1771,8 +1771,7 @@ enum SelfTest {
             let base = KR.pairs(for: .secureInputBase)
             let captured = KR.pairs(for: .secureInputCaptured)
             let paused = KR.pairs(for: .secureInputPaused)
-            let srcOf: (RemoteKey) -> UInt32 = { k in KR.table.first { $0.key == k }!.src }
-            let nativeSrcs = Set(KR.nativeInSecureInput.map(srcOf))
+            let nativeSrcs = Set(KR.nativeInSecureInput.compactMap { k in KR.table.first { $0.key == k }?.src })
             expect(base.allSatisfy { !nativeSrcs.contains($0.src) }
                    && Set(base.map(\.src)) == Set(relay.map(\.src)).subtracting(nativeSrcs)
                    && base.allSatisfy { $0.dst == KR.inertUsage },
@@ -1833,9 +1832,15 @@ enum SelfTest {
                 "back": KeyBinding(tap: .keyStroke(key: "delete", mods: [])),
             ]
             let runner = T07Runner()
+            let engineLock = NSLock()
             let engine = MappingEngine(
                 config: cfg, runner: runner, delegate: nil,
-                dispatch: { $0() }, scheduleAfter: { _, _ in }, mainDispatch: { $0() },
+                dispatch: { work in
+                    engineLock.lock()
+                    defer { engineLock.unlock() }
+                    work()
+                },
+                scheduleAfter: { _, _ in }, mainDispatch: { $0() },
                 isMouseActive: { false }, handleMouseKey: { _, _ in false }, deactivateMouse: {}
             )
             let forwarder = T07Forwarder(engine)
@@ -1848,21 +1853,26 @@ enum SelfTest {
             engine.onSuspendChanged = { suspended in
                 tap.setSuspended(suspended)
             }
-            tap.onMappingModeChanged = { mode, suspended in
-                filter.updateRouting(mode: mode, suspended: suspended)
+            tap.onMappingModeChanged = { mode, suspended, model in
+                filter.updateRouting(mode: mode, suspended: suspended, model: model)
             }
+            let secureChangesLock = NSLock()
             var secureChanges: [Bool] = []
-            tap.onSecureInputChanged = { secureChanges.append($0) }
+            tap.onSecureInputChanged = { active in
+                secureChangesLock.lock()
+                secureChanges.append(active)
+                secureChangesLock.unlock()
+            }
 
             func clickViaIOHID(_ key: RemoteKey) {
                 filter.hidButton(ButtonEvent(key: key, isDown: true, timeNs: 0))
                 filter.hidButton(ButtonEvent(key: key, isDown: false, timeNs: 10))
             }
 
-            // 校验 IOHIDOnlyFilter.allowedKeys 四态精确集合
+            // 校验 IOHIDOnlyFilter.allowedKeys 四态精确集合（默认 .rc003）
             expect(IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false) == [.back]
                    && IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false) == [.back, .home, .menu, .tv, .power]
-                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputCaptured, suspended: false) == Set(RemoteKey.allCases).subtracting([.voice])
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputCaptured, suspended: false) == Set(RemoteModel.rc003.supportedKeys).subtracting([.voice])
                    && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty
                    && IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty,
                    "IOHIDOnlyFilter.allowedKeys 四态与暂停态精确路由集合")
@@ -2084,6 +2094,135 @@ enum SelfTest {
             RemoteIdentity.configure(vendorID: nil, productID: nil)
             expect(activatedOK && RemoteIdentity.activeModel == .rc003,
                    "RemoteIdentity.activateDetected 同步活跃型号与 hidutil matching 串")
+        }
+
+        // ===== Subproject #2 T03: 双页 HID (0x07+0x0C)、四态多型号分流与跨设备 hidutil 切换 =====
+        do {
+            typealias KR = KeyRemapper
+            let relayG9 = KR.pairs(for: .relay, model: .g9n9n)
+            let baseG9 = KR.pairs(for: .secureInputBase, model: .g9n9n)
+            let capG9 = KR.pairs(for: .secureInputCaptured, model: .g9n9n)
+            let pauseG9 = KR.pairs(for: .secureInputPaused, model: .g9n9n)
+
+            let relayDict = Dictionary(uniqueKeysWithValues: relayG9.map { ($0.src, $0.dst) })
+            let baseSrcs = Set(baseG9.map(\.src))
+            let inert64: UInt64 = 0x700000070
+            let relayG9OK = relayDict[0xC000000E9] == 0x700000054   // volUp -> KeypadDivide
+                && relayDict[0xC000000E2] == 0x70000006A             // mute -> F15
+                && relayDict[0xC00000221] == inert64                 // voice -> F21
+                && relayDict[0x700000052] == 0x70000006E             // up (0x07) -> F19
+                && relayDict[0xC00000042] == 0x70000006E             // up (0x0C) -> F19
+            let baseG9OK = !baseSrcs.contains(0x700000052) && !baseSrcs.contains(0xC00000042)
+                && !baseSrcs.contains(0xC000000E9) && !baseSrcs.contains(0xC000000E2)
+                && baseSrcs.contains(0xC00000223) && baseSrcs.contains(0xC00000030)
+                && baseSrcs.contains(0xC000000CD) && baseSrcs.contains(0xC00000221)
+                && baseG9.allSatisfy { $0.dst == inert64 }
+            let capPauseOK = !capG9.isEmpty && Set(capG9.map(\.src)) == Set(relayG9.map(\.src))
+                && capG9.allSatisfy { $0.dst == inert64 }
+                && Set(pauseG9.map(\.src)) == Set(relayG9.map(\.src))
+                && pauseG9.allSatisfy { $0.dst == inert64 }
+
+            let ioRelayG9 = IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false, model: .g9n9n)
+            let ioBaseG9 = IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false, model: .g9n9n)
+            let ioCapG9 = IOHIDOnlyFilter.allowedKeys(mode: .secureInputCaptured, suspended: false, model: .g9n9n)
+            let ioPauseG9 = IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true, model: .g9n9n)
+            let ioRelayGY = IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false, model: .gy3le)
+            let ioBaseGY = IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false, model: .gy3le)
+            expect(relayG9OK && baseG9OK && capPauseOK
+                   && ioRelayG9 == [.back, .youtube, .netflix, .inputSource]
+                   && ioBaseG9 == [.back, .home, .power, .youtube, .netflix, .inputSource]
+                   && ioCapG9 == Set(RemoteModel.g9n9n.supportedKeys).subtracting([.voice])
+                   && ioCapG9.count == 14
+                   && ioPauseG9.isEmpty
+                   && ioRelayGY == [.back, .youtube, .netflix, .star]
+                   && ioBaseGY == [.back, .home, .power, .youtube, .netflix, .star],
+                   "G9N9N 在 Secure Input 四态下的双页映射与 IOHID 分流完全正确",
+                   "relay=\(relayG9OK) base=\(baseG9OK) cap=\(capPauseOK) ioRelay=\(ioRelayG9.count) ioBase=\(ioBaseG9.count) ioCap=\(ioCapG9.count)")
+
+            let f15GY = TapEngine.classifyRelayEvent(keycode: 113, userData: 0, suspended: false, model: .gy3le)
+            let f16GY = TapEngine.classifyRelayEvent(keycode: 106, userData: 0, suspended: false, model: .gy3le)
+            let f15RC = TapEngine.classifyRelayEvent(keycode: 113, userData: 0, suspended: false, model: .rc003)
+            let f16RC = TapEngine.classifyRelayEvent(keycode: 106, userData: 0, suspended: false, model: .rc003)
+            let overrides = ["star": "0x0C:0x0196", "bad": "invalid"]
+            let trStar = HIDEngine.translate(usagePage: 0x0C, usage: 0x0196, model: .gy3le, overrides: overrides)
+            let trUp0C = HIDEngine.translate(usagePage: 0x0C, usage: 0x0042, model: .gy3le, overrides: overrides)
+            let trUp07 = HIDEngine.translate(usagePage: 0x07, usage: 0x52, model: .gy3le, overrides: overrides)
+            expect(f15GY == .intercept(.mute) && f16GY == .intercept(.playPause)
+                   && f15RC == .intercept(.menu) && f16RC == .intercept(.tv)
+                   && trStar == .star && trUp0C == .up && trUp07 == .up,
+                   "Google 遥控器双页中转反查与自定义 usage 覆盖",
+                   "f15GY=\(f15GY) f16GY=\(f16GY) trStar=\(String(describing: trStar)) trUp0C=\(String(describing: trUp0C))")
+
+            // 跨遥控器切换：使用可注入 hidutilRunner 验证旧设备 savedForeign 先完整还原再装新设备 64 位表
+            let rcMatch = RemoteIdentity.hidutilMatching(vendorID: 0x2717, productID: 0x32B8)
+            let g9Match = RemoteIdentity.hidutilMatching(vendorID: 0x18D1, productID: 0x9450)
+            let foreignRC: (src: UInt64, dst: UInt64) = (0x700000039, 0x7000000E0)
+            let foreignG9: (src: UInt64, dst: UInt64) = (0x700000039, 0x7000000E1)
+            var deviceTables: [String: [(src: UInt64, dst: UInt64)]] = [
+                rcMatch: [foreignRC],
+                g9Match: [foreignG9],
+            ]
+            func formatPlist(_ pairs: [(src: UInt64, dst: UInt64)]) -> String {
+                if pairs.isEmpty { return "(\n)\n" }
+                let body = pairs.map {
+                    "    {\n        HIDKeyboardModifierMappingDst = \($0.dst);\n        HIDKeyboardModifierMappingSrc = \($0.src);\n    }"
+                }.joined(separator: ",\n")
+                return "(\n\(body)\n)\n"
+            }
+            let mockRunner: KeyRemapper.HidutilRunner = { args, _ in
+                guard let mIdx = args.firstIndex(of: "--matching"), mIdx + 1 < args.count else {
+                    return (false, "")
+                }
+                let matchKey = args[mIdx + 1]
+                if args.contains("--get") {
+                    return (true, formatPlist(deviceTables[matchKey] ?? []))
+                }
+                if let sIdx = args.firstIndex(of: "--set"), sIdx + 1 < args.count {
+                    let jsonText = args[sIdx + 1]
+                    guard let data = jsonText.data(using: .utf8),
+                          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let arr = obj["UserKeyMapping"] as? [[String: Any]] else {
+                        return (false, "")
+                    }
+                    let decoded: [(src: UInt64, dst: UInt64)] = arr.compactMap { item in
+                        guard let src = (item["HIDKeyboardModifierMappingSrc"] as? NSNumber)?.uint64Value,
+                              let dst = (item["HIDKeyboardModifierMappingDst"] as? NSNumber)?.uint64Value else {
+                            return nil
+                        }
+                        return (src, dst)
+                    }
+                    deviceTables[matchKey] = decoded
+                    return (true, "")
+                }
+                return (false, "")
+            }
+
+            defer {
+                RemoteIdentity.configure(vendorID: nil, productID: nil)
+                _ = KR.setModel(.rc003)
+                _ = KR.uninstall(runner: mockRunner)
+            }
+            RemoteIdentity.configure(vendorID: 0x2717, productID: 0x32B8)
+            let installedRC = KR.install(runner: mockRunner)
+            let rcHasMapping = KR.mappingSatisfied(deviceTables[rcMatch] ?? [], mode: .relay, model: .rc003)
+                && (deviceTables[rcMatch]?.contains(where: { $0.src == foreignRC.src && $0.dst == foreignRC.dst }) ?? false)
+
+            let switchedG9 = KR.switchDevice(vendorID: 0x18D1, productID: 0x9450, model: .g9n9n, runner: mockRunner)
+            let rcRestored = (deviceTables[rcMatch]?.count == 1)
+                && deviceTables[rcMatch]?[0].src == foreignRC.src
+                && deviceTables[rcMatch]?[0].dst == foreignRC.dst
+            let g9Installed = KR.mappingSatisfied(deviceTables[g9Match] ?? [], mode: .relay, model: .g9n9n)
+                && (deviceTables[g9Match]?.contains(where: { $0.src == foreignG9.src && $0.dst == foreignG9.dst }) ?? false)
+
+            // 模拟休眠断连后程序退出（不清除 RemoteIdentity），uninstall 仍精准卸载 G9N9N 并还原其 foreign
+            let uninstalledG9 = KR.uninstall(runner: mockRunner)
+            let g9Restored = (deviceTables[g9Match]?.count == 1)
+                && deviceTables[g9Match]?[0].src == foreignG9.src
+                && deviceTables[g9Match]?[0].dst == foreignG9.dst
+
+            expect(installedRC && rcHasMapping && switchedG9 && rcRestored && g9Installed && uninstalledG9 && g9Restored,
+                   "跨遥控器切换时完整卸载旧设备 hidutil 快照并安装新设备规则",
+                   "instRC=\(installedRC) rcMap=\(rcHasMapping) swG9=\(switchedG9) rcRest=\(rcRestored) g9Inst=\(g9Installed) unG9=\(uninstalledG9) g9Rest=\(g9Restored)")
         }
     }
 

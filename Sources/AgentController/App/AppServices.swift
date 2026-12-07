@@ -731,31 +731,37 @@ private final class VoiceRuleStore: @unchecked Sendable {
     }
 }
 
-/// IOHID 监听通道的动态路由器：按当前 MappingMode 与暂停态决定放行哪些键进入 MappingEngine。
+/// IOHID 监听通道的动态路由器：按当前 MappingMode、暂停态与活跃遥控器型号决定放行哪些键进入 MappingEngine。
 final class IOHIDOnlyFilter: HIDEngineDelegate, @unchecked Sendable {
     let target: HIDEngineDelegate
     private let allowedLock = NSLock()
-    private var allowed: Set<RemoteKey> = [.back]
+    private var allowed: Set<RemoteKey> = RemoteRegistry.iohidDirectKeys(for: RemoteIdentity.activeModel)
     /// 所有原始按键事件（含被过滤不进引擎的），GUI「识别按键」学习模式用。
     var onRawButton: ((ButtonEvent) -> Void)?
     init(_ target: HIDEngineDelegate) { self.target = target }
 
-    static func allowedKeys(mode: KeyRemapper.MappingMode, suspended: Bool) -> Set<RemoteKey> {
+    static func allowedKeys(mode: KeyRemapper.MappingMode,
+                            suspended: Bool,
+                            model: RemoteModel = .rc003) -> Set<RemoteKey> {
         if suspended { return [] }
         switch mode {
         case .relay:
-            return [.back]
+            return RemoteRegistry.iohidDirectKeys(for: model)
         case .secureInputBase:
-            return [.back, .home, .menu, .tv, .power]
+            return Set(model.supportedKeys)
+                .subtracting(KeyRemapper.nativeInSecureInput)
+                .subtracting([.voice])
         case .secureInputCaptured:
-            return Set(RemoteKey.allCases).subtracting([.voice])
+            return Set(model.supportedKeys).subtracting([.voice])
         case .secureInputPaused:
             return []
         }
     }
 
-    func updateRouting(mode: KeyRemapper.MappingMode, suspended: Bool) {
-        let next = Self.allowedKeys(mode: mode, suspended: suspended)
+    func updateRouting(mode: KeyRemapper.MappingMode,
+                       suspended: Bool,
+                       model: RemoteModel = .rc003) {
+        let next = Self.allowedKeys(mode: mode, suspended: suspended, model: model)
         allowedLock.lock()
         allowed = next
         allowedLock.unlock()
@@ -901,12 +907,14 @@ final class AppServices {
             tap.router = km.engine  // 方向键三态分流的快照来源
             let filter = IOHIDOnlyFilter(km)
             let hid = HIDEngine(delegate: filter)
+            hid.setActiveModel(RemoteIdentity.activeModel)
+            hid.setUsageOverrides(config.settings.remoteUsageOverrides)
             // Secure Input 四态双向接线：引擎捕获态 -> TapEngine 形态 -> IOHIDOnlyFilter 动态路由
             km.engine.onTapRouteChanged = { [weak tap] route in
                 tap?.setCaptured(KeyRemapper.isCaptured(route: route))
             }
-            tap.onMappingModeChanged = { [weak filter] mode, suspended in
-                filter?.updateRouting(mode: mode, suspended: suspended)
+            tap.onMappingModeChanged = { [weak filter] mode, suspended, model in
+                filter?.updateRouting(mode: mode, suspended: suspended, model: model)
             }
             tap.onSecureInputChanged = { [weak self] active in
                 self?.onSecureInputChanged?(active)
@@ -933,9 +941,12 @@ final class AppServices {
                 // 引擎是唯一事实源：变化后推给 UI（菜单栏开关等所有暂停入口同步）
                 self?.onRemoteSuspendChanged?(suspended)
             }
-            // 映射生命周期：蓝牙重连后设备服务重建，hidutil 映射可能失效 → 幂等重装；
-            // 设备移除 / 系统睡眠可能丢 keyUp → 复位引擎与 tap 的按压状态。
-            hid.onDeviceMatched = { [weak tap] in tap?.reinstallMapping(reason: "设备重连") }
+            // 映射生命周期：多型号自动识别与跨设备切换（先卸载旧设备快照再装新设备双页映射）；
+            // 设备移除 / 系统睡眠可能丢 keyUp → 复位引擎与 tap 的按压状态（不清除 RemoteIdentity）。
+            hid.onDeviceDetected = { [weak self, weak tap] detected in
+                tap?.switchRemoteDevice(detected, reason: "设备接入/重连")
+                self?.onRemoteDetected?(detected)
+            }
             hid.onDeviceRemoved = { [weak km, weak tap] in
                 km?.engine.resetInputState(reason: "设备移除")
                 tap?.resetPressState()
@@ -993,6 +1004,7 @@ final class AppServices {
     /// settings 里的 VID/PID、声卡名改动需重启进程生效（引擎构建期绑定）；终端白名单即刻生效。
     func applyConfig(_ config: MappingConfig) {
         FocusInput.extraTerminalBundles = Set(config.settings.terminalApps ?? [])
+        hidEngine?.setUsageOverrides(config.settings.remoteUsageOverrides)
         voiceRuleStore.update(config: config)
         keyMapper?.engine.setConfig(config)
     }
@@ -1007,6 +1019,8 @@ final class AppServices {
     var onRemoteSuspendChanged: ((Bool) -> Void)?
     /// Secure Input 状态变化通知（TapEngine 回调，接线方自行切主线程）。
     var onSecureInputChanged: ((Bool) -> Void)?
+    /// 自动识别到遥控器硬件通知（HID / BLE DIS 融合后回调，接线方自行切主线程）。
+    var onRemoteDetected: ((DetectedRemote) -> Void)?
     /// 只读：系统是否处于 Secure Input 激活态。
     var isSecureInputActive: Bool { tapEngine?.isSecureInputActive ?? false }
 

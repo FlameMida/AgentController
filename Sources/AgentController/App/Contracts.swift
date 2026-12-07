@@ -11,9 +11,13 @@ enum RemoteIdentity {
 
     nonisolated(unsafe) private(set) static var vendorID  = defaultVendorID
     nonisolated(unsafe) private(set) static var productID = defaultProductID
+    nonisolated(unsafe) private(set) static var configuredVendorID: Int?
+    nonisolated(unsafe) private(set) static var configuredProductID: Int?
     nonisolated(unsafe) private(set) static var activeModel: RemoteModel = .rc003
 
     static func configure(vendorID: Int?, productID: Int?) {
+        self.configuredVendorID = vendorID
+        self.configuredProductID = productID
         self.vendorID  = vendorID  ?? defaultVendorID
         self.productID = productID ?? defaultProductID
         self.activeModel = RemoteRegistry.identify(vendorID: self.vendorID, productID: self.productID)

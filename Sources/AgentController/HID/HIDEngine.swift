@@ -1,34 +1,28 @@
 import Foundation
 import IOKit.hid
 
-/// M2 HID 按键引擎。
+/// M2/Subproject #2 多遥控器双页（0x07 Keyboard + 0x0C Consumer）HID 按键引擎。
 ///
-/// 通过 `IOHIDManager` 匹配小米遥控器（VID 0x2717 / PID 0x32B8），把键盘页
-/// (usagePage 0x07) 的原始按键翻译成 `RemoteKey`，经 `HIDEngineDelegate` 上报。
-///
-/// 打开策略：直接 `kIOHIDOptionsTypeNone` 监听模式。
-/// 实机已证实 macOS 禁止用户态 seize 蓝牙键盘（0xE00002C1）；且对同一
-/// IOHIDManager「seize 失败 → Close → 重开」后，重开虽返回 success，
-/// 已枚举设备却不会真正重新打开——InputValue 回调永远收不到事件
-/// （即交接文档记录的 back 键 0xF1 事件数=0 的根因）。
-/// 系统默认行为的抑制由 hidutil 中转 + CGEventTap 负责（见 KeyRemapper）。
-///
-/// `@unchecked Sendable`: IOHIDManager 的回调在我们调度的 runloop 线程上执行
-/// （这里是主 runloop），实例被以 opaque 指针形式传进 C 回调，无可变状态；
-/// delegate 为 weak 只读。
+/// 通过 `IOHIDManagerSetDeviceMatchingMultiple` 匹配全部支持型号与用户配置设备，
+/// 并在设备接入与输入回调双重经过 `RemoteRegistry.acceptsHIDDevice` 安全门控，
+/// 杜绝误捕获普通蓝牙/USB 键盘。打开策略保持 `kIOHIDOptionsTypeNone` 监听模式。
 final class HIDEngine: @unchecked Sendable {
 
-    private static var vendorID: Int  { RemoteIdentity.vendorID }
-    private static var productID: Int { RemoteIdentity.productID }
     private static let keyboardUsagePage: UInt32 = 0x07
+    private static let consumerUsagePage: UInt32 = 0x0C
     /// 探针发现的噪声元素 usage（-1），需忽略。
     private static let noiseUsage: UInt32 = 0xFFFFFFFF
 
     private weak var delegate: HIDEngineDelegate?
     private var manager: IOHIDManager?
 
-    /// 设备接入/移除通知（main 接线：蓝牙重连后重装 hidutil 映射 / 移除后复位输入状态）。
+    private let stateLock = NSLock()
+    private var activeModel: RemoteModel = RemoteIdentity.activeModel
+    private var usageOverrides: [String: String]?
+
+    /// 设备接入（带识别结果）/ 兼容无参接入 / 设备移除通知。
     /// 回调线程 = manager 调度的 runloop 线程。
+    var onDeviceDetected: ((DetectedRemote) -> Void)?
     var onDeviceMatched: (() -> Void)?
     var onDeviceRemoved: (() -> Void)?
 
@@ -36,19 +30,31 @@ final class HIDEngine: @unchecked Sendable {
         self.delegate = delegate
     }
 
+    func setActiveModel(_ model: RemoteModel) {
+        stateLock.lock()
+        activeModel = model
+        stateLock.unlock()
+    }
+
+    func setUsageOverrides(_ overrides: [String: String]?) {
+        stateLock.lock()
+        usageOverrides = overrides
+        stateLock.unlock()
+    }
+
     // MARK: - 生命周期
 
     func start() {
         guard manager == nil else { return }
 
-        let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(IOOptionBits(kIOHIDOptionsTypeNone)))
+        let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         self.manager = mgr
 
-        let match: [String: Any] = [
-            kIOHIDVendorIDKey as String:  Self.vendorID,
-            kIOHIDProductIDKey as String: Self.productID,
-        ]
-        IOHIDManagerSetDeviceMatching(mgr, match as CFDictionary)
+        let criteria = RemoteRegistry.hidMatchingCriteria(
+            configuredVendorID: RemoteIdentity.configuredVendorID,
+            configuredProductID: RemoteIdentity.configuredProductID
+        )
+        IOHIDManagerSetDeviceMatchingMultiple(mgr, criteria as CFArray)
 
         // self 以 unretained opaque 指针传进 C 回调；HIDEngine 生命周期覆盖 manager。
         let ctx = Unmanaged.passUnretained(self).toOpaque()
@@ -63,7 +69,7 @@ final class HIDEngine: @unchecked Sendable {
         // 只走监听模式，绝不 seize——失败后 Close 重开会让 manager 收不到任何事件。
         let ret = IOHIDManagerOpen(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
         if ret == kIOReturnSuccess {
-            delegate?.hidLog("HID: 监听模式已打开")
+            delegate?.hidLog("HID: 多设备双页监听模式已打开")
         } else {
             delegate?.hidLog(String(format: "HID: 打开失败 0x%08X（需要输入监控权限？）", ret))
         }
@@ -77,12 +83,47 @@ final class HIDEngine: @unchecked Sendable {
         manager = nil
     }
 
+    // MARK: - 双页翻译纯函数
+
+    /// 双页（0x07 Keyboard + 0x0C Consumer）纯函数按键翻译，供回调与自测复用。
+    static func translate(usagePage: UInt32,
+                          usage: UInt32,
+                          model: RemoteModel,
+                          overrides: [String: String]? = nil) -> RemoteKey? {
+        guard usagePage == keyboardUsagePage || usagePage == consumerUsagePage else { return nil }
+        guard usage != noiseUsage else { return nil }
+        let lookup = RemoteRegistry.usageLookup(for: model, overrides: overrides)
+        return lookup[HIDUsage(page: usagePage, usage: usage)]
+    }
+
     // MARK: - 事件处理（回调线程）
+
+    private static func readDeviceInfo(_ device: IOHIDDevice) -> (vendorID: Int, productID: Int, productName: String?) {
+        let vid = (IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? NSNumber)?.intValue ?? 0
+        let pid = (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue ?? 0
+        let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String
+        return (vid, pid, name)
+    }
+
+    private static func isAcceptedDevice(_ device: IOHIDDevice) -> (accepted: Bool, vid: Int, pid: Int, name: String?) {
+        let info = readDeviceInfo(device)
+        let ok = RemoteRegistry.acceptsHIDDevice(
+            vendorID: info.vendorID,
+            productID: info.productID,
+            productName: info.productName,
+            configuredVendorID: RemoteIdentity.configuredVendorID,
+            configuredProductID: RemoteIdentity.configuredProductID
+        )
+        return (ok, info.vendorID, info.productID, info.productName)
+    }
 
     private func handleInputValue(_ value: IOHIDValue) {
         let element = IOHIDValueGetElement(value)
+        let device = IOHIDElementGetDevice(element)
+        guard Self.isAcceptedDevice(device).accepted else { return }
+
         let usagePage = IOHIDElementGetUsagePage(element)
-        guard usagePage == Self.keyboardUsagePage else { return }
+        guard usagePage == Self.keyboardUsagePage || usagePage == Self.consumerUsagePage else { return }
 
         let usage = IOHIDElementGetUsage(element)
         // 探针噪声：usage=0xFFFFFFFF(-1) 的元素直接丢弃。
@@ -90,8 +131,14 @@ final class HIDEngine: @unchecked Sendable {
 
         let isDown = IOHIDValueGetIntegerValue(value) != 0
 
-        guard let key = RemoteKey.usageMap[usage] else {
-            delegate?.hidLog(String(format: "HID: 未知 usage 0x%02X (down=%@)", usage, isDown ? "1" : "0"))
+        let (model, overrides): (RemoteModel, [String: String]?) = {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return (activeModel, usageOverrides)
+        }()
+
+        guard let key = Self.translate(usagePage: usagePage, usage: usage, model: model, overrides: overrides) else {
+            delegate?.hidLog(String(format: "HID: 未知 usage 0x%02X:0x%04X (down=%@)", usagePage, usage, isDown ? "1" : "0"))
             return
         }
 
@@ -100,11 +147,19 @@ final class HIDEngine: @unchecked Sendable {
     }
 
     private func handleDeviceMatched(_ device: IOHIDDevice) {
-        delegate?.hidLog("HID: 设备接入")
+        let check = Self.isAcceptedDevice(device)
+        guard check.accepted else { return }
+        let model = RemoteRegistry.identify(vendorID: check.vid, productID: check.pid, productName: check.name)
+        setActiveModel(model)
+        let detected = DetectedRemote(model: model, vendorID: check.vid, productID: check.pid, productName: check.name)
+        delegate?.hidLog(String(format: "HID: 设备接入 %@ (0x%04X:0x%04X, %@)",
+                                model.modelCode, check.vid, check.pid, check.name ?? "未命名"))
+        onDeviceDetected?(detected)
         onDeviceMatched?()
     }
 
     private func handleDeviceRemoved(_ device: IOHIDDevice) {
+        guard Self.isAcceptedDevice(device).accepted else { return }
         delegate?.hidLog("HID: 设备移除")
         onDeviceRemoved?()
     }

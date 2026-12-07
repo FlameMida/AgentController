@@ -365,13 +365,17 @@ final class AppModel: ObservableObject {
         }
 
         // 鼠标模式无回调 API，0.5s 轮询 isActive（低频，可接受）。
-        mousePollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+        mousePollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let active = MouseMode.shared.isActive
                 if active != self.mouseModeActive { self.mouseModeActive = active }
             }
         }
+    }
+
+    deinit {
+        mousePollTimer?.invalidate()
     }
 
     // MARK: 偏好写回

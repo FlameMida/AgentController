@@ -69,10 +69,11 @@ enum KeyRemapper {
 
     /// 无系统行为的静默目标：F21（macOS 无虚拟键码，系统不产键盘事件，见 silentTable）。
     static let inertUsage: UInt32 = 0x70
+    static let inertUsage64: UInt64 = 0x700000070
 
-    /// Secure Input 基础态回到原生的键：方向/OK/音量维持系统原生语义，
-    /// 其余键（Home/菜单/TV/电源）的原生 usage 有副作用，改映 F21 静默并由 IOHID 监听接管。
-    static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .volUp, .volDown]
+    /// Secure Input 基础态回到原生的键：方向/OK/音量/静音维持系统原生语义，
+    /// 其余功能键的原生 usage 有副作用，改映 F21 静默并由 IOHID 监听接管。
+    static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .volUp, .volDown, .mute]
 
     /// 由 Secure Input、暂停态与捕获态决定映射形态（纯函数，self-test 直接测）。
     static func mappingMode(secureInput: Bool, suspended: Bool, captured: Bool = false) -> MappingMode {
@@ -86,7 +87,34 @@ enum KeyRemapper {
         route.effectiveLayer != 0 || route.uiCapture || route.mouseCapture
     }
 
-    /// 某形态下本程序应写入的 (src,dst) 对（usage 低 16 位）。未列出的本程序源键 = 不映射（原生）。
+    /// 64 位双页 (src, dst) 映射对（按形态与活跃遥控器型号生成）。
+    static func pairs(for mode: MappingMode, model: RemoteModel) -> [(src: UInt64, dst: UInt64)] {
+        let relay = RemoteRegistry.relayTable(for: model)
+        let silent = RemoteRegistry.silentUsages(for: model).map { ($0.hidutilValue, inertUsage64) }
+        switch mode {
+        case .relay:
+            return relay.flatMap { entry in
+                entry.sources.map { ($0.hidutilValue, entry.dst.hidutilValue) }
+            } + silent
+        case .secureInputBase:
+            return relay.flatMap { entry -> [(src: UInt64, dst: UInt64)] in
+                guard !nativeInSecureInput.contains(entry.key) else { return [] }
+                return entry.sources.map { ($0.hidutilValue, inertUsage64) }
+            } + silent
+        case .secureInputCaptured, .secureInputPaused:
+            return relay.flatMap { entry in
+                entry.sources.map { ($0.hidutilValue, inertUsage64) }
+            } + silent
+        }
+    }
+
+    static func keycodeMap(for model: RemoteModel) -> [Int64: RemoteKey] {
+        Dictionary(uniqueKeysWithValues: RemoteRegistry.relayTable(for: model).map { ($0.keycode, $0.key) })
+    }
+
+    typealias HidutilRunner = (_ args: [String], _ capture: Bool) -> (ok: Bool, output: String)
+
+    /// 某形态下本程序应写入的 (src,dst) 对（usage 低 16 位，小米 0x07 兼容入口）。未列出的本程序源键 = 不映射（原生）。
     static func pairs(for mode: MappingMode) -> [(src: UInt32, dst: UInt32)] {
         switch mode {
         case .relay:
@@ -99,8 +127,12 @@ enum KeyRemapper {
         }
     }
 
-    /// 当前映射形态（hidutilLock 保护；install / mappingPresent 按它写入与校验）。
+    /// 当前映射形态与型号（hidutilLock 保护；install / mappingPresent 按它写入与校验）。
     nonisolated(unsafe) private static var currentMode: MappingMode = .relay
+    nonisolated(unsafe) private static var currentModel: RemoteModel = .rc003
+    /// 当前已写入 hidutil 的设备 matching 串与型号（用于跨设备切换与断连后精准卸载）。
+    nonisolated(unsafe) private static var installedMatching: String?
+    nonisolated(unsafe) private static var installedModel: RemoteModel = .rc003
 
     /// 切换映射形态（只改目标，不写 hidutil；调用方随后按需 install）。返回是否有变化。
     @discardableResult
@@ -114,6 +146,19 @@ enum KeyRemapper {
     static var mode: MappingMode {
         hidutilLock.lock(); defer { hidutilLock.unlock() }
         return currentMode
+    }
+
+    @discardableResult
+    static func setModel(_ model: RemoteModel) -> Bool {
+        hidutilLock.lock(); defer { hidutilLock.unlock() }
+        guard currentModel != model else { return false }
+        currentModel = model
+        return true
+    }
+
+    static var activeModel: RemoteModel {
+        hidutilLock.lock(); defer { hidutilLock.unlock() }
+        return currentModel
     }
 
     /// 方向键 → 原生方向键 keycode（就地改写放行用）。
@@ -141,7 +186,7 @@ enum KeyRemapper {
     }
 
     static var keycodeMap: [Int64: RemoteKey] {
-        Dictionary(uniqueKeysWithValues: table.map { ($0.keycode, $0.key) })
+        keycodeMap(for: activeModel)
     }
 
     // MARK: - hidutil 调用（install/uninstall/reinstall 可能来自不同线程，串行化）
@@ -155,7 +200,7 @@ enum KeyRemapper {
     nonisolated(unsafe) private static var savedForeign: [(src: UInt64, dst: UInt64)]?
 
     /// 运行 hidutil，返回 (退出码==0, stdout)。启动失败/非零退出记日志。
-    private static func runHidutil(_ args: [String], capture: Bool = false) -> (ok: Bool, output: String) {
+    static func defaultHidutilRunner(_ args: [String], capture: Bool) -> (ok: Bool, output: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
         p.arguments = args
@@ -172,6 +217,10 @@ enum KeyRemapper {
             log?("hidutil 非零退出码 \(p.terminationStatus)（\(args.first(where: { $0 == "--set" }) != nil ? "set" : "get")）")
         }
         return (p.terminationStatus == 0, String(data: data, encoding: .utf8) ?? "")
+    }
+
+    private static func oursSrcs(for model: RemoteModel) -> Set<UInt64> {
+        Set(pairs(for: .relay, model: model).map(\.src))
     }
 
     /// 解析 `hidutil property --get UserKeyMapping` 的 plist 风格输出为 (src, dst) 对。
@@ -212,14 +261,16 @@ enum KeyRemapper {
     /// 首次 install 前读取并保存设备现有映射。剔除本进程自己的中转条目
     /// （重复 install / 上次异常退出的残留不能被当成"原值"保存）。
     /// 返回 false = 读取/解析失败，快照未建立——调用方（install）必须放弃安装。
-    private static func saveExistingMappingIfNeeded() -> Bool {
+    private static func saveExistingMappingIfNeeded(matching targetMatch: String,
+                                                    model targetModel: RemoteModel,
+                                                    runner: HidutilRunner) -> Bool {
         guard savedForeign == nil else { return true }
-        let r = runHidutil(["property", "--matching", matching, "--get", "UserKeyMapping"], capture: true)
+        let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
         guard r.ok, let pairs = parseUserKeyMapping(r.output) else {
             log?("读取设备现有 UserKeyMapping 失败或无法解析，禁止安装（避免覆盖第三方映射）")
             return false
         }
-        let ours = Set(mappingTable.map { 0x700000000 + UInt64($0.src) })
+        let ours = oursSrcs(for: targetModel)
         let foreign = pairs.filter { !ours.contains($0.src) }
         savedForeign = foreign
         if !foreign.isEmpty { log?("已保存设备原有 UserKeyMapping \(foreign.count) 条，退出时恢复") }
@@ -230,23 +281,94 @@ enum KeyRemapper {
         #"{"HIDKeyboardModifierMappingSrc":\#(src),"HIDKeyboardModifierMappingDst":\#(dst)}"#
     }
 
-    /// 安装重映射（幂等）。保留设备原有的第三方映射条目共存。
-    /// 快照未能建立（现有映射读不到）时拒绝安装——绝不在未知现状上整表覆盖。
-    @discardableResult
-    static func install() -> Bool {
-        hidutilLock.lock(); defer { hidutilLock.unlock() }
-        guard saveExistingMappingIfNeeded(), let foreign = savedForeign else {
+    private static func installLocked(matching targetMatch: String,
+                                      model targetModel: RemoteModel,
+                                      runner: HidutilRunner) -> Bool {
+        guard saveExistingMappingIfNeeded(matching: targetMatch, model: targetModel, runner: runner),
+              let foreign = savedForeign else {
             log?("hidutil 映射安装跳过：无法确认设备现有映射（健康检查会重试）")
             return false
         }
-        var entries = pairs(for: currentMode).map {
-            entryJSON(src: 0x700000000 + UInt64($0.src), dst: 0x700000000 + UInt64($0.dst))
+        var entries = pairs(for: currentMode, model: targetModel).map {
+            entryJSON(src: $0.src, dst: $0.dst)
         }
         entries += foreign.map { entryJSON(src: $0.src, dst: $0.dst) }
-        let ok = runHidutil(["property", "--matching", matching,
-                             "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#]).ok
-        if !ok { log?("hidutil 映射安装失败") }
+        let ok = runner(["property", "--matching", targetMatch,
+                         "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
+        if ok {
+            installedMatching = targetMatch
+            installedModel = targetModel
+            currentModel = targetModel
+        } else {
+            log?("hidutil 映射安装失败")
+        }
         return ok
+    }
+
+    private static func uninstallLocked(matching targetMatch: String,
+                                        model targetModel: RemoteModel,
+                                        runner: HidutilRunner) -> Bool {
+        if let foreign = savedForeign {
+            let entries = foreign.map { entryJSON(src: $0.src, dst: $0.dst) }
+            let ok = runner(["property", "--matching", targetMatch,
+                             "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
+            if ok {
+                savedForeign = nil
+                if installedMatching == targetMatch { installedMatching = nil }
+            } else {
+                log?("hidutil 映射恢复失败")
+            }
+            return ok
+        }
+        // 无快照：等价残留清理——读现状、剔除本程序条目、保留第三方条目。
+        let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
+        guard r.ok, let pairs = parseUserKeyMapping(r.output) else {
+            log?("hidutil 映射恢复跳过：无快照且无法读取设备现状（不写空表）")
+            return false
+        }
+        let ours = oursSrcs(for: targetModel)
+        let entries = pairs.filter { !ours.contains($0.src) }
+            .map { entryJSON(src: $0.src, dst: $0.dst) }
+        let ok = runner(["property", "--matching", targetMatch,
+                         "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
+        if ok {
+            if installedMatching == targetMatch { installedMatching = nil }
+        } else {
+            log?("hidutil 映射恢复失败")
+        }
+        return ok
+    }
+
+    /// 安装重映射（幂等）。保留设备原有的第三方映射条目共存。
+    /// 快照未能建立（现有映射读不到）时拒绝安装——绝不在未知现状上整表覆盖。
+    @discardableResult
+    static func install(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool {
+        hidutilLock.lock(); defer { hidutilLock.unlock() }
+        let targetMatch = matching
+        let targetModel = RemoteIdentity.activeModel
+        return installLocked(matching: targetMatch, model: targetModel, runner: runner)
+    }
+
+    /// 跨设备切换：先对旧已安装设备恢复 savedForeign 并清快照，再切换活跃身份并对新设备安装 64 位双页映射。
+    @discardableResult
+    static func switchDevice(vendorID: Int,
+                             productID: Int,
+                             model: RemoteModel,
+                             runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool {
+        hidutilLock.lock(); defer { hidutilLock.unlock() }
+        let targetMatch = RemoteIdentity.hidutilMatching(vendorID: vendorID, productID: productID)
+        if let oldMatch = installedMatching, oldMatch != targetMatch || installedModel != model {
+            _ = uninstallLocked(matching: oldMatch, model: installedModel, runner: runner)
+            // 跨设备时旧快照仅属于旧设备；即使旧设备已断连导致还原失败，也绝不把旧快照写入新设备。
+            if oldMatch != targetMatch {
+                savedForeign = nil
+                installedMatching = nil
+            }
+        }
+        RemoteIdentity.activateDetected(DetectedRemote(model: model, vendorID: vendorID,
+                                                       productID: productID, productName: nil))
+        currentModel = model
+        return installLocked(matching: targetMatch, model: model, runner: runner)
     }
 
     // MARK: - 稳定性专项消费接口（HealthMonitor 用：只读查询 + 异常退出残留清理）
@@ -260,78 +382,68 @@ enum KeyRemapper {
 
     /// 启动时（安装映射前）/ --doctor 用：清除上次异常退出遗留的本程序中转条目，
     /// 保留第三方条目。映射在用时（tap 运行中）不要调用——在用映射不是残留。
-    static func cleanResidualMapping() -> ResidueCleanResult {
+    static func cleanResidualMapping(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> ResidueCleanResult {
         hidutilLock.lock(); defer { hidutilLock.unlock() }
-        let r = runHidutil(["property", "--matching", matching, "--get", "UserKeyMapping"], capture: true)
+        let targetMatch = matching
+        let targetModel = RemoteIdentity.activeModel
+        let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
         guard r.ok, let pairs = parseUserKeyMapping(r.output) else { return .queryFailed }
-        let ours = Set(mappingTable.map { 0x700000000 + UInt64($0.src) })
+        let ours = oursSrcs(for: targetModel)
         let residual = pairs.filter { ours.contains($0.src) }
         if residual.isEmpty { return .none }
         let entries = pairs.filter { !ours.contains($0.src) }
             .map { entryJSON(src: $0.src, dst: $0.dst) }
-        let ok = runHidutil(["property", "--matching", matching,
-                             "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#]).ok
+        let ok = runner(["property", "--matching", targetMatch,
+                         "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
         return ok ? .cleaned(residual.count) : .cleanFailed
     }
 
     /// 本程序全部中转条目的完整 (src,dst) 对（含静默表；self-test 构造样本用）。
+    static func expectedMappingPairs(for model: RemoteModel) -> [(src: UInt64, dst: UInt64)] {
+        pairs(for: .relay, model: model)
+    }
+
     static var expectedMappingPairs: [(src: UInt64, dst: UInt64)] {
-        mappingTable.map { (0x700000000 + UInt64($0.src), 0x700000000 + UInt64($0.dst)) }
+        expectedMappingPairs(for: activeModel)
     }
 
     /// 在位判据（纯函数，供 self-test）：本程序每条 (src,dst) 必须唯一在位且目标正确。
     /// 同源重复条目或被第三方改到错误目标 → 不算在位（健康检查触发重装修复）。
-    /// 按形态校验：该形态应映射的每条唯一在位且目标正确；该形态应回原生的本程序源键不得有条目。
-    static func mappingSatisfied(_ pairs: [(src: UInt64, dst: UInt64)], mode: MappingMode = .relay) -> Bool {
-        let expected = Self.pairs(for: mode)
+    /// 按形态与型号校验：该形态应映射的每条唯一在位且目标正确；该形态应回原生的本程序源键不得有条目。
+    static func mappingSatisfied(_ pairs: [(src: UInt64, dst: UInt64)],
+                                 mode: MappingMode = .relay,
+                                 model: RemoteModel = .rc003) -> Bool {
+        let expected = Self.pairs(for: mode, model: model)
         for entry in expected {
-            let src = 0x700000000 + UInt64(entry.src)
-            let dst = 0x700000000 + UInt64(entry.dst)
-            let matches = pairs.filter { $0.src == src }
-            guard matches.count == 1, matches[0].dst == dst else { return false }
+            let matches = pairs.filter { $0.src == entry.src }
+            guard matches.count == 1, matches[0].dst == entry.dst else { return false }
         }
         let expectedSrcs = Set(expected.map(\.src))
-        for entry in mappingTable where !expectedSrcs.contains(entry.src) {
-            let src = 0x700000000 + UInt64(entry.src)
-            if pairs.contains(where: { $0.src == src }) { return false }
+        for entry in Self.pairs(for: .relay, model: model) where !expectedSrcs.contains(entry.src) {
+            if pairs.contains(where: { $0.src == entry.src }) { return false }
         }
         return true
     }
 
     /// 只读查询：本程序全部中转条目是否在位（nil = 查询/解析失败）。
     /// HealthMonitor 周期校验用，判据见 mappingSatisfied（缺失/错目标/重复即不在位）。
-    static func mappingPresent() -> Bool? {
+    static func mappingPresent(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool? {
         hidutilLock.lock(); defer { hidutilLock.unlock() }
-        let r = runHidutil(["property", "--matching", matching, "--get", "UserKeyMapping"], capture: true)
+        let targetMatch = installedMatching ?? matching
+        let targetModel = installedMatching != nil ? installedModel : currentModel
+        let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
         guard r.ok, let pairs = parseUserKeyMapping(r.output) else { return nil }
-        return mappingSatisfied(pairs, mode: currentMode)
+        return mappingSatisfied(pairs, mode: currentMode, model: targetModel)
     }
 
     /// 恢复设备原有映射。持有快照 → 写回快照，成功后清除（防服务重启恢复过期状态）；
     /// 无快照（读取曾失败/从未安装）→ 按设备现状只剔除本程序条目，绝不写空表。
     @discardableResult
-    static func uninstall() -> Bool {
+    static func uninstall(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool {
         hidutilLock.lock(); defer { hidutilLock.unlock() }
-        if let foreign = savedForeign {
-            let entries = foreign.map { entryJSON(src: $0.src, dst: $0.dst) }
-            let ok = runHidutil(["property", "--matching", matching,
-                                 "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#]).ok
-            if ok { savedForeign = nil } else { log?("hidutil 映射恢复失败") }
-            return ok
-        }
-        // 无快照：等价残留清理——读现状、剔除本程序条目、保留第三方条目。
-        let r = runHidutil(["property", "--matching", matching, "--get", "UserKeyMapping"], capture: true)
-        guard r.ok, let pairs = parseUserKeyMapping(r.output) else {
-            log?("hidutil 映射恢复跳过：无快照且无法读取设备现状（不写空表）")
-            return false
-        }
-        let ours = Set(mappingTable.map { 0x700000000 + UInt64($0.src) })
-        let entries = pairs.filter { !ours.contains($0.src) }
-            .map { entryJSON(src: $0.src, dst: $0.dst) }
-        let ok = runHidutil(["property", "--matching", matching,
-                             "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#]).ok
-        if !ok { log?("hidutil 映射恢复失败") }
-        return ok
+        let targetMatch = installedMatching ?? matching
+        let targetModel = installedMatching != nil ? installedModel : currentModel
+        return uninstallLocked(matching: targetMatch, model: targetModel, runner: runner)
     }
 }
 
@@ -349,8 +461,8 @@ final class TapEngine: @unchecked Sendable {
     /// hidutil 映射在位状态回调（HealthMonitor.setMappingInstalled 接线）。
     /// tap 存活与映射在位是两个独立健康源，不再经 hidSeizeState 合并上报。
     var onMappingState: ((Bool) -> Void)?
-    /// 映射形态或暂停态变化回调（IOHIDOnlyFilter 动态路由接线）。
-    var onMappingModeChanged: ((KeyRemapper.MappingMode, Bool) -> Void)?
+    /// 映射形态、暂停态或活跃遥控器型号变化回调（IOHIDOnlyFilter 动态路由接线）。
+    var onMappingModeChanged: ((KeyRemapper.MappingMode, Bool, RemoteModel) -> Void)?
     /// Secure Input 激活态变化回调（UI Tips 接线）。
     var onSecureInputChanged: ((Bool) -> Void)?
     /// tap 与 run-loop source：生命周期操作（start/stop/暂停/重装/健康检查）全部
@@ -373,6 +485,8 @@ final class TapEngine: @unchecked Sendable {
         var secureInput = false
         /// 引擎是否处于非基础捕获态（层2/浮层/鼠标模式）；Secure Input 期间用于热切全键静默。
         var captured = false
+        /// 当前活跃遥控器型号（用于动态反查 F15/F16 与 IOHIDOnlyFilter 路由）。
+        var model: RemoteModel = RemoteIdentity.activeModel
     }
     private let stateLock = OSAllocatedUnfairLock(initialState: PressState())
     /// 串行化「PressState 更新 → KeyRemapper.setMode → onMappingModeChanged」的过渡锁：
@@ -381,25 +495,56 @@ final class TapEngine: @unchecked Sendable {
     /// 严格锁序：modeTransitionLock -> stateLock -> KeyRemapper.hidutilLock -> IOHIDOnlyFilter.allowedLock。
     private let modeTransitionLock = NSLock()
 
-    /// 在 modeTransitionLock 保护下原子更新状态并同步 KeyRemapper.mode 与 IOHIDOnlyFilter 路由。
+    /// 在 modeTransitionLock 保护下原子更新状态并同步 KeyRemapper.mode/model 与 IOHIDOnlyFilter 路由。
     private func applyModeTransition(
         _ mutate: (inout PressState) -> Bool
-    ) -> (changed: Bool, mode: KeyRemapper.MappingMode, suspended: Bool, secure: Bool, captured: Bool, modeChanged: Bool) {
+    ) -> (changed: Bool, mode: KeyRemapper.MappingMode, suspended: Bool, secure: Bool, captured: Bool, model: RemoteModel, modeChanged: Bool) {
         modeTransitionLock.lock()
         defer { modeTransitionLock.unlock() }
-        let snap: (changed: Bool, secure: Bool, suspended: Bool, captured: Bool) = stateLock.withLock { st in
+        let snap: (changed: Bool, secure: Bool, suspended: Bool, captured: Bool, model: RemoteModel) = stateLock.withLock { st in
             let didChange = mutate(&st)
-            return (didChange, st.secureInput, st.suspended, st.captured)
+            return (didChange, st.secureInput, st.suspended, st.captured, st.model)
         }
         let newMode = KeyRemapper.mappingMode(secureInput: snap.secure,
                                               suspended: snap.suspended,
                                               captured: snap.captured)
         guard snap.changed else {
-            return (false, newMode, snap.suspended, snap.secure, snap.captured, false)
+            return (false, newMode, snap.suspended, snap.secure, snap.captured, snap.model, false)
         }
         let modeChanged = KeyRemapper.setMode(newMode)
-        onMappingModeChanged?(newMode, snap.suspended)
-        return (true, newMode, snap.suspended, snap.secure, snap.captured, modeChanged)
+        _ = KeyRemapper.setModel(snap.model)
+        onMappingModeChanged?(newMode, snap.suspended, snap.model)
+        return (true, newMode, snap.suspended, snap.secure, snap.captured, snap.model, modeChanged)
+    }
+
+    /// 切换活跃遥控器型号并同步 TapEngine / KeyRemapper / IOHIDOnlyFilter。
+    func setActiveModel(_ model: RemoteModel) {
+        _ = applyModeTransition { st in
+            guard st.model != model else { return false }
+            st.model = model
+            return true
+        }
+    }
+
+    /// 检测到设备接入/切换：在 healthQueue 上串行卸载旧设备快照并安装新设备双页映射。
+    func switchRemoteDevice(_ detected: DetectedRemote, reason: String = "设备自动识别") {
+        setActiveModel(detected.model)
+        healthQueue.async { [weak self] in
+            guard let self else { return }
+            self.resetPressState()
+            if self.tap == nil {
+                RemoteIdentity.activateDetected(detected)
+                _ = KeyRemapper.setModel(detected.model)
+                return
+            }
+            let ok = KeyRemapper.switchDevice(vendorID: detected.vendorID,
+                                              productID: detected.productID,
+                                              model: detected.model)
+            self.stateLock.withLock { $0.mappingInstalled = ok }
+            self.onMappingState?(ok)
+            self.delegate?.hidLog(ok ? "hidutil 已切换并安装 \(detected.model.modelCode) 双页映射（\(reason)）"
+                                     : "hidutil 切换 \(detected.model.modelCode) 映射失败（\(reason)）")
+        }
     }
 
     /// TAP 就绪/重建时在 healthQueue 上统一探测 Secure Input、同步模式与路由、安装映射并启动轮询。
@@ -510,13 +655,15 @@ final class TapEngine: @unchecked Sendable {
             KeyRemapper.uninstall()
             releaseNativeHeld()
             modeTransitionLock.lock()
-            let prev = stateLock.withLock { st -> Bool in
+            let (prev, currentModel) = stateLock.withLock { st -> (Bool, RemoteModel) in
                 let p = st.secureInput
+                let m = st.model
                 st = PressState()
-                return p
+                st.model = m
+                return (p, m)
             }
             KeyRemapper.setMode(.relay)
-            onMappingModeChanged?(.relay, false)
+            onMappingModeChanged?(.relay, false, currentModel)
             modeTransitionLock.unlock()
             return prev
         }
@@ -532,8 +679,8 @@ final class TapEngine: @unchecked Sendable {
 
     /// 暂停态 tap 判据（纯函数，self-test 直接测）：暂停期间所有中转键（= 只可能来自遥控器，
     /// 真键盘不经 hidutil 重映射）一律吞弃，不改写放行、不上报引擎；非中转键（真键盘）照常放行。
-    static func swallowWhileSuspended(keycode: Int64, suspended: Bool) -> Bool {
-        suspended && KeyRemapper.keycodeMap[keycode] != nil
+    static func swallowWhileSuspended(keycode: Int64, suspended: Bool, model: RemoteModel = .rc003) -> Bool {
+        suspended && KeyRemapper.keycodeMap(for: model)[keycode] != nil
     }
 
     enum RelayEventVerdict: Equatable {
@@ -546,9 +693,12 @@ final class TapEngine: @unchecked Sendable {
         userData == SyntheticEventMarker.tag
     }
 
-    static func classifyRelayEvent(keycode: Int64, userData: Int64, suspended: Bool) -> RelayEventVerdict {
+    static func classifyRelayEvent(keycode: Int64,
+                                   userData: Int64,
+                                   suspended: Bool,
+                                   model: RemoteModel = .rc003) -> RelayEventVerdict {
         if shouldPassThrough(userData: userData) { return .passThrough }
-        guard let key = KeyRemapper.keycodeMap[keycode] else { return .passThrough }
+        guard let key = KeyRemapper.keycodeMap(for: model)[keycode] else { return .passThrough }
         if suspended { return .swallow }
         return .intercept(key)
     }
@@ -811,9 +961,10 @@ final class TapEngine: @unchecked Sendable {
         }
         let keycode = event.getIntegerValueField(.keyboardEventKeycode)
         let userData = event.getIntegerValueField(.eventSourceUserData)
-        let suspended = stateLock.withLock { $0.suspended }
+        let (suspended, activeModel) = stateLock.withLock { ($0.suspended, $0.model) }
         let key: RemoteKey
-        switch Self.classifyRelayEvent(keycode: keycode, userData: userData, suspended: suspended) {
+        switch Self.classifyRelayEvent(keycode: keycode, userData: userData,
+                                       suspended: suspended, model: activeModel) {
         case .passThrough:
             return Unmanaged.passUnretained(event) // 自签合成事件或非中转键，原样放行
         case .swallow:
