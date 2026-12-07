@@ -112,33 +112,33 @@
   - `enum RemoteRegistry`（`identify`, `identifyFromDIS`, `acceptsHIDDevice`, `hidMatchingCriteria`, `relayTable(for:)`, `silentUsages(for:)`, `iohidDirectKeys(for:)`, `usageLookup(for:overrides:)`）
   - `AppModel.displayRemoteModel`、`AppModel.noteDetectedModel(_:)`、`Prefs.lastDetectedRemoteModel`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`hid` 与 `ui` / `config` 套件）新增与升级测试：
   1. 「四款目标遥控器与普通键盘的识别与安全过滤」：验证 `(0x2717,0x32B8)`->`.rc003`、`(0x2717,0x32B9)`->`.rc001`、`(0x18D1,0x9450)`->`.g9n9n`、`(0x18D1,0x9999,"Google TV Streamer Remote",dis:"GY3LE")`->`.gy3le`（且 `0x18D1:0x9450` 不判为 `.gy3le`），普通键盘 `(0x18D1,0x5044,"Google Magic Keyboard")` 被 `acceptsHIDDevice` 拒绝。
   2. 「休眠断连保留上次型号且仅连接未知设备时回退通用模型」：验证全新安装默认 `.rc003`，识别 `.g9n9n` 后断连仍返回 `.g9n9n`，仅在 `connected == true && activeModel == .generic` 时返回 `.generic`。
   3. `HIDUsage.parse("0x0C:0x0196")` 成功与非法格式返回 `nil`；`MappingConfig.Settings` 编解码往返保留 `remoteUsageOverrides` 与 `micExtendKeepAlive`（旧 JSON 缺失两字段时解码成功且默认值正确）；5 态模型元数据不含电池化学词（`Type-C`/`锂电`/`AAA`/`干电池`）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检并推送触发 `xcode-27` CI `--self-test hid` / `--self-test ui`，确认新契约断言失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `Sources/AgentController/HID/RemoteRegistry.swift`，完整写入 spec §2–§3 的 5 态元数据表、完整 `(page, usage)` 双页表、识别函数与 `acceptsHIDDevice` 门控；移除旧 `Sources/AgentController/UI/RemoteModel.swift`（临时适配 `RemoteDiagram.swift` / `RemoteAnnotations.swift` / `RC2ProDiagram.swift` 中的 `.rc2Pro` 引用为 `.rc003` 保持编译通过）。
   2. 扩展 `Contracts.swift` 的 `RemoteIdentity`（保留旧 API，增加 `activeModel` 与 `activateDetected`，不设 `clearDetected`）与 `MappingConfig.Settings`（`remoteUsageOverrides`、`micExtendKeepAlive`）。
   3. 更新 `EnvironmentCheck.remoteConnected` 使用 `IOHIDManagerSetDeviceMatchingMultiple` + `RemoteRegistry.acceptsHIDDevice`。
   4. 更新 `AppModel.swift` 新增 `Prefs.lastDetectedRemoteModel`、`activeRemoteModel`、`displayRemoteModel` 与 `noteDetectedRemote(_:)`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   本地跑快检，推送确认 `xcode-27` CI `--self-test hid`、`--self-test config`、`--self-test ui` 全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T02): add 5-model RemoteRegistry, safe multi-device matching, and sleep model persistence"`
 
-红转绿记录：[执行时填写]
+红转绿记录：T02 五态 RemoteRegistry 与休眠持久化 | `xcode-27` Run `47869718771` (`6a0a65e`) 11 条 `FAIL`（3 `hid` + 8 `ui`） | `5d717be` (`xcode-27` Run `47870932706` test + ui-snapshots + package-gate 全绿)
 
 ---
 
