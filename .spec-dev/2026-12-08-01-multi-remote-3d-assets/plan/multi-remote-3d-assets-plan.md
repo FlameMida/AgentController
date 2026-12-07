@@ -90,7 +90,7 @@
 
   `git commit -m "feat(T01): bundle 3D/2D remote assets, manifest/hotspots parser, and 25-asset package-lint gate"`
 
-红转绿记录：T01 3D/2D 资产与 hotspots 多边形命中 | `xcode-27` Run `47864133086` (`ee645e9`) 4 条 `FAIL [ui]`（`found=0`/`models=0`/`16 PNG`/`volHit=nil`） | 待 CI 绿回填
+红转绿记录：T01 3D/2D 资产与 hotspots 多边形命中 | `xcode-27` Run `47864133086` (`ee645e9`) 4 条 `FAIL [ui]`（`found=0`/`models=0`/`16 PNG`/`volHit=nil`） | `98a181a` (`xcode-27` Run `47865456823` 全绿：test + package-gate + ui-snapshots)
 
 ---
 
