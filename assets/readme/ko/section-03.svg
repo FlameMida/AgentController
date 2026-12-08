@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="132" viewBox="0 0 1200 132" role="img" aria-labelledby="title desc" lang="ko" xml:lang="ko" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Apple SD Gothic Neo', 'PingFang SC', 'Hiragino Sans', 'Segoe UI', sans-serif" fill="#F8FAFC">
+  <title id="title">03 · 설치 방법</title>
+  <desc id="desc">패키지에서 macOS 손쉬운 사용 및 Bluetooth 권한으로 이어지는 경로입니다.</desc>
+  <defs>
+    <radialGradient id="section-light">
+      <stop stop-color="#202B3B"/>
+      <stop offset="1" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mount" x1="0%" y1="0%" x2="100%" y2="70%">
+      <stop stop-color="#526275"/>
+      <stop offset=".47" stop-color="#253043"/>
+      <stop offset="1" stop-color="#111824"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="132" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="129" rx="20.5" fill="none" stroke="#272D3F"/>
+  <ellipse cx="884" cy="68" rx="240" ry="62" fill="url(#section-light)"/>
+  <g id="chapter">
+    <text x="52" y="78" font-size="52" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#B9C7D9" letter-spacing="-2.4">03</text>
+    <circle cx="139" cy="61" r="3.2" fill="#64748B"/>
+    <text x="166" y="72" font-size="42" font-weight="600">설치 방법</text>
+    <text x="168" y="103" font-size="18" font-weight="500" letter-spacing="0" fill="#CBD5E1" lang="ko">페어링, 권한 설정, 음성 드라이버</text>
+  </g>
+  <g id="package-permissions" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M849 52l33 -17 34 17-33 18Z" fill="url(#mount)" stroke="#ACBDD0" stroke-width="1.35"/>
+    <path d="M849 52v32l34 19V70Z" fill="#253043" stroke="#718198" stroke-width="1.2"/>
+    <path d="M883 70l33 -18v32l-33 19Z" fill="#141D2B" stroke="#718198" stroke-width="1.2"/>
+    <path d="M863 44l33 17v12l6 -3V58l-32 -17" fill="#39495C" stroke="#91A1B5" stroke-width="0.85"/>
+    <path d="M858 75l12 6m-12 -2 9 4" fill="none" stroke="#8292A9"/>
+    <path d="M917 70h23l10 -9h18 M1018 61h26l14 -16h18 M1044 61l15 22h17" fill="none" stroke="#7990AB" stroke-width="1.65"/>
+    <rect x="967" y="47" width="54" height="28" rx="5" fill="#182435" stroke="#53677E"/>
+    <text x="994" y="67" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle">TCC</text>
+    <circle cx="1084" cy="45" r="8" fill="#152130" stroke="#7897B8" stroke-width="1.2"/>
+    <path d="M1080 45l3 3 5 -6" fill="none" stroke="#CBDCF2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="1103" y="51" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">AX</text>
+    <circle cx="1084" cy="83" r="8" fill="#152130" stroke="#7897B8" stroke-width="1.2"/>
+    <path d="M1080 83l3 3 5 -6" fill="none" stroke="#CBDCF2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="1103" y="89" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">BLE</text>
+  </g>
+</svg>

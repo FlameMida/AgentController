@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc" lang="zh-CN" xml:lang="zh-CN" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Hiragino Sans', 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" fill="#F8FAFC">
+  <title id="title">AgentController · 黑曜玻璃样板</title>
+  <desc id="desc">黑曜底板、玻璃、白墨、技术灰与蓝、琥珀的色票。简体中文、English、日本語、한국어 共用系统字体和分段切换器。立体键帽为 ⌥ R、⌃ R 和 F13，6 单位琥珀点表示当前场景覆盖。README 从项目简介、实拍图、安装方法、功能介绍与技术介绍、开源鸣谢走到贡献与反馈。</desc>
+  <defs>
+    <linearGradient id="key-glass" x1="15%" y1="0%" x2="75%" y2="100%"><stop stop-color="#424E60"/><stop offset=".32" stop-color="#2B3443"/><stop offset=".82" stop-color="#1A202C"/><stop offset="1" stop-color="#161923"/></linearGradient>
+    <linearGradient id="key-bevel" x2="0%" y2="100%"><stop stop-color="#768397"/><stop offset=".14" stop-color="#364254"/><stop offset="1" stop-color="#11151D"/></linearGradient>
+    <linearGradient id="locale-glass" x1="0%" y1="0%" x2="70%" y2="100%"><stop stop-color="#233044"/><stop offset="1" stop-color="#131821"/></linearGradient>
+  </defs>
+  <rect width="1200" height="360" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="357" rx="20.5" fill="none" stroke="#272D3F"/>
+  <g id="palette">
+    <text x="52" y="47" font-size="26" font-weight="600" letter-spacing="-.4" lang="en">Surface &amp; signal</text>
+    <path d="M410 32v8h28" stroke="#272D3F" stroke-width="1.8" fill="none"/>
+    <text x="450" y="45" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#AAB7C8">#272D3F</text>
+    <g aria-label="Obsidian, #0B0D12">
+      <path d="M57 67h102v18l-5 5H52v-18Z" fill="#0B0D12" stroke="#566276" stroke-opacity=".94"/>
+      <text x="52" y="114" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#0B0D12</text>
+    </g>
+    <g aria-label="Frosted glass, #161923">
+      <path d="M190 67h102v18l-5 5H185v-18Z" fill="#161923" stroke="#566276" stroke-opacity=".94"/>
+      <text x="185" y="114" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#161923</text>
+    </g>
+    <g aria-label="Primary ink, #F8FAFC">
+      <path d="M323 67h102v18l-5 5H318v-18Z" fill="#F8FAFC" stroke="#9AA9BA" stroke-opacity=".47"/>
+      <text x="318" y="114" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#F8FAFC</text>
+    </g>
+    <g aria-label="Technical slate, #CBD5E1">
+      <path d="M456 67h102v18l-5 5H451v-18Z" fill="#CBD5E1" stroke="#9AA9BA" stroke-opacity=".47"/>
+      <text x="451" y="114" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#CBD5E1</text>
+    </g>
+    <g aria-label="Primary selection, #0066D6">
+      <path d="M57 138h102v18l-5 5H52v-18Z" fill="#0066D6" stroke="#9AA9BA" stroke-opacity=".47"/>
+      <text x="52" y="185" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#0066D6</text>
+    </g>
+    <g aria-label="Focus on glass, #3B82F6">
+      <path d="M190 138h102v18l-5 5H185v-18Z" fill="#3B82F6" stroke="#9AA9BA" stroke-opacity=".47"/>
+      <text x="185" y="185" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#3B82F6</text>
+    </g>
+    <g aria-label="Warm amber, #B45309">
+      <path d="M323 138h102v18l-5 5H318v-18Z" fill="#B45309" stroke="#9AA9BA" stroke-opacity=".47"/>
+      <text x="318" y="185" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#B45309</text>
+    </g>
+    <g aria-label="Override on glass, #F59E0B">
+      <path d="M456 138h102v18l-5 5H451v-18Z" fill="#F59E0B" stroke="#9AA9BA" stroke-opacity=".47"/>
+      <text x="451" y="185" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#F59E0B</text>
+    </g>
+  </g>
+  <path d="M587.5 28v164" stroke="#30394A"/>
+  <g id="language-specimen">
+    <text x="619" y="47" font-size="26" font-weight="600" lang="zh-CN" xml:lang="zh-CN">输入</text>
+    <text x="689" y="45" font-size="19" fill="#758496">/</text>
+    <text x="722" y="47" font-size="26" font-weight="600" lang="en" xml:lang="en">Input</text>
+    <text x="805" y="45" font-size="19" fill="#758496">/</text>
+    <text x="839" y="47" font-size="26" font-weight="600" lang="ja" xml:lang="ja">入力</text>
+    <text x="911" y="45" font-size="19" fill="#758496">/</text>
+    <text x="943" y="47" font-size="26" font-weight="600" lang="ko" xml:lang="ko">입력</text>
+    <rect x="616" y="65" width="531" height="45" rx="22.5" fill="url(#locale-glass)" stroke="#404C5E"/>
+    <rect x="620" y="69" width="134" height="37" rx="18.5" fill="#162A44" stroke="#3B82F6" stroke-width="1.6"/>
+    <path d="M884 79v17 M1013 79v17" stroke="#3C4859"/>
+    <text x="687" y="95" font-size="20" text-anchor="middle" font-weight="600" lang="zh-CN" xml:lang="zh-CN">简体中文</text>
+    <text x="818" y="95" font-size="20" text-anchor="middle" fill="#CBD5E1" lang="en" xml:lang="en">English</text>
+    <text x="949" y="95" font-size="20" text-anchor="middle" fill="#CBD5E1" lang="ja" xml:lang="ja">日本語</text>
+    <text x="1080" y="95" font-size="20" text-anchor="middle" fill="#CBD5E1" lang="ko" xml:lang="ko">한국어</text>
+  </g>
+  <g id="voice-keycaps">
+    <g transform="translate(619 137)" role="group" aria-label="⌥ R">
+      <title>⌥ R</title>
+      <path d="M8 4h55l8 8v38l-7 7H7l-7 -7V12Z" fill="#0B0F16" stroke="#526174"/>
+      <path d="M8 1h55l8 8v35l-7 7H7l-7 -7V9Z" fill="url(#key-bevel)" stroke="#7B8A9E" stroke-width="1.1"/>
+      <path d="M9 4h52l6 6v32l-5 5H9l-5 -5V10Z" fill="url(#key-glass)" stroke="#536073" stroke-width=".85"/>
+      <path d="M5 12v-2l5 -5h50" fill="none" stroke="#AAB6C6" stroke-opacity=".59" stroke-linecap="round"/>
+      <text x="16" y="38" font-size="29" font-weight="600">⌥</text>
+        <text x="56" y="22" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1" text-anchor="middle">R</text>
+      
+    </g>
+    <g transform="translate(708 137)" role="group" aria-label="⌃ R">
+      <title>⌃ R</title>
+      <path d="M8 4h55l8 8v38l-7 7H7l-7 -7V12Z" fill="#0B0F16" stroke="#526174"/>
+      <path d="M8 1h55l8 8v35l-7 7H7l-7 -7V9Z" fill="url(#key-bevel)" stroke="#7B8A9E" stroke-width="1.1"/>
+      <path d="M9 4h52l6 6v32l-5 5H9l-5 -5V10Z" fill="url(#key-glass)" stroke="#536073" stroke-width=".85"/>
+      <path d="M5 12v-2l5 -5h50" fill="none" stroke="#AAB6C6" stroke-opacity=".59" stroke-linecap="round"/>
+      <text x="16" y="38" font-size="29" font-weight="600">⌃</text>
+        <text x="56" y="22" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1" text-anchor="middle">R</text>
+      
+    </g>
+    <g transform="translate(797 137)" role="group" aria-label="F13">
+      <title>F13</title>
+      <path d="M8 4h55l8 8v38l-7 7H7l-7 -7V12Z" fill="#0B0F16" stroke="#526174"/>
+      <path d="M8 1h55l8 8v35l-7 7H7l-7 -7V9Z" fill="url(#key-bevel)" stroke="#7B8A9E" stroke-width="1.1"/>
+      <path d="M9 4h52l6 6v32l-5 5H9l-5 -5V10Z" fill="url(#key-glass)" stroke="#536073" stroke-width=".85"/>
+      <path d="M5 12v-2l5 -5h50" fill="none" stroke="#AAB6C6" stroke-opacity=".59" stroke-linecap="round"/>
+      <text x="36" y="34" font-size="23" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" font-weight="600" text-anchor="middle">F13</text>
+      <circle cx="61" cy="38" r="3" fill="#F59E0B"/>
+    </g>
+    <path d="M866 175h24l10 -11h12" fill="none" stroke="#B58B50" stroke-width="1.3"/>
+    <text x="927" y="161" font-size="21" font-weight="600">当前场景覆盖</text>
+    <text x="928" y="187" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">#F59E0B</text>
+  </g>
+  <g id="readme-flow">
+    <path d="M52 214.5h1095" stroke="#30394A"/>
+    <text x="52" y="248" font-size="21" font-weight="600">README 章节</text>
+    <path d="M106 279.5h968" stroke="#49566C" stroke-width="1.2"/>
+    <path d="m193 276 5 3.5 -5 3.5m174 -7 5 3.5 -5 3.5m186 -7 5 3.5 -5 3.5m199 -7 5 3.5 -5 3.5m200 -7 5 3.5 -5 3.5" fill="none" stroke="#92A1B5" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.3"/>
+    <g>
+      <rect x="83" y="265" width="46" height="29" rx="7" fill="#161923" stroke="#465266" stroke-width="1"/>
+      <text x="106" y="285.5" font-size="17" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle" fill="#CBD5E1">01</text>
+      <text x="106" y="327" font-size="20" text-anchor="middle" font-weight="500">项目简介</text>
+    </g>
+    <g>
+      <rect x="261" y="265" width="46" height="29" rx="7" fill="#161923" stroke="#465266" stroke-width="1"/>
+      <text x="284" y="285.5" font-size="17" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle" fill="#CBD5E1">02</text>
+      <text x="284" y="327" font-size="20" text-anchor="middle" font-weight="500">实拍图</text>
+    </g>
+    <g>
+      <rect x="438" y="265" width="46" height="29" rx="7" fill="#161923" stroke="#465266" stroke-width="1"/>
+      <text x="461" y="285.5" font-size="17" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle" fill="#CBD5E1">03</text>
+      <text x="461" y="327" font-size="20" text-anchor="middle" font-weight="500">安装方法</text>
+    </g>
+    <g>
+      <rect x="639" y="265" width="46" height="29" rx="7" fill="#152940" stroke="#3B82F6" stroke-width="1.7"/>
+      <text x="662" y="285.5" font-size="17" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle" fill="#F8FAFC">04</text>
+      <text x="662" y="327" font-size="20" text-anchor="middle" font-weight="600">功能介绍与技术介绍</text>
+    </g>
+    <g>
+      <rect x="845" y="265" width="46" height="29" rx="7" fill="#161923" stroke="#465266" stroke-width="1"/>
+      <text x="868" y="285.5" font-size="17" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle" fill="#CBD5E1">05</text>
+      <text x="868" y="327" font-size="20" text-anchor="middle" font-weight="500">开源鸣谢</text>
+    </g>
+    <g>
+      <rect x="1051" y="265" width="46" height="29" rx="7" fill="#161923" stroke="#465266" stroke-width="1"/>
+      <text x="1074" y="285.5" font-size="17" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle" fill="#CBD5E1">06</text>
+      <text x="1074" y="327" font-size="20" text-anchor="middle" font-weight="500">贡献/反馈方式</text>
+    </g>
+  </g>
+</svg>

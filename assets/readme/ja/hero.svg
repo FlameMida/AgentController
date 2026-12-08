@@ -1,0 +1,221 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title desc" lang="ja" xml:lang="ja" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Hiragino Sans', 'PingFang SC', 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" fill="#F8FAFC">
+  <title id="title">AgentController · Mac の片手操作と音声入力</title>
+  <desc id="desc">AgentController v1.0.0 は macOS 14 以降で Bluetooth テレビリモコンを AI エージェントの片手コントローラーとして使えるようにします。RC003-MS の方向キーは HID の 0x07 と 0x0C で操作を伝え、マイクの音声は独立した ATVV 経由で 16 kHz の IMA ADPCM として届きます。</desc>
+  <defs>
+    <radialGradient id="stage-light" cx="49%" cy="46%" r="56%">
+      <stop stop-color="#2A3649"/>
+      <stop offset=".52" stop-color="#18202D"/>
+      <stop offset="1" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="milled-alloy" x1="0%" y1="0%" x2="97%" y2="47%">
+      <stop stop-color="#B6C1CF"/>
+      <stop offset=".055" stop-color="#8B98AB"/>
+      <stop offset=".23" stop-color="#5E6D82"/>
+      <stop offset=".62" stop-color="#38465A"/>
+      <stop offset=".93" stop-color="#4B596D"/>
+      <stop offset="1" stop-color="#9DAABA"/>
+    </linearGradient>
+    <linearGradient id="silver-key" x2="55%" y2="100%">
+      <stop stop-color="#D6DFEA"/>
+      <stop offset="1" stop-color="#8F9CAF"/>
+    </linearGradient>
+    <linearGradient id="graphite-key" x2="75%" y2="100%">
+      <stop stop-color="#475467"/>
+      <stop offset=".52" stop-color="#1C2533"/>
+      <stop offset="1" stop-color="#10151D"/>
+    </linearGradient>
+    <linearGradient id="ring-face" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop stop-color="#7791B5"/>
+      <stop offset=".2" stop-color="#394C66"/>
+      <stop offset=".56" stop-color="#202C40"/>
+      <stop offset=".87" stop-color="#2B3C53"/>
+      <stop offset="1" stop-color="#6A86A5"/>
+    </linearGradient>
+    <radialGradient id="ok-dome" cx="29%" cy="18%" r="95%">
+      <stop stop-color="#8AABD4"/>
+      <stop offset=".26" stop-color="#576F90"/>
+      <stop offset=".76" stop-color="#2F4059"/>
+      <stop offset="1" stop-color="#172331"/>
+    </radialGradient>
+    <linearGradient id="voice-spectrum" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop stop-color="#54C7E9"/>
+      <stop offset=".28" stop-color="#6DD9A0"/>
+      <stop offset=".53" stop-color="#F4D56F"/>
+      <stop offset=".74" stop-color="#F59E0B"/>
+      <stop offset="1" stop-color="#F38B79"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="380" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="377" rx="20.5" fill="none" stroke="#272D3F"/>
+  <rect x="572" y="4" width="612" height="300" fill="url(#stage-light)"/>
+  <g id="platform">
+    <g transform="translate(56 39)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 8h7l4 -5h8v5h12" stroke="#3B82F6" stroke-width="2.3"/>
+      <path d="M0 18h7c3 0 3 -4 6 -4s3 7 6 7 3 -3 6 -3h6" stroke="#CBD5E1" stroke-width="1.8"/>
+      <rect x="29" y="15.5" width="4.5" height="4.5" rx="1" fill="#F59E0B"/>
+    </g>
+    <text x="106" y="58" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">macOS 14+</text>
+    <path d="M220 42v18" stroke="#405066"/>
+    <text x="240" y="58" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">Swift 6</text>
+  </g>
+  <g id="value-proposition">
+    <text x="52" y="145" font-size="72" font-weight="700" letter-spacing="-3.1">AgentController</text>
+    <text x="55" y="201" font-size="28" font-weight="600">AI エージェントを片手で操作。</text>
+    <text x="56" y="240" font-size="21" fill="#CBD5E1">テレビの Bluetooth リモコンに操作を割り当て、</text>
+    <text x="56" y="269" font-size="21" fill="#CBD5E1">マイクの音声を Mac の音声入力に届けます。</text>
+  </g>
+  <g id="hardware-projection">
+    <path d="M621 40V24h17 M1130 22h17v6 M621 270v16h17 M1130 286h17v-10" stroke="#3D485A" fill="none"/>
+    <g fill="none" stroke="#3A4658" stroke-width="1" opacity=".71">
+      <path d="M642 254 925 39 M727 285 994 82" stroke-dasharray="3 8"/>
+      <path d="m654 238 108 38 M910 45l68 25" stroke-dasharray="3 7"/>
+    </g>
+    <g id="dimension-rail" fill="none">
+      <g transform="matrix(2.65 .94 -1.81 1.38 943 59)" stroke-linecap="round">
+        <path d="M-25 0v138 M-27 0h9 M-27 138h9" stroke="#627187" stroke-width=".29"/>
+        <path d="M-25 0h-2.3 M-25 5h-1.15 M-25 10h-2.3 M-25 15h-1.15 M-25 20h-2.3 M-25 25h-1.15 M-25 30h-2.3 M-25 35h-1.15 M-25 40h-2.3 M-25 45h-1.15 M-25 50h-2.3 M-25 55h-1.15 M-25 60h-2.3 M-25 65h-1.15 M-25 70h-2.3 M-25 75h-1.15 M-25 80h-2.3 M-25 85h-1.15 M-25 90h-2.3 M-25 95h-1.15 M-25 100h-2.3 M-25 105h-1.15 M-25 110h-2.3 M-25 115h-1.15 M-25 120h-2.3 M-25 125h-1.15 M-25 130h-2.3 M-25 135h-1.15 M-25 138h-2.3" stroke="#8896A9" stroke-width=".34"/>
+        <path d="M-25.85 -1.25l1.7 2.5 M-25.85 136.75l1.7 2.5" stroke="#BBC7D6" stroke-width=".4"/>
+      </g>
+      <g transform="translate(746 115) rotate(-37.3)">
+        <text x="0" y="0" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#B9C6D7" text-anchor="middle">138 mm</text>
+      </g>
+    </g>
+    <g id="milled-housing">
+      <g transform="translate(0 12)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 943 59)">
+          <rect x="-17.5" width="35" height="138" rx="2.7" fill="#121822" stroke="#8292A6" stroke-width=".4"/>
+        </g>
+      </g>
+      <g transform="translate(0 9)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 943 59)">
+          <rect x="-17.5" width="35" height="138" rx="2.7" fill="#273242" stroke="#3C485A" stroke-width=".35"/>
+        </g>
+      </g>
+      <g transform="translate(0 5)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 943 59)">
+          <rect x="-17.5" width="35" height="138" rx="2.7" fill="#354255" stroke="#526176" stroke-width=".39"/>
+        </g>
+      </g>
+      <g transform="matrix(2.65 .94 -1.81 1.38 943 59)">
+        <rect x="-17.5" width="35" height="138" rx="2.7" fill="url(#milled-alloy)" stroke="#B2C1D1" stroke-width=".49"/>
+        <path d="M-17.48 2.8Q-17.42 0 -14.8 0H14.8Q17.4 0 17.48 2.8Z M-17.48 135.2H17.48Q17.4 138 14.8 138H-14.8Q-17.4 138 -17.48 135.2Z" fill="#141A23" stroke="#8793A4" stroke-width=".24"/>
+        <path d="M-16.2 3v131.8 M16.3 3v131.8" fill="none" stroke="#CFDAE6" stroke-width=".34" opacity=".65"/>
+        <path d="M15.6 3v131.8 M-15.65 3v131.8" fill="none" stroke="#263242" stroke-width=".28" opacity=".82"/>
+        <g id="power-and-mic" stroke-linejoin="round">
+          <g transform="translate(-8.5 10.5)">
+            <circle cy=".55" r="4.15" fill="#202936" stroke="#9DAABA" stroke-width=".28"/>
+            <circle r="3.91" fill="url(#silver-key)" stroke="#D4DFEC" stroke-width=".28"/>
+            <path d="M0 -1.8v1.55 M-.92 -1.03a1.6 1.6 0 1 0 1.84 0" fill="none" stroke="#182332" stroke-width=".48" stroke-linecap="round"/>
+          </g>
+          <g transform="translate(8.5 10.5)">
+            <circle cy=".55" r="4.15" fill="#202936" stroke="#9DAABA" stroke-width=".28"/>
+            <circle r="3.91" fill="url(#silver-key)" stroke="#D4DFEC" stroke-width=".28"/>
+            <g fill="none" stroke="#182332" stroke-width=".43" stroke-linecap="round">
+              <rect x="-.68" y="-1.8" width="1.36" height="2.48" rx=".68"/>
+              <path d="M-1.5 -.2a1.5 1.5 0 0 0 3 0 M0 1.35v.73 M-.8 2.08H.8"/>
+            </g>
+          </g>
+        </g>
+        <g id="lower-key-bank" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="1.2" y="48.3" width="11.1" height="24" rx="5.5" fill="#101720" stroke="#778698" stroke-width=".45"/>
+          <g fill="url(#graphite-key)" stroke="#AFBDCE" stroke-width=".3">
+            <circle cx="-6.8" cy="54" r="5.4"/>
+            <circle cx="-6.8" cy="67" r="5.4"/>
+            <circle cx="-6.8" cy="80" r="5.4"/>
+            <circle cx="6.8" cy="54" r="5.15"/>
+            <circle cx="6.8" cy="67" r="5.15"/>
+            <circle cx="6.8" cy="80" r="5.4"/>
+          </g>
+          <g fill="none" stroke="#DFE8F1" stroke-width=".48">
+            <path d="m-6.2 52.6 -1.5 1.4 1.5 1.4 M-8.35 67l1.55 -1.45 1.55 1.45v1.65h-3.1Z M-8.4 78.9h3.2m-3.2 1.1h3.2m-3.2 1.1h3.2"/>
+            <path d="M5.25 54h3.1m-1.55 -1.55v3.1 M5.25 67h3.1"/>
+            <rect x="4.85" y="78.7" width="3.9" height="2.6" rx=".42"/>
+          </g>
+        </g>
+        <path d="M-1.8 100.4v-3.9l3.6 3.9v-3.9m-2.4 0 2.4 2.6" fill="none" stroke="#253346" stroke-width=".56" stroke-linejoin="round"/>
+      </g>
+      <g transform="matrix(2.65 .94 0 1 693.22 249.44)">
+        <rect x="-3.8" y="3.2" width="7.6" height="5.1" rx="1.65" fill="#0B0D12" stroke="#A1ACBA" stroke-width=".42"/>
+        <path d="M-2.1 6h4.2" stroke="#8895A7" stroke-width=".8"/>
+      </g>
+    </g>
+    <g id="dpad-reticle" transform="translate(883.27 104.54) scale(1)">
+      <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+        <circle r="14.15" fill="#151D2A" stroke="#93A2B6" stroke-width=".36"/>
+        <circle r="12.9" stroke="#475569" stroke-width=".35"/>
+        <circle r="7.4" fill="#0B0D12" stroke="#64748B" stroke-width=".26"/>
+      </g>
+      <path d="M-35 -12.4v-12 M35 12.4v-12 M-24 18.3v-12 M24 -18.3v-12" fill="none" stroke="#92A8C9" stroke-width="1" stroke-dasharray="2 2"/>
+      <g transform="translate(0 -10)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+          <path d="M0 -13.9a13.9 13.9 0 1 1 0 27.8a13.9 13.9 0 1 1 0 -27.8z M0 -7.45a7.45 7.45 0 1 0 0 14.9a7.45 7.45 0 1 0 0 -14.9z" fill="#112037" fill-rule="evenodd" stroke="#436B9A" stroke-width=".5"/>
+        </g>
+      </g>
+      <g transform="translate(0 -14)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+          <circle r="15.05" stroke="#0066D6" stroke-width="2.4" opacity=".34"/>
+          <circle r="16.2" stroke="#3B82F6" stroke-width=".23" stroke-dasharray="16 2 3 2"/>
+          <path d="M0 -13.9a13.9 13.9 0 1 1 0 27.8a13.9 13.9 0 1 1 0 -27.8z M0 -7.45a7.45 7.45 0 1 0 0 14.9a7.45 7.45 0 1 0 0 -14.9z" fill="url(#ring-face)" fill-rule="evenodd" stroke="#A1BEDF" stroke-width=".38"/>
+          <circle r="14.3" stroke="#3B82F6" stroke-width="1.1"/>
+          <path d="M-12.39 -7.15A14.3 14.3 0 0 1 10.1 -10.1" stroke="#A7D7FF" stroke-width=".58"/>
+          <circle r="7.45" stroke="#111A26" stroke-width=".85"/>
+          <g fill="#B8CBE1" stroke="#1D2F47" stroke-width=".3">
+            <circle cx="0" cy="-10.85" r=".72"/>
+            <circle cx="10.85" cy="0" r=".72"/>
+            <circle cx="0" cy="10.85" r=".72"/>
+            <circle cx="-10.85" cy="0" r=".72"/>
+          </g>
+          <path d="M-20.5 0h3.5 M17 0h3.5 M0 -20.5v3.5 M0 17v3.5" stroke="#81B8FF" stroke-width=".5"/>
+        </g>
+      </g>
+      <g transform="translate(0 -17)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)">
+          <circle r="7.05" fill="#182638" stroke="#4C6280" stroke-width=".45"/>
+        </g>
+      </g>
+      <g transform="translate(0 -20)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+          <circle r="6.85" fill="url(#ok-dome)" stroke="#B6CCE4" stroke-width=".37"/>
+          <circle r="5.96" stroke="#BECFE5" stroke-opacity=".27" stroke-width=".2"/>
+        </g>
+      </g>
+    </g>
+  </g>
+  <g id="channel-readouts">
+    <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="m917.5 73.2 20 -15.2h27l20 20H1004" stroke="#3B82F6" stroke-width="1.3"/>
+      <circle cx="917.5" cy="73.2" r="2.7" fill="#0B0D12" stroke="#94C8FF" stroke-width="1.45"/>
+      <path d="m952 83 23 12v79l20 20h11" stroke="#C59859" stroke-width="1.25"/>
+      <rect x="949.8" y="80.8" width="4.4" height="4.4" rx=".7" fill="#161923" stroke="#F59E0B" stroke-width="1.35"/>
+      <path d="M1004 78h143 M1004 194h143 M1005 71v14m33 -14v14m36 -14v14m36 -14v14m36 -14v14 M1005 186v16m33 -16v16m36 -16v16m36 -16v16m36 -16v16" stroke="#374456" stroke-width="1"/>
+      <path d="M1004 78h15V66h22v12h22V59h12v19h25V67h18v11h26" stroke="#3B82F6" stroke-width="2.6"/>
+      <circle cx="1145" cy="78" r="2.6" fill="#A7CBFF" stroke="#3B82F6"/>
+      <path d="M1004 194h5c6 0 6 -9 11 -9s6 15 11 15 6 -24 12 -24 7 34 13 34 5 -19 11 -19 6 8 11 8 6 -28 12 -28 7 37 13 37 6 -22 12 -22 6 12 12 12 5 -4 10 -4h7" stroke="url(#voice-spectrum)" stroke-width="2.8"/>
+      <rect x="1143" y="192" width="4" height="4" rx=".7" fill="#F59E0B"/>
+    </g>
+    <text x="1004" y="49" font-size="21" font-weight="650" letter-spacing=".35">HID</text>
+    <text x="1146" y="48" font-size="18" text-anchor="end" fill="#AAB7C9">キー</text>
+    <text x="1004" y="112" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">0x07 + 0x0C</text>
+    <text x="1004" y="159" font-size="21" font-weight="650" letter-spacing=".35">ATVV</text>
+    <text x="1146" y="158" font-size="18" text-anchor="end" fill="#AAB7C9">音声</text>
+    <text x="1004" y="235" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">16 kHz</text>
+    <text x="1004" y="260" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#CBD5E1">IMA ADPCM</text>
+  </g>
+  <g id="edition-and-hardware">
+    <path d="M53 309.5h1094" stroke="#30394A"/>
+    <text x="56" y="348" font-size="17" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#F8FAFC">v1.0.0</text>
+    <path d="M152 333v17" stroke="#435064"/>
+    <text x="178" y="348" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#A0ADBF">zh-CN</text>
+    <text x="256" y="348" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#A0ADBF">en</text>
+    <text x="302" y="348" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#F8FAFC">ja</text>
+    <text x="348" y="348" font-size="16" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#A0ADBF">ko</text>
+    <path d="M302 357h17" stroke="#3B82F6" stroke-width="2" stroke-linecap="round"/>
+    <g transform="translate(624 337)" fill="none" stroke="#AAB7C9" stroke-width="1.45">
+      <path d="M0 5h8l6 -6h15 M1 1v8 M28 -4v6"/>
+      <circle cx="14" cy="-1" r="2.1" fill="#0B0D12"/>
+    </g>
+    <text x="667" y="348" font-size="18" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">RC003-MS</text>
+    <path d="M775 333v17" stroke="#435064"/>
+    <text x="795" y="348" font-size="19" fill="#CBD5E1">Xiaomi Bluetooth リモコン 2 Pro</text>
+  </g>
+</svg>

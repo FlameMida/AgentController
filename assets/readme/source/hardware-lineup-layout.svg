@@ -1,0 +1,257 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="460" viewBox="0 0 1200 460" role="img" aria-labelledby="title desc" lang="en" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Hiragino Sans', 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" fill="#F8FAFC" xml:lang="en">
+  <title id="title">Hardware lineup · Four auto-detected BLE remotes</title>
+  <desc id="desc">Front orthographic Blender renders of RC003-MS, RC001-MS, G9N9N and GY3LE share one physical scale. The dimension rail beside each remote runs from its base to its tip, with ticks every 5 mm. Each plate gives length by width, key count and the HID vendor/product identifiers or the Bluetooth Device Information Service model.</desc>
+  <defs>
+    <linearGradient id="channel-deck" x1="0%" y1="0%" x2="80%" y2="100%">
+      <stop stop-color="#1E2634"/>
+      <stop offset=".46" stop-color="#161923"/>
+      <stop offset="1" stop-color="#11161F"/>
+    </linearGradient>
+    <linearGradient id="key-glass" x1="15%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#424E60"/>
+      <stop offset=".32" stop-color="#2B3443"/>
+      <stop offset=".82" stop-color="#1A202C"/>
+      <stop offset="1" stop-color="#161923"/>
+    </linearGradient>
+    <radialGradient id="studio-light" cx="50%" cy="48%" r="58%">
+      <stop offset="0" stop-color="#29384B" stop-opacity=".9"/>
+      <stop offset=".56" stop-color="#202B3A" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#11161F" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="plinth-edge" x1="0%" y1="0%" x2="100%" y2="18%">
+      <stop offset="0" stop-color="#263346"/>
+      <stop offset=".38" stop-color="#47576A"/>
+      <stop offset=".75" stop-color="#2C384B"/>
+      <stop offset="1" stop-color="#19212C"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="460" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="457" rx="20.5" fill="none" stroke="#272D3F"/>
+  <g id="hardware-heading">
+    <text x="52" y="48" font-size="40" font-weight="650" letter-spacing="-.9">Hardware lineup</text>
+    <path d="M733 39h10l8 -8h13 M734 34v10 M763 28v7" fill="none" stroke="#AAB7C9" stroke-width="1.3"/>
+    <circle cx="751" cy="31" r="2.2" fill="#0B0D12" stroke="#AAB7C9"/>
+    <text x="1148" y="43" font-size="19" font-weight="500" fill="#CBD5E1" text-anchor="end">Auto-Detected · Blender 3D / 2D Render</text>
+  </g>
+  <g id="orthographic-stage">
+    <rect x="40" y="59" width="1120" height="280" rx="14" fill="url(#channel-deck)" stroke="#2D3647"/>
+    <path d="M55 60.5h1090" fill="none" stroke="#566479" stroke-opacity=".38"/>
+    <g id="station-rc003-ms">
+      <ellipse cx="188" cy="198" rx="115" ry="135" fill="url(#studio-light)"/>
+      <path d="M75 86v-9h10 M296 86v-9h-10 M296 305v10h-10" fill="none" stroke="#4E5D70" stroke-opacity=".70"/>
+      <g id="ruler-rc003-ms" stroke-linecap="round">
+        <path d="M112 86.400V321" fill="none" stroke="#718197"/>
+        <path d="M100 321h12" fill="none" stroke="#9DABBB"/>
+        <path d="M108.5 312.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 304h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 295.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 287h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 278.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 270h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 261.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 253h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 244.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M100 236h12" fill="none" stroke="#9DABBB"/>
+        <path d="M108.5 227.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 219h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 210.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 202h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 193.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 185h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 176.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 168h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 159.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M100 151h12" fill="none" stroke="#9DABBB"/>
+        <path d="M108.5 142.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 134h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 125.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 117h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 108.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M105 100h7" fill="none" stroke="#6A788C"/>
+        <path d="M108.5 91.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M106 86.400h15 M110 83.400l4 6 M110 318l4 6" fill="none" stroke="#A4B2C5"/>
+        <text x="95" y="156.0" font-size="16" fill="#AAB8C9" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="end">100</text>
+        <text x="95" y="325" font-size="16" fill="#AAB8C9" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="end">0</text>
+      </g>
+      <g id="plinth-rc003-ms">
+        <path d="M127 325l12 -9h98l12 9v5l-4 2h-113l-5 -2Z" fill="url(#plinth-edge)" stroke="#414F63"/>
+        <path d="M127 325l12 -9h98l12 9-5 2H132Z" fill="url(#key-glass)" stroke="#748196" stroke-width="0.9"/>
+        <path d="M136 327.5h104" fill="none" stroke="#A2B2C4" stroke-width="0.7" stroke-opacity=".48"/>
+        <ellipse cx="188" cy="321.6" rx="37" ry="2.4" fill="#0A0D12" fill-opacity=".8"/>
+      </g>
+      <g id="placement-rc003-ms" data-artwork="Resources/RemoteArtwork/rc003-xiaomi-2-pro/dark@3x.png" data-length-mm="138.0" data-width-mm="35.0" data-units-per-mm="1.7" data-center-x="188" data-baseline-y="321">
+        <rect x="137.0" y="86.4" width="102" height="234.6" fill="none" id="frame-rc003-ms"/>
+      </g>
+    </g>
+    <g id="station-rc001-ms">
+      <ellipse cx="464" cy="198" rx="115" ry="135" fill="url(#studio-light)"/>
+      <path d="M324.5 80v238" fill="none" stroke="#344151" stroke-opacity=".65"/>
+      <path d="M351 86v-9h10 M572 86v-9h-10 M572 305v10h-10" fill="none" stroke="#4E5D70" stroke-opacity=".70"/>
+      <g id="ruler-rc001-ms" stroke-linecap="round">
+        <path d="M388 71.950V321" fill="none" stroke="#718197"/>
+        <path d="M376 321h12" fill="none" stroke="#9DABBB"/>
+        <path d="M384.5 312.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 304h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 295.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 287h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 278.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 270h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 261.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 253h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 244.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M376 236h12" fill="none" stroke="#9DABBB"/>
+        <path d="M384.5 227.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 219h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 210.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 202h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 193.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 185h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 176.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 168h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 159.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M376 151h12" fill="none" stroke="#9DABBB"/>
+        <path d="M384.5 142.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 134h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 125.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 117h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 108.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 100h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 91.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M381 83h7" fill="none" stroke="#6A788C"/>
+        <path d="M384.5 74.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M382 71.950h15 M386 68.950l4 6 M386 318l4 6" fill="none" stroke="#A4B2C5"/>
+      </g>
+      <g id="plinth-rc001-ms">
+        <path d="M403 325l12 -9h98l12 9v5l-4 2h-113l-5 -2Z" fill="url(#plinth-edge)" stroke="#414F63"/>
+        <path d="M403 325l12 -9h98l12 9-5 2H408Z" fill="url(#key-glass)" stroke="#748196" stroke-width="0.9"/>
+        <path d="M412 327.5h104" fill="none" stroke="#A2B2C4" stroke-width="0.7" stroke-opacity=".48"/>
+        <ellipse cx="464" cy="321.6" rx="37" ry="2.4" fill="#0A0D12" fill-opacity=".8"/>
+      </g>
+      <g id="placement-rc001-ms" data-artwork="Resources/RemoteArtwork/rc001-xiaomi-2/dark@3x.png" data-length-mm="146.5" data-width-mm="37.0" data-units-per-mm="1.7" data-center-x="464" data-baseline-y="321">
+        <rect x="413.0" y="71.95" width="102" height="249.04999999999998" fill="none" id="frame-rc001-ms"/>
+      </g>
+    </g>
+    <g id="station-g9n9n">
+      <ellipse cx="740" cy="198" rx="115" ry="135" fill="url(#studio-light)"/>
+      <path d="M600.5 80v238" fill="none" stroke="#344151" stroke-opacity=".65"/>
+      <path d="M627 86v-9h10 M848 86v-9h-10 M848 305v10h-10" fill="none" stroke="#4E5D70" stroke-opacity=".70"/>
+      <g id="ruler-g9n9n" stroke-linecap="round">
+        <path d="M664 113.600V321" fill="none" stroke="#718197"/>
+        <path d="M652 321h12" fill="none" stroke="#9DABBB"/>
+        <path d="M660.5 312.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 304h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 295.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 287h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 278.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 270h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 261.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 253h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 244.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M652 236h12" fill="none" stroke="#9DABBB"/>
+        <path d="M660.5 227.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 219h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 210.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 202h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 193.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 185h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 176.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 168h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 159.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M652 151h12" fill="none" stroke="#9DABBB"/>
+        <path d="M660.5 142.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 134h7" fill="none" stroke="#6A788C"/>
+        <path d="M660.5 125.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M657 117h7" fill="none" stroke="#6A788C"/>
+        <path d="M658 113.600h15 M662 110.600l4 6 M662 318l4 6" fill="none" stroke="#A4B2C5"/>
+      </g>
+      <g id="plinth-g9n9n">
+        <path d="M679 325l12 -9h98l12 9v5l-4 2h-113l-5 -2Z" fill="url(#plinth-edge)" stroke="#414F63"/>
+        <path d="M679 325l12 -9h98l12 9-5 2H684Z" fill="url(#key-glass)" stroke="#748196" stroke-width="0.9"/>
+        <path d="M688 327.5h104" fill="none" stroke="#A2B2C4" stroke-width="0.7" stroke-opacity=".48"/>
+        <ellipse cx="740" cy="321.6" rx="37" ry="2.4" fill="#0A0D12" fill-opacity=".8"/>
+      </g>
+      <g id="placement-g9n9n" data-artwork="Resources/RemoteArtwork/g9n9n-chromecast/dark@3x.png" data-length-mm="122.0" data-width-mm="38.0" data-units-per-mm="1.7" data-center-x="740" data-baseline-y="321">
+        <rect x="689.0" y="113.6" width="102" height="207.4" fill="none" id="frame-g9n9n"/>
+      </g>
+    </g>
+    <g id="station-gy3le">
+      <ellipse cx="1016" cy="198" rx="115" ry="135" fill="url(#studio-light)"/>
+      <path d="M876.5 80v238" fill="none" stroke="#344151" stroke-opacity=".65"/>
+      <path d="M903 86v-9h10 M1124 86v-9h-10 M1124 305v10h-10" fill="none" stroke="#4E5D70" stroke-opacity=".70"/>
+      <g id="ruler-gy3le" stroke-linecap="round">
+        <path d="M940 88.100V321" fill="none" stroke="#718197"/>
+        <path d="M928 321h12" fill="none" stroke="#9DABBB"/>
+        <path d="M936.5 312.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 304h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 295.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 287h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 278.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 270h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 261.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 253h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 244.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M928 236h12" fill="none" stroke="#9DABBB"/>
+        <path d="M936.5 227.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 219h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 210.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 202h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 193.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 185h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 176.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 168h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 159.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M928 151h12" fill="none" stroke="#9DABBB"/>
+        <path d="M936.5 142.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 134h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 125.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 117h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 108.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M933 100h7" fill="none" stroke="#6A788C"/>
+        <path d="M936.5 91.5h3.5" fill="none" stroke="#6A788C"/>
+        <path d="M934 88.100h15 M938 85.100l4 6 M938 318l4 6" fill="none" stroke="#A4B2C5"/>
+      </g>
+      <g id="plinth-gy3le">
+        <path d="M955 325l12 -9h98l12 9v5l-4 2h-113l-5 -2Z" fill="url(#plinth-edge)" stroke="#414F63"/>
+        <path d="M955 325l12 -9h98l12 9-5 2H960Z" fill="url(#key-glass)" stroke="#748196" stroke-width="0.9"/>
+        <path d="M964 327.5h104" fill="none" stroke="#A2B2C4" stroke-width="0.7" stroke-opacity=".48"/>
+        <ellipse cx="1016" cy="321.6" rx="37" ry="2.4" fill="#0A0D12" fill-opacity=".8"/>
+      </g>
+      <g id="placement-gy3le" data-artwork="Resources/RemoteArtwork/gy3le-google-streamer/dark@3x.png" data-length-mm="137.0" data-width-mm="38.0" data-units-per-mm="1.7" data-center-x="1016" data-baseline-y="321">
+        <rect x="965.0" y="88.1" width="102" height="232.9" fill="none" id="frame-gy3le"/>
+      </g>
+    </g>
+  </g>
+  <g id="identification-plates">
+    <g id="label-rc003-ms">
+      <text x="63" y="372" font-size="25" font-weight="650">RC003-MS</text>
+      <text x="305" y="370" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="end">13 KEYS</text>
+      <text x="63" y="402" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">138.0 × 35.0 mm</text>
+      <path d="M63 423v9m0 -4h9l4 -5h8" fill="none" stroke="#AAB7C9" stroke-width="1.2" stroke-linecap="round"/>
+      <text x="97" y="434" font-size="20" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">0x2717:0x32B8</text>
+    </g>
+    <g id="label-rc001-ms">
+      <path d="M324.5 356v76" fill="none" stroke="#30394A"/>
+      <text x="339" y="372" font-size="25" font-weight="650">RC001-MS</text>
+      <text x="581" y="370" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="end">13 KEYS</text>
+      <text x="339" y="402" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">146.5 × 37.0 mm</text>
+      <path d="M339 423v9m0 -4h9l4 -5h8" fill="none" stroke="#AAB7C9" stroke-width="1.2" stroke-linecap="round"/>
+      <text x="373" y="434" font-size="20" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">0x2717:0x32B9</text>
+    </g>
+    <g id="label-g9n9n">
+      <path d="M600.5 356v76" fill="none" stroke="#30394A"/>
+      <text x="615" y="372" font-size="25" font-weight="650">G9N9N</text>
+      <text x="857" y="370" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="end">15 KEYS</text>
+      <text x="615" y="402" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">122.0 × 38.0 mm</text>
+      <path d="M615 423v9m0 -4h9l4 -5h8" fill="none" stroke="#AAB7C9" stroke-width="1.2" stroke-linecap="round"/>
+      <text x="649" y="434" font-size="20" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">0x18D1:0x9450</text>
+    </g>
+    <g id="label-gy3le">
+      <path d="M876.5 356v76" fill="none" stroke="#30394A"/>
+      <text x="891" y="372" font-size="25" font-weight="650">GY3LE</text>
+      <text x="1133" y="370" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="end">15 KEYS</text>
+      <text x="891" y="402" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">137.0 × 38.0 mm</text>
+      <path d="M891 423v9m0 -4h9l4 -5h8" fill="none" stroke="#AAB7C9" stroke-width="1.2" stroke-linecap="round"/>
+      <text x="925" y="434" font-size="20" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">BLE DIS · GY3LE</text>
+    </g>
+  </g>
+</svg>

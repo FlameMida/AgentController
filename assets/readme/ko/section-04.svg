@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="132" viewBox="0 0 1200 132" role="img" aria-labelledby="title desc" lang="ko" xml:lang="ko" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Apple SD Gothic Neo', 'PingFang SC', 'Hiragino Sans', 'Segoe UI', sans-serif" fill="#F8FAFC">
+  <title id="title">04 · 기능 및 기술 아키텍처</title>
+  <desc id="desc">분해된 방향키에서 HID 버튼 신호와 ATVV 음성 파형이 각각 이어집니다.</desc>
+  <defs>
+    <linearGradient id="ring-face" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop stop-color="#7791B5"/>
+      <stop offset=".2" stop-color="#394C66"/>
+      <stop offset=".56" stop-color="#202C40"/>
+      <stop offset=".87" stop-color="#2B3C53"/>
+      <stop offset="1" stop-color="#6A86A5"/>
+    </linearGradient>
+    <radialGradient id="ok-dome" cx="29%" cy="18%" r="95%">
+      <stop stop-color="#8AABD4"/>
+      <stop offset=".26" stop-color="#576F90"/>
+      <stop offset=".76" stop-color="#2F4059"/>
+      <stop offset="1" stop-color="#172331"/>
+    </radialGradient>
+    <linearGradient id="voice-spectrum" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop stop-color="#54C7E9"/>
+      <stop offset=".28" stop-color="#6DD9A0"/>
+      <stop offset=".53" stop-color="#F4D56F"/>
+      <stop offset=".74" stop-color="#F59E0B"/>
+      <stop offset="1" stop-color="#F38B79"/>
+    </linearGradient>
+    <radialGradient id="section-light">
+      <stop stop-color="#202B3B"/>
+      <stop offset="1" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mount" x1="0%" y1="0%" x2="100%" y2="70%">
+      <stop stop-color="#526275"/>
+      <stop offset=".47" stop-color="#253043"/>
+      <stop offset="1" stop-color="#111824"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="132" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="129" rx="20.5" fill="none" stroke="#272D3F"/>
+  <ellipse cx="884" cy="68" rx="240" ry="62" fill="url(#section-light)"/>
+  <g id="chapter">
+    <text x="52" y="78" font-size="52" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#B9C7D9" letter-spacing="-2.4">04</text>
+    <circle cx="139" cy="61" r="3.2" fill="#64748B"/>
+    <text x="166" y="72" font-size="42" font-weight="600">기능 및 기술 아키텍처</text>
+    <text x="168" y="103" font-size="18" font-weight="500" letter-spacing="0" fill="#CBD5E1" lang="ko">HID 버튼 매핑과 ATVV 음성 채널</text>
+  </g>
+  <g id="switch-section">
+    <g transform="translate(900 76) scale(.92)" fill="none">
+      <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" stroke="#536279" stroke-width=".36">
+        <path d="M-27 -19h54 M-26 19h51 M-19 -25v50 M19 -25v48" stroke-dasharray="1.5 2.6"/>
+        <path d="M-25 -19v2m3 -2v1m3 -1v2m3 -2v1m3 -1v2m3 -2v1m3 -1v2"/>
+      </g>
+      <g transform="translate(0 5)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)">
+          <rect x="-17" y="-17" width="34" height="34" rx="3.1" fill="#101722" stroke="#607085" stroke-width=".42"/>
+        </g>
+      </g>
+      <g transform="matrix(2.65 .94 -1.81 1.38 0 0)">
+        <rect x="-17" y="-17" width="34" height="34" rx="3.1" fill="url(#mount)" stroke="#93A2B4" stroke-width=".42"/>
+        <rect x="-15.9" y="-15.9" width="31.8" height="31.8" rx="2.4" stroke="#718199" stroke-width=".28"/>
+      </g>
+    </g>
+    <g id="dpad-reticle" transform="translate(900 76) scale(0.92)">
+      <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+        <circle r="14.15" fill="#151D2A" stroke="#93A2B6" stroke-width=".36"/>
+        <circle r="12.9" stroke="#475569" stroke-width=".35"/>
+        <circle r="7.4" fill="#0B0D12" stroke="#64748B" stroke-width=".26"/>
+      </g>
+      <path d="M-35 -12.4v-12 M35 12.4v-12 M-24 18.3v-12 M24 -18.3v-12" fill="none" stroke="#92A8C9" stroke-width="1" stroke-dasharray="2 2"/>
+      <g transform="translate(0 -10)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+          <path d="M0 -13.9a13.9 13.9 0 1 1 0 27.8a13.9 13.9 0 1 1 0 -27.8z M0 -7.45a7.45 7.45 0 1 0 0 14.9a7.45 7.45 0 1 0 0 -14.9z" fill="#112037" fill-rule="evenodd" stroke="#436B9A" stroke-width=".5"/>
+        </g>
+      </g>
+      <g transform="translate(0 -14)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+          <circle r="15.05" stroke="#0066D6" stroke-width="2.4" opacity=".34"/>
+          <circle r="16.2" stroke="#3B82F6" stroke-width=".23" stroke-dasharray="16 2 3 2"/>
+          <path d="M0 -13.9a13.9 13.9 0 1 1 0 27.8a13.9 13.9 0 1 1 0 -27.8z M0 -7.45a7.45 7.45 0 1 0 0 14.9a7.45 7.45 0 1 0 0 -14.9z" fill="url(#ring-face)" fill-rule="evenodd" stroke="#A1BEDF" stroke-width=".38"/>
+          <circle r="14.3" stroke="#3B82F6" stroke-width="1.1"/>
+          <path d="M-12.39 -7.15A14.3 14.3 0 0 1 10.1 -10.1" stroke="#A7D7FF" stroke-width=".58"/>
+          <circle r="7.45" stroke="#111A26" stroke-width=".85"/>
+          <g fill="#B8CBE1" stroke="#1D2F47" stroke-width=".3">
+            <circle cx="0" cy="-10.85" r=".72"/>
+            <circle cx="10.85" cy="0" r=".72"/>
+            <circle cx="0" cy="10.85" r=".72"/>
+            <circle cx="-10.85" cy="0" r=".72"/>
+          </g>
+          <path d="M-20.5 0h3.5 M17 0h3.5 M0 -20.5v3.5 M0 17v3.5" stroke="#81B8FF" stroke-width=".5"/>
+        </g>
+      </g>
+      <g transform="translate(0 -17)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)">
+          <circle r="7.05" fill="#182638" stroke="#4C6280" stroke-width=".45"/>
+        </g>
+      </g>
+      <g transform="translate(0 -20)">
+        <g transform="matrix(2.65 .94 -1.81 1.38 0 0)" fill="none">
+          <circle r="6.85" fill="url(#ok-dome)" stroke="#B6CCE4" stroke-width=".37"/>
+          <circle r="5.96" stroke="#BECFE5" stroke-opacity=".27" stroke-width=".2"/>
+        </g>
+      </g>
+    </g>
+    <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M935 53l24 -16h31l10 6h17v-9h13v9h14V31h9v12h24" stroke="#3B82F6" stroke-width="1.9"/>
+      <circle cx="935" cy="53" r="2.5" fill="#0B0D12" stroke="#A9D2FF" stroke-width="1.2"/>
+      <circle cx="1078" cy="43" r="2.7" fill="#BBD7FF" stroke="#3B82F6"/>
+      <path d="m946 88 12 -8h26l10 8h15" stroke="#A68049" stroke-width="1.35"/>
+      <path d="M1009 88h5c4 0 4 -6 8 -6s4 12 8 12 5 -19 9 -19 5 25 10 25 5 -15 10 -15 5 6 9 6 3 -3 7 -3h3" stroke="url(#voice-spectrum)" stroke-width="2.3"/>
+      <rect x="1076" y="86" width="4" height="4" rx=".6" fill="#F59E0B"/>
+    </g>
+    <text x="1096" y="50" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">HID</text>
+    <text x="1096" y="95" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">ATVV</text>
+  </g>
+</svg>

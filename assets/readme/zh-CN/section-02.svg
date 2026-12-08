@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="132" viewBox="0 0 1200 132" role="img" aria-labelledby="title desc" lang="zh-CN" xml:lang="zh-CN" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Hiragino Sans', 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" fill="#F8FAFC">
+  <title id="title">02 · 实拍图</title>
+  <desc id="desc">四个按同一比例绘制的轮廓对应两款小米遥控器和两款 Google 遥控器。</desc>
+  <defs>
+    <radialGradient id="section-light">
+      <stop stop-color="#202B3B"/>
+      <stop offset="1" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mini-alloy" x2="100%" y2="15%">
+      <stop offset="0" stop-color="#B5C1CF"/>
+      <stop offset=".25" stop-color="#8B98AB"/>
+      <stop offset=".74" stop-color="#57667A"/>
+      <stop offset="1" stop-color="#98A6B8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="132" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="129" rx="20.5" fill="none" stroke="#272D3F"/>
+  <ellipse cx="884" cy="68" rx="240" ry="62" fill="url(#section-light)"/>
+  <g id="chapter">
+    <text x="52" y="78" font-size="52" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#B9C7D9" letter-spacing="-2.4">02</text>
+    <circle cx="139" cy="61" r="3.2" fill="#64748B"/>
+    <text x="166" y="72" font-size="42" font-weight="600">实拍图</text>
+    <text x="168" y="103" font-size="18" font-weight="500" letter-spacing="0" fill="#CBD5E1" lang="zh-CN">四款自动识别的遥控器</text>
+  </g>
+  <g id="remote-profiles" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M843 105.5h302 M843 101v8 M1145 101v8" fill="none" stroke="#48586E"/>
+    <g transform="translate(881 21.72)">
+      <path d="M-19.8 0v77.28 M-22.8 0h7 M-22.8 77.28h7" fill="none" stroke="#465468" stroke-width="0.9"/>
+      <path d="M-19.80 74.48h-2 M-19.80 71.68h-4 M-19.80 68.88h-2 M-19.80 66.08h-4 M-19.80 63.28h-2 M-19.80 60.48h-4 M-19.80 57.68h-2 M-19.80 54.88h-4 M-19.80 52.08h-2 M-19.80 49.28h-4 M-19.80 46.48h-2 M-19.80 43.68h-4 M-19.80 40.88h-2 M-19.80 38.08h-4 M-19.80 35.28h-2 M-19.80 32.48h-4 M-19.80 29.68h-2 M-19.80 26.88h-4 M-19.80 24.08h-2 M-19.80 21.28h-4 M-19.80 18.48h-2 M-19.80 15.68h-4 M-19.80 12.88h-2 M-19.80 10.08h-4 M-19.80 7.28h-2 M-19.80 4.48h-4 M-19.80 1.68h-2" fill="none" stroke="#65758B" stroke-width="0.8"/>
+      <rect x="-9.8" y="0" width="19.6" height="77.28" rx="2.3" fill="url(#mini-alloy)" stroke="#B8C6D7" stroke-width=".85"/>
+      <path d="M-8.30 2h16.60 M-8.30 75.28h16.60" fill="none" stroke="#293342" stroke-width="2.4"/>
+      <circle cx="-4.0" cy="7" r="1.75" fill="#17202E"/>
+      <circle cx="4.0" cy="7" r="1.75" fill="#17202E"/>
+      <circle cx="0" cy="17.5" r="7.6" fill="#263346" stroke="#D4DDE8" stroke-width=".65"/>
+      <circle cx="0" cy="17.5" r="3.6" fill="#4C5C72" stroke="#94A4B9" stroke-width=".65"/>
+      <circle cx="-4.2" cy="29.5" r="2.1" fill="#232F40"/>
+      <circle cx="4.2" cy="29.5" r="2.1" fill="#232F40"/>
+      <circle cx="-4.2" cy="35.5" r="2.1" fill="#232F40"/>
+      <circle cx="4.2" cy="35.5" r="2.1" fill="#232F40"/>
+      <circle cx="-4.2" cy="41.5" r="2.1" fill="#232F40"/>
+      <circle cx="4.2" cy="41.5" r="2.1" fill="#232F40"/>
+    </g>
+    <g transform="translate(953 16.96)">
+      <path d="M-20.36 0v82.04 M-23.36 0h7 M-23.36 82.04h7" fill="none" stroke="#465468" stroke-width="0.9"/>
+      <path d="M-20.36 79.24h-2 M-20.36 76.44h-4 M-20.36 73.64h-2 M-20.36 70.84h-4 M-20.36 68.04h-2 M-20.36 65.24h-4 M-20.36 62.44h-2 M-20.36 59.64h-4 M-20.36 56.84h-2 M-20.36 54.04h-4 M-20.36 51.24h-2 M-20.36 48.44h-4 M-20.36 45.64h-2 M-20.36 42.84h-4 M-20.36 40.04h-2 M-20.36 37.24h-4 M-20.36 34.44h-2 M-20.36 31.64h-4 M-20.36 28.84h-2 M-20.36 26.04h-4 M-20.36 23.24h-2 M-20.36 20.44h-4 M-20.36 17.64h-2 M-20.36 14.84h-4 M-20.36 12.04h-2 M-20.36 9.24h-4 M-20.36 6.44h-2 M-20.36 3.64h-4 M-20.36 0.84h-2" fill="none" stroke="#65758B" stroke-width="0.8"/>
+      <rect x="-10.36" y="0" width="20.72" height="82.04" rx="2.3" fill="url(#mini-alloy)" stroke="#B8C6D7" stroke-width=".85"/>
+      <path d="M-8.86 2h17.72 M-8.86 80.04h17.72" fill="none" stroke="#293342" stroke-width="2.4"/>
+      <circle cx="-4.0" cy="7" r="1.75" fill="#17202E"/>
+      <circle cx="4.0" cy="7" r="1.75" fill="#17202E"/>
+      <circle cx="0" cy="17.5" r="7.6" fill="#263346" stroke="#D4DDE8" stroke-width=".65"/>
+      <circle cx="0" cy="17.5" r="3.6" fill="#4C5C72" stroke="#94A4B9" stroke-width=".65"/>
+      <circle cx="-4.2" cy="29.5" r="2.1" fill="#232F40"/>
+      <circle cx="4.2" cy="29.5" r="2.1" fill="#232F40"/>
+      <circle cx="-4.2" cy="35.5" r="2.1" fill="#232F40"/>
+      <circle cx="4.2" cy="35.5" r="2.1" fill="#232F40"/>
+      <circle cx="-4.2" cy="41.5" r="2.1" fill="#232F40"/>
+      <circle cx="4.2" cy="41.5" r="2.1" fill="#232F40"/>
+    </g>
+    <g transform="translate(1025 30.68)">
+      <path d="M-20.64 0v68.32 M-23.64 0h7 M-23.64 68.32h7" fill="none" stroke="#465468" stroke-width="0.9"/>
+      <path d="M-20.64 65.52h-2 M-20.64 62.72h-4 M-20.64 59.92h-2 M-20.64 57.12h-4 M-20.64 54.32h-2 M-20.64 51.52h-4 M-20.64 48.72h-2 M-20.64 45.92h-4 M-20.64 43.12h-2 M-20.64 40.32h-4 M-20.64 37.52h-2 M-20.64 34.72h-4 M-20.64 31.92h-2 M-20.64 29.12h-4 M-20.64 26.32h-2 M-20.64 23.52h-4 M-20.64 20.72h-2 M-20.64 17.92h-4 M-20.64 15.12h-2 M-20.64 12.32h-4 M-20.64 9.52h-2 M-20.64 6.72h-4 M-20.64 3.92h-2 M-20.64 1.12h-4" fill="none" stroke="#65758B" stroke-width="0.8"/>
+      <rect x="-10.64" y="0" width="21.28" height="68.32" rx="10.64" fill="#A6B2C3" stroke="#B8C6D7" stroke-width=".85"/>
+      <circle cx="0" cy="12" r="7.6" fill="#263346" stroke="#D4DDE8" stroke-width=".65"/>
+      <circle cx="0" cy="12" r="3.6" fill="#4C5C72" stroke="#94A4B9" stroke-width=".65"/>
+      <circle cx="-4.2" cy="24" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="24" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="30" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="30" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="36" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="36" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="42" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="42" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="48" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="48" r="2.1" fill="#697A90"/>
+      <path d="M10.64 25v9" fill="none" stroke="#C7D5E4" stroke-width="1.6"/>
+    </g>
+    <g transform="translate(1097 22.28)">
+      <path d="M-20.64 0v76.72 M-23.64 0h7 M-23.64 76.72h7" fill="none" stroke="#465468" stroke-width="0.9"/>
+      <path d="M-20.64 73.92h-2 M-20.64 71.12h-4 M-20.64 68.32h-2 M-20.64 65.52h-4 M-20.64 62.72h-2 M-20.64 59.92h-4 M-20.64 57.12h-2 M-20.64 54.32h-4 M-20.64 51.52h-2 M-20.64 48.72h-4 M-20.64 45.92h-2 M-20.64 43.12h-4 M-20.64 40.32h-2 M-20.64 37.52h-4 M-20.64 34.72h-2 M-20.64 31.92h-4 M-20.64 29.12h-2 M-20.64 26.32h-4 M-20.64 23.52h-2 M-20.64 20.72h-4 M-20.64 17.92h-2 M-20.64 15.12h-4 M-20.64 12.32h-2 M-20.64 9.52h-4 M-20.64 6.72h-2 M-20.64 3.92h-4 M-20.64 1.12h-2" fill="none" stroke="#65758B" stroke-width="0.8"/>
+      <rect x="-10.64" y="0" width="21.28" height="76.72" rx="10.64" fill="#A6B2C3" stroke="#B8C6D7" stroke-width=".85"/>
+      <circle cx="0" cy="12" r="7.6" fill="#263346" stroke="#D4DDE8" stroke-width=".65"/>
+      <circle cx="0" cy="12" r="3.6" fill="#4C5C72" stroke="#94A4B9" stroke-width=".65"/>
+      <circle cx="-4.2" cy="24" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="24" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="30" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="30" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="36" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="36" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="42" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="42" r="2.1" fill="#697A90"/>
+      <circle cx="-4.2" cy="48" r="2.1" fill="#697A90"/>
+      <circle cx="4.2" cy="48" r="2.1" fill="#697A90"/>
+      <rect x="1.5" y="30.8" width="5.8" height="11.5" rx="2.8" fill="#62748A" stroke="#C3CFDD" stroke-width=".6"/>
+    </g>
+  </g>
+</svg>

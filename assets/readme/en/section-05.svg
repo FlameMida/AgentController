@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="132" viewBox="0 0 1200 132" role="img" aria-labelledby="title desc" lang="en" xml:lang="en" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Hiragino Sans', 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" fill="#F8FAFC">
+  <title id="title">05 · Open-Source Credits</title>
+  <desc id="desc">AgentController is licensed under GPL-3.0. MiRemote uses MIT and BlackHole 2ch uses GPL-3.0.</desc>
+  <defs>
+    <radialGradient id="section-light">
+      <stop stop-color="#202B3B"/>
+      <stop offset="1" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="132" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="129" rx="20.5" fill="none" stroke="#272D3F"/>
+  <ellipse cx="884" cy="68" rx="240" ry="62" fill="url(#section-light)"/>
+  <g id="chapter">
+    <text x="52" y="78" font-size="52" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#B9C7D9" letter-spacing="-2.4">05</text>
+    <circle cx="139" cy="61" r="3.2" fill="#64748B"/>
+    <text x="166" y="72" font-size="42" font-weight="600">Open-Source Credits</text>
+    <text x="168" y="103" font-size="18" font-weight="500" letter-spacing=".32" fill="#CBD5E1" lang="en">MiRemote and BlackHole</text>
+  </g>
+  <g id="upstream-licenses" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M828 64h18q6 0 6 -6V47q0 -5 6 -5h12 M846 64q6 0 6 6v11q0 5 6 5h12" fill="none" stroke="#74869E" stroke-width="1.5"/>
+    <path d="M816 58h11v13h-11Z M819 62h5m-5 4h4" fill="#18212E" stroke="#AAB8C9" stroke-width="1.2"/>
+    <circle cx="872" cy="42" r="3.3" fill="#161923" stroke="#A7B7CA" stroke-width="1.4"/>
+    <text x="888" y="49" font-size="20" font-weight="550">MiRemote</text>
+    <path d="M1005 42h40" fill="none" stroke="#48576B" stroke-width="1.2"/>
+    <path d="M1050 27h89l5 5v20l-5 5H1050l-5 -5V32Z" fill="#18212E" stroke="#536276"/>
+    <text x="1094.5" y="48.5" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle">MIT</text>
+    <circle cx="872" cy="86" r="3.3" fill="#161923" stroke="#A7B7CA" stroke-width="1.4"/>
+    <text x="888" y="93" font-size="20" font-weight="550">BlackHole</text>
+    <path d="M1005 86h40" fill="none" stroke="#48576B" stroke-width="1.2"/>
+    <path d="M1050 71h89l5 5v20l-5 5H1050l-5 -5V76Z" fill="#18212E" stroke="#536276"/>
+    <text x="1094.5" y="92.5" font-size="18" fill="#CBD5E1" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" text-anchor="middle">GPL-3.0</text>
+  </g>
+</svg>

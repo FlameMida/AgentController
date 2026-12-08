@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="132" viewBox="0 0 1200 132" role="img" aria-labelledby="title desc" lang="ja" xml:lang="ja" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Hiragino Sans', 'PingFang SC', 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" fill="#F8FAFC">
+  <title id="title">06 · コントリビューション・フィードバック</title>
+  <desc id="desc">分岐はプルリクエスト、照準は Issue を表します。</desc>
+  <defs>
+    <radialGradient id="section-light">
+      <stop stop-color="#202B3B"/>
+      <stop offset="1" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="132" rx="22" fill="#0B0D12"/>
+  <rect x="1.5" y="1.5" width="1197" height="129" rx="20.5" fill="none" stroke="#272D3F"/>
+  <ellipse cx="884" cy="68" rx="240" ry="62" fill="url(#section-light)"/>
+  <g id="chapter">
+    <text x="52" y="78" font-size="52" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace" fill="#B9C7D9" letter-spacing="-2.4">06</text>
+    <circle cx="139" cy="61" r="3.2" fill="#64748B"/>
+    <text x="166" y="72" font-size="42" font-weight="600">コントリビューション・フィードバック</text>
+    <text x="168" y="103" font-size="18" font-weight="500" letter-spacing="0" fill="#CBD5E1" lang="ja">プルリクエストと不具合の報告</text>
+  </g>
+  <g id="contribution-paths" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M959 66h25q8 0 13 -6l12 -14q4 -5 12 -5h37 M982 66h12q7 0 13 7l7 8q5 6 12 6h24" fill="none" stroke="#71859D" stroke-width="1.5"/>
+    <circle cx="958" cy="66" r="4.1" fill="#162234" stroke="#AFC1D7" stroke-width="1.4"/>
+    <path d="M1049 34v15m0 -7q8 0 13 -7" fill="none" stroke="#97B6DF" stroke-width="1.7"/>
+    <circle cx="1049" cy="33" r="2.8" fill="#1E3044" stroke="#A7C8ED" stroke-width="1.35"/>
+    <circle cx="1049" cy="51" r="2.8" fill="#1E3044" stroke="#A7C8ED" stroke-width="1.35"/>
+    <circle cx="1063" cy="34" r="2.8" fill="#1E3044" stroke="#A7C8ED" stroke-width="1.35"/>
+    <circle cx="1059" cy="87" r="9.2" fill="#192536" stroke="#9EADC1" stroke-width="1.25"/>
+    <circle cx="1059" cy="87" r="3" fill="none" stroke="#AABAD0"/>
+    <path d="M1046 87h5m16 0h5 M1059 74v5m0 16v5" fill="none" stroke="#9EADC1" stroke-width="1.1"/>
+    <text x="1085" y="48" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">PR</text>
+    <text x="1085" y="94" font-size="20" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, monospace">Issue</text>
+  </g>
+</svg>
