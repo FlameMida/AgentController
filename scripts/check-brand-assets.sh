@@ -1,0 +1,64 @@
+#!/bin/bash
+# check-brand-assets.sh — 校验 Resources/BrandLogos 目录下全部 16 项官方品牌 PNG
+#（7 AI Agent + 4 音乐播放器 + Chrome/飞书 + 3 语音工具）完整、格式合法且无旁车污染。
+# 用法：scripts/check-brand-assets.sh <resources_dir>
+
+set -euo pipefail
+
+if [ "$#" -ne 1 ]; then
+    echo "[ERROR] 用法: $0 <resources_dir>" >&2
+    exit 2
+fi
+
+RES_DIR="$1"
+BRAND_DIR="$RES_DIR/BrandLogos"
+FAIL=0
+
+if [ ! -d "$BRAND_DIR" ]; then
+    echo "FAIL  缺少品牌资源目录: $BRAND_DIR" >&2
+    exit 1
+fi
+
+EXPECTED_LOGOS=(
+    claude_code.png
+    claude_desktop.png
+    codex_cli.png
+    chatgpt_app.png
+    agy.png
+    agy_cli.png
+    pi_agent.png
+    spotify.png
+    yt_music.png
+    qq_music.png
+    netease_music.png
+    chrome.png
+    feishu.png
+    chatterfly.png
+    doubao.png
+    bageshuo.png
+)
+
+for logo in "${EXPECTED_LOGOS[@]}"; do
+    LOGO_PATH="$BRAND_DIR/$logo"
+    if [ -L "$LOGO_PATH" ]; then
+        echo "FAIL  拒绝符号链接品牌图标: $LOGO_PATH" >&2
+        FAIL=1
+    elif [ ! -f "$LOGO_PATH" ] || [ ! -s "$LOGO_PATH" ]; then
+        echo "FAIL  缺少或空文件官方品牌图标: $LOGO_PATH" >&2
+        FAIL=1
+    elif ! file "$LOGO_PATH" | grep -q "PNG image data"; then
+        echo "FAIL  官方品牌图标非 PNG 格式: $LOGO_PATH" >&2
+        FAIL=1
+    fi
+done
+
+JUNK="$(find "$BRAND_DIR" \( -name '.DS_Store' -o -name '._*' \) 2>/dev/null || true)"
+if [ -n "$JUNK" ]; then
+    echo "FAIL  品牌资源目录发现旁车污染文件: $JUNK" >&2
+    FAIL=1
+fi
+
+if [ "$FAIL" -eq 0 ]; then
+    echo "PASS  全部 ${#EXPECTED_LOGOS[@]} 项官方品牌 PNG 完整且格式校验通过"
+fi
+exit "$FAIL"

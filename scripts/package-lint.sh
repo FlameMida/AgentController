@@ -112,6 +112,13 @@ else
     fail "BlackHole 2ch 内置安装包或语音品牌图标校验失败"
 fi
 
+# 4d. 16 项官方品牌图标（7 AI Agent + 4 音乐播放器 + 日常效率 + 3 语音工具）
+if bash scripts/check-brand-assets.sh "$APP/Contents/Resources"; then
+    :
+else
+    fail "16 项官方品牌图标校验失败或含旁车污染"
+fi
+
 # 5. zip 往返后签名/身份仍有效
 ZIP="dist/AgentController-${EXPECTED_VERSION}.zip"
 if [ -f "$ZIP" ]; then

@@ -161,6 +161,19 @@ jobs:
             rm -rf "$TMP_RES"
             exit 1
           fi
+          # 负例自检：缺失或伪造非 PNG 品牌图标时，16 项品牌门禁必须硬失败退出
+          printf 'not-a-png' > "$TMP_RES/BrandLogos/agy_cli.png"
+          if bash scripts/check-brand-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::伪造非 PNG 的 agy_cli.png 未被品牌门禁拦截"
+            rm -rf "$TMP_RES"
+            exit 1
+          fi
+          rm -f "$TMP_RES/BrandLogos/agy_cli.png"
+          if bash scripts/check-brand-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::缺失 agy_cli.png 时品牌门禁未返回非零退出码"
+            rm -rf "$TMP_RES"
+            exit 1
+          fi
           rm -rf "$TMP_RES"
       - name: 构建实机测试包（AgentController-Test.zip）
         shell: bash

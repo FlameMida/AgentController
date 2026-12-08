@@ -62,31 +62,31 @@
   - `Resources/BrandLogos/*.png`（全部 16 项高清 PNG）
   - `scripts/check-brand-assets.sh <resources_dir>`（退出码 0 校验通过，非零失败）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`config` 套件）新增测试「打包校验拦截缺失或非 PNG 的品牌图标与旁车污染（16 项品牌 PNG 资源定位）」：断言 `RemoteAssetBundle.brandLogoURL(fileName:)` 能找到全部 16 项官方 PNG（`claude_code.png`、`claude_desktop.png`、`codex_cli.png`、`chatgpt_app.png`、`agy.png`、`agy_cli.png`、`pi_agent.png`、`spotify.png`、`yt_music.png`、`qq_music.png`、`netease_music.png`、`chrome.png`、`feishu.png`、`chatterfly.png`、`doubao.png`、`bageshuo.png`）且文件头均以 PNG 魔数 `89 50 4E 47` 开头。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test config`
   预期：`FAIL [config]`，报告新增 13 项场景品牌 PNG 缺失。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 使用本地 Chrome/Pillow 脚本从 `.spec-dev/brand-logos/` 生成 13 项 `256×256` RGBA PNG 至 `Resources/BrandLogos/`（`agy_cli.svg` 用最近邻缩放保 12×10 像素锐利边；`chatgpt_app.svg` 与 `pi_agent.svg` 渲染为纯白前景透明底；其余按官方色彩保透明背景），并目视检验渲染图。
   2. 新建 `scripts/check-brand-assets.sh`：逐项校验全部 16 个 PNG 存在、非符号链接、非空、`file` 判定为 `PNG image data`，并拦截 `BrandLogos` 目录内 `.DS_Store`/`._*` 污染。
   3. 将 `scripts/check-brand-assets.sh` 接入 `scripts/package-lint.sh` 与 `.github/workflows/ci.yml`（含删除 `agy_cli.png` 与伪造非 PNG 的负例自检）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test config && bash -n scripts/*.sh && bash scripts/check-brand-assets.sh Resources` 并对临时拷贝验证删除 `agy_cli.png` 与伪造非 PNG 均返回非零退出码。
   预期：正例全绿，负例硬失败。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T01): 入库 13 项官方场景品牌 PNG 并接入 16 项打包门禁"`
 
-红转绿记录：待填写
+红转绿记录：打包校验拦截缺失或非 PNG 的品牌图标与旁车污染 | `xcode-27` Run `47991938533` (`c836ad6`) `FAIL [config]`（missing 13 项新增场景 PNG） | `feat(T01)`（本地 `check-brand-assets.sh` 正反例全过，同步交 `xcode-27` 验绿）
 
 ---
 
