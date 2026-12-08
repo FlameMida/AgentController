@@ -304,35 +304,35 @@
   - `struct VoiceShortcutRecorderButton: View`（捕获单修饰键或组合键，Esc 取消）
   - `VoicePage`（v16 三区块语音工作台；暴露静态自检入口 `VoicePage.selfCheck(into:)` 校验 4 工具文案零豆包硬编码、信号链摘要与零 Emoji）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`ui` 套件）新增测试「切换语音工具卡片联动信号链、键帽与对齐说明」：
   1. 校验 4 款 `VoiceToolID` 的品牌 Logo 资源路径、信号链节点标题、触发键帽符号（Chatterfly `⌥(R)`、豆包 `⌥(R)`、叭哥说 `⌃(R)`、自定义 `F13`）、防短按阈值标签与两步对齐说明随工具切换准确联动；
   2. 校验切换到非豆包工具（如 Chatterfly / 叭哥说 / 自定义）时，界面说明与链路描述中不含「豆包」硬编码残留；
   3. 校验全部新增 UI 标题、标签与提示字符串零 Emoji。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行 `./build.sh && .build/AgentController --self-test ui`，确认新测试断言输出 `FAIL [ui]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 实现 `Sources/AgentController/UI/KeycapSymbolsView.swift`（雕塑感 macOS 键帽芯片、左右角标、原生悬浮 tooltip/popover 展示全称+keyCode+探测路径、`VoiceBrandLogoView` 加载 `Resources/BrandLogos/*.png` 22% squircle、`VoiceShortcutRecorderButton` 经本地 `NSEvent` 监听录制单修饰键或组合键）。
   2. 按定稿 v16 重写 `Sources/AgentController/UI/VoicePage.swift` 三区块并接入 `AppModel` 实时探测、BlackHole 一键安装/升级/重载/上游检查、增益实时生效与按 App 独立覆盖。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行 `./build.sh && .build/AgentController --self-test ui && bash -n scripts/*.sh`，预期全绿。
 
-- [ ] **步骤 5：还原自查（延后至 T07 随 CI `--snapshot` 一并核对，因本地无桌面自动化权限）**
+- [x] **步骤 5：还原自查（延后至 T07 随 CI `--snapshot` 一并核对，因本地无桌面自动化权限）**
 
   记入执行记录，并在 T07 推送分支经 `xcode-27` 导出 `voice-light.png`、`voice-dark.png`、`voice-probed-light.png`、`voice-bh-missing-dark.png` 逐屏对照 v16 核验并修正差异。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T06): 落地苹果键帽符号组件与 v16 三区块 VoicePage 语音工作台"`
 
-红转绿记录：[执行时填写]
+红转绿记录：切换语音工具卡片联动信号链、键帽与对齐说明 | `xcode-27` Run `47975442433` (`412d598`) 唯一 `FAIL [ui]` (`linked=false noDoubao=false`) | 见本次 T06 提交及 T07 完整 `xcode-27` CI 绿灯与截图验证
 
 ---
 

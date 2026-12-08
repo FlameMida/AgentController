@@ -1,0 +1,341 @@
+import SwiftUI
+import AppKit
+
+// MARK: - 官方语音品牌图标容器（22% macOS Squircle）
+
+@MainActor
+struct VoiceBrandLogoView: View {
+    let toolID: VoiceToolID
+    var size: CGFloat = 30
+
+    var body: some View {
+        let radius = size * 0.22
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            backgroundFill(for: toolID)
+            if let img = loadBrandImage() {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .padding(internalPadding(for: toolID))
+            } else {
+                Image(systemName: VoiceToolRegistry.descriptor(for: toolID).sfSymbolFallback)
+                    .font(.system(size: size * 0.48, weight: .semibold))
+                    .foregroundStyle(toolID == .custom ? Color.primary : Color.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.primary.opacity(0.10), lineWidth: 0.75))
+        .accessibilityHidden(true)
+    }
+
+    private func loadBrandImage() -> NSImage? {
+        guard let fileName = VoiceToolRegistry.descriptor(for: toolID).logoFileName,
+              let url = RemoteAssetBundle.brandLogoURL(fileName: fileName) else {
+            return nil
+        }
+        return NSImage(contentsOf: url)
+    }
+
+    private func internalPadding(for tool: VoiceToolID) -> CGFloat {
+        switch tool {
+        case .doubao:
+            return max(2, (size * 0.14).rounded())
+        case .chatterfly, .bageshuo:
+            return 0
+        case .custom:
+            return max(3, (size * 0.16).rounded())
+        }
+    }
+
+    @ViewBuilder
+    private func backgroundFill(for tool: VoiceToolID) -> some View {
+        switch tool {
+        case .chatterfly:
+            Color(.sRGB, red: 0x0F / 255.0, green: 0x10 / 255.0, blue: 0x14 / 255.0, opacity: 1)
+        case .doubao:
+            Color.white
+        case .bageshuo:
+            Color(.sRGB, red: 0x18 / 255.0, green: 0x19 / 255.0, blue: 0x1E / 255.0, opacity: 1)
+        case .custom:
+            Color.secondary.opacity(0.14)
+        }
+    }
+}
+
+// MARK: - 苹果物理按键符号键帽组件（悬浮与点击展示全称与探测路径）
+
+@MainActor
+struct KeycapSymbolsView: View {
+    let shortcut: VoiceShortcut
+    var probeSource: String? = nil
+    var compact: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showPopover = false
+
+    private var tooltipText: String {
+        if let probeSource, !probeSource.isEmpty {
+            return "\(shortcut.fullDescription)\n探测来源：\(probeSource)"
+        }
+        return shortcut.fullDescription
+    }
+
+    var body: some View {
+        Group {
+            if compact {
+                glyphRow
+            } else {
+                Button {
+                    showPopover.toggle()
+                } label: {
+                    glyphRow
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(shortcut.fullDescription)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        if let probeSource, !probeSource.isEmpty {
+                            Text("探测来源：\(probeSource)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("来源：当前工具默认或手动录制")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: 340, alignment: .leading)
+                }
+            }
+        }
+        .help(tooltipText)
+        .accessibilityLabel(shortcut.fullDescription)
+    }
+
+    private var glyphRow: some View {
+        HStack(spacing: compact ? 3 : 4) {
+            ForEach(Array(shortcut.keycaps.enumerated()), id: \.offset) { _, glyph in
+                keycapChip(glyph)
+            }
+        }
+    }
+
+    private func keycapChip(_ glyph: KeycapGlyph) -> some View {
+        let height: CGFloat = compact ? 22 : 30
+        let minWidth: CGFloat = compact ? 24 : 32
+        let corner: CGFloat = compact ? 5 : 7
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        return ZStack {
+            shape
+                .fill(keycapFill)
+                .overlay(shape.stroke(keycapBorder, lineWidth: 0.9))
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 0.5, x: 0, y: 1.2)
+            Text(glyph.symbol)
+                .font(glyph.isMonospace
+                      ? .system(size: compact ? 10 : 12, weight: .semibold, design: .monospaced)
+                      : .system(size: compact ? 12 : 15, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, glyph.isMonospace ? (compact ? 5 : 8) : (compact ? 4 : 6))
+                .padding(.trailing, glyph.side != nil ? (compact ? 4 : 5) : 0)
+            if let side = glyph.side {
+                VStack {
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text(side)
+                            .font(.system(size: compact ? 7.5 : 8.5, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.trailing, compact ? 2.5 : 3.5)
+                            .padding(.bottom, compact ? 1 : 2)
+                    }
+                }
+            }
+        }
+        .frame(minWidth: minWidth, minHeight: height, maxHeight: height)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var keycapFill: LinearGradient {
+        if colorScheme == .dark {
+            return LinearGradient(
+                colors: [Color.white.opacity(0.14), Color.white.opacity(0.08)],
+                startPoint: .top, endPoint: .bottom
+            )
+        }
+        return LinearGradient(
+            colors: [Color.white, Color(.sRGB, red: 0.95, green: 0.95, blue: 0.97, opacity: 1)],
+            startPoint: .top, endPoint: .bottom
+        )
+    }
+
+    private var keycapBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.16)
+    }
+}
+
+// MARK: - 语音快捷键录制按钮与弹窗（支持单修饰键左右区分 + 组合键）
+
+@MainActor
+struct VoiceShortcutRecorderButton: View {
+    let currentShortcut: VoiceShortcut
+    var onRecorded: (VoiceShortcut) -> Void
+
+    @State private var showSheet = false
+
+    var body: some View {
+        Button("录制快捷键…") {
+            showSheet = true
+        }
+        .controlSize(.small)
+        .noWrap()
+        .sheet(isPresented: $showSheet) {
+            VoiceShortcutRecorderSheet(initialShortcut: currentShortcut) { shortcut in
+                onRecorded(shortcut)
+            }
+        }
+    }
+}
+
+@MainActor
+struct VoiceShortcutRecorderSheet: View {
+    let initialShortcut: VoiceShortcut
+    var onConfirm: (VoiceShortcut) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var recording = false
+    @State private var captured: VoiceShortcut?
+    @State private var pendingSoloModifier: String?
+    @State private var monitor: Any?
+
+    var body: some View {
+        SheetScaffold(title: "录制语音触发快捷键",
+                      subtitle: "支持单独按一下左侧或右侧修饰键（如右 Option / 右 Control），也支持功能键或组合键。",
+                      onClose: { stopMonitor(); dismiss() },
+                      closeHelp: "取消录制") {
+            VStack(spacing: 14) {
+                if let cap = captured {
+                    KeycapSymbolsView(shortcut: cap, probeSource: "手动录制", compact: false)
+                        .padding(.top, 6)
+                    Text(cap.fullDescription)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                } else if recording {
+                    Text("请按下目标快捷键…")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.vertical, 8)
+                    Text("单独轻按并松开右侧 Option / Control 等修饰键即可录入单修饰键；按住修饰键再按其他键录入组合键。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    KeycapSymbolsView(shortcut: initialShortcut, compact: false)
+                    Button("开始录制") { startMonitor() }
+                        .controlSize(.large)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+        } footer: {
+            Button("取消") {
+                stopMonitor()
+                dismiss()
+            }
+            Spacer()
+            if let cap = captured {
+                Button("重录") {
+                    captured = nil
+                    pendingSoloModifier = nil
+                    startMonitor()
+                }
+                Button("应用快捷键") {
+                    stopMonitor()
+                    onConfirm(cap)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .frame(width: 380)
+        .onAppear { startMonitor() }
+        .onDisappear { stopMonitor() }
+    }
+
+    private func startMonitor() {
+        guard monitor == nil else { recording = true; return }
+        recording = true
+        pendingSoloModifier = nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { ev in
+            let code = CGKeyCode(ev.keyCode)
+            if ev.type == .flagsChanged {
+                guard let modName = VoiceShortcut.keyName(forVirtualKeyCode: code),
+                      VoiceShortcut.isModifierKey(modName) else {
+                    return nil
+                }
+                let isPressed = isModifierPressed(modName, flags: ev.modifierFlags)
+                if isPressed {
+                    pendingSoloModifier = modName
+                } else if let solo = pendingSoloModifier, solo == modName {
+                    captured = VoiceShortcut(keyName: solo, modifiers: [])
+                    pendingSoloModifier = nil
+                    recording = false
+                    stopMonitor()
+                }
+                return nil
+            }
+            // .keyDown：普通键或组合键
+            pendingSoloModifier = nil
+            guard let name = VoiceShortcut.keyName(forVirtualKeyCode: code) else { return nil }
+            let mods = modifierNames(fromRawFlags: UInt64(ev.modifierFlags.rawValue))
+            captured = VoiceShortcut(keyName: name, modifiers: mods)
+            recording = false
+            stopMonitor()
+            return nil
+        }
+    }
+
+    private func stopMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+        pendingSoloModifier = nil
+    }
+
+    private func isModifierPressed(_ modName: String, flags: NSEvent.ModifierFlags) -> Bool {
+        switch modName {
+        case "left_option", "right_option": return flags.contains(.option)
+        case "left_ctrl", "right_ctrl":     return flags.contains(.control)
+        case "left_cmd", "right_cmd":       return flags.contains(.command)
+        case "left_shift", "right_shift":   return flags.contains(.shift)
+        case "fn":                          return flags.contains(.function)
+        default:                            return false
+        }
+    }
+
+    private func modifierNames(fromRawFlags raw: UInt64) -> [String] {
+        var mods: [String] = []
+        if raw & UInt64(NSEvent.ModifierFlags.control.rawValue) != 0 {
+            mods.append((raw & 0x2000) != 0 ? "right_ctrl" : "left_ctrl")
+        }
+        if raw & UInt64(NSEvent.ModifierFlags.option.rawValue) != 0 {
+            mods.append((raw & 0x40) != 0 ? "right_option" : "left_option")
+        }
+        if raw & UInt64(NSEvent.ModifierFlags.shift.rawValue) != 0 {
+            mods.append((raw & 0x04) != 0 ? "right_shift" : "left_shift")
+        }
+        if raw & UInt64(NSEvent.ModifierFlags.command.rawValue) != 0 {
+            mods.append((raw & 0x10) != 0 ? "right_cmd" : "left_cmd")
+        }
+        return VoiceShortcut.canonicalModifiers(mods)
+    }
+}

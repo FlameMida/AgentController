@@ -1,48 +1,76 @@
 import SwiftUI
+import AppKit
 import Carbon.HIToolbox
 
-/// 当前键盘输入法的 InputSourceID（如 "com.bytedance.inputmethod.Doubao..."）。
+/// 当前键盘输入法的 InputSourceID（如 "com.tencent.inputmethod.chatterfly.pinyin"）。
 func currentInputSourceID() -> String? {
     guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
           let ptr = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
     return Unmanaged<CFString>.fromOpaque(ptr).takeUnretainedValue() as String
 }
 
+/// 语音工作台（对齐 DESIGN.md 与定稿 v16 三区块满宽节奏，严格零 Emoji）。
 @MainActor
 struct VoicePage: View {
+    // MARK: 纯表示逻辑（供 --self-test 断言联动与零豆包硬编码/零 Emoji）
+
+    nonisolated static func blackHoleActionTitle(for status: BlackHoleStatus) -> String {
+        switch status {
+        case .ready:                     return "重新校验驱动状态"
+        case .needsReload:               return "重载音频服务"
+        case .updateAvailable(_, let b): return "一键升级至内置 v\(b)"
+        case .notInstalled:              return "一键安装 BlackHole 2ch"
+        }
+    }
+
     nonisolated static func signalChainSummary(voiceMode: VoiceMode,
                                              remote: RemoteModel,
                                              toolID: VoiceToolID,
                                              blackHole: BlackHoleStatus)
         -> (source: String, blackHole: String, tool: String) {
-        ("豆包", "未实现", "豆包输入法")
+        let source = voiceMode == .macMic ? "Mac 内置麦克风" : remote.shortName
+        let bhText: String
+        switch blackHole {
+        case .ready(let installed, _):
+            bhText = "v\(installed) · UID 已就绪"
+        case .updateAvailable(let installed, let bundled):
+            bhText = "v\(installed) → 可升级 v\(bundled)"
+        case .needsReload(let installed, _):
+            bhText = "v\(installed) · 需重载音频服务"
+        case .notInstalled:
+            bhText = "未安装 · 支持一键部署"
+        }
+        let tool = VoiceToolRegistry.descriptor(for: toolID).name
+        return (source, bhText, tool)
     }
 
     nonisolated static func toolPresentationTexts(for toolID: VoiceToolID,
                                                   probe: VoiceProbeResult?) -> [String] {
-        ["豆包麦克风设置"]
+        let desc = VoiceToolRegistry.descriptor(for: toolID)
+        var out = [
+            desc.name,
+            desc.shortTag,
+            "防短按阈值 \(desc.defaultMinHoldMs) ms",
+            "「\(desc.name)」两步对齐说明（\(desc.bundleSummary)）",
+        ]
+        out.append(contentsOf: desc.alignmentSteps(probe: probe))
+        return out
     }
 
     @EnvironmentObject var model: AppModel
     /// 打开首次引导到指定步（0 起：BlackHole 为 1，配对为 2）。
     let onOpenOnboarding: (Int) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showPerAppOverrides = false
     @State private var selectedProfile = "global"
     @State private var showAddApp = false
-    // 链路自检状态（N-17：跨 3 个 App 的语音链路逐项亮灯）
-    @State private var hadAudioFrames = false
-    @State private var imeIsDoubao = false
-    @State private var remoteSeen = false
-    @State private var checkTimer: Timer?
-    /// 首次检测完成前四项显示「检测中…」，不显示上一次的结果。
-    @State private var checked = false
 
-    private let triggerKeys: [(String, String)] = [
-        ("right_option", "右 Option ⌥（推荐）"), ("left_option", "左 Option ⌥"),
-        ("f13", "F13（Typeless / Superwhisper 常用）"), ("f5", "F5"), ("fn", "Fn"),
-        ("right_cmd", "右 Command ⌘"), ("left_cmd", "左 Command ⌘"),
-        ("right_ctrl", "右 Control ⌃"), ("left_ctrl", "左 Control ⌃"),
-        ("right_shift", "右 Shift ⇧"), ("left_shift", "左 Shift ⇧"),
-    ]
+    private var activeToolID: VoiceToolID { model.activeVoiceToolID }
+    private var activeDescriptor: VoiceToolDescriptor { model.activeVoiceToolDescriptor }
+    private var activeProbe: VoiceProbeResult? { model.voiceProbe(for: activeToolID) }
+    private var activeRule: VoiceTriggerRule { model.voiceRule(for: "global") }
+    private var activeShortcut: VoiceShortcut { model.voiceShortcut(for: "global") }
 
     private var selectableProfiles: [String] {
         ["global"] + model.config.profiles.keys.filter { $0 != "global" }.sorted {
@@ -50,352 +78,649 @@ struct VoicePage: View {
         }
     }
 
-    private var blackHoleInstalled: Bool {
-        EnvironmentCheck.blackHole().state == .granted
-    }
-
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.section) {
-                PageHeader(title: "语音",
-                           subtitle: "选择音频来源，并为不同 App 自动发送各自的语音输入快捷键。")
+            VStack(alignment: .leading, spacing: 16) {
+                headerSection
                 PageStatusBanner(page: .voice)
 
-                if model.voiceMode == .remoteMic && !blackHoleInstalled {
-                    StatusBanner(kind: .warning, title: "BlackHole 未安装，遥控器麦克风模式不可用", actionTitle: "安装引导", action: { onOpenOnboarding(1) })
+                if model.voiceMode == .remoteMic && !model.blackHoleStatus.isReady {
+                    StatusBanner(
+                        kind: .warning,
+                        title: blackHoleBannerTitle,
+                        detail: "遥控器麦克风依赖 \(CoreAudioDevices.blackHole2chUID)，未就绪时已自动阻止回退扬声器外放。",
+                        actionTitle: Self.blackHoleActionTitle(for: model.blackHoleStatus),
+                        action: { triggerPrimaryBlackHoleAction() }
+                    )
                 }
 
-                SettingsGroup(title: "输入模式") {
-                    modeRow(.remoteMic, title: "遥控器麦克风（主打）",
-                            subtitle: "按住语音键说话，音频经蓝牙传回并解码为 16kHz PCM")
-                    RowDivider()
-                    modeRow(.macMic, title: "Mac 内置麦克风",
-                            subtitle: "按键仅触发豆包语音输入，用 Mac 麦克风收音")
-                    RowDivider()
-                    modeRow(.off, title: "关闭",
-                            subtitle: "语音键可另行映射为普通按键")
-                }
-
-                SettingsGroup(title: "按 App 的语音快捷键") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        // 三列网格：标签（定宽）/ 控件（等宽 220）/ 附件位，整体左对齐（原型 .vform）
-                        Grid(alignment: .leading, horizontalSpacing: Spacing.intra, verticalSpacing: 12) {
-                            GridRow {
-                                Text("适用 App").font(.body)
-                                    .frame(width: 64, alignment: .leading)
-                                Picker("", selection: $selectedProfile) {
-                                    ForEach(selectableProfiles, id: \.self) { profile in
-                                        Text(profileDisplayName(profile)).tag(profile)
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(width: 220, alignment: .leading)
-                                Button { showAddApp = true } label: {
-                                    Image(systemName: "plus")
-                                }
-                                .buttonStyle(.borderless)
-                                .help("从运行中的 App 添加")
-                            }
-                            GridRow {
-                                Text("触发按键").font(.body)
-                                    .frame(width: 64, alignment: .leading)
-                                Picker("", selection: triggerKeyBinding) {
-                                    ForEach(triggerKeys, id: \.0) { item in Text(item.1).tag(item.0) }
-                                }
-                                .labelsHidden()
-                                .frame(width: 220, alignment: .leading)
-                                Color.clear.frame(width: 16, height: 1)
-                            }
-                            GridRow {
-                                Text("触发方式").font(.body)
-                                    .frame(width: 64, alignment: .leading)
-                                Picker("", selection: triggerModeBinding) {
-                                    Text("按住说话").tag("hold")
-                                    Text("单击开始 / 再击结束").tag("tap")
-                                    Text("双击开始 / 单击结束").tag("double")
-                                }
-                                .labelsHidden()
-                                .frame(width: 220, alignment: .leading)
-                                Color.clear.frame(width: 16, height: 1)
-                            }
-                            GridRow {
-                                Text("语音工具").font(.body)
-                                    .frame(width: 64, alignment: .leading)
-                                Picker("", selection: imeModeBinding) {
-                                    Text("豆包输入法（自动切换）").tag("doubao")
-                                    Text("独立语音 App（不切输入法）").tag("standalone")
-                                }
-                                .labelsHidden()
-                                .frame(width: 220, alignment: .leading)
-                                Color.clear.frame(width: 16, height: 1)
-                            }
-                        }
-                        if selectedProfile != "global" {
-                            HStack {
-                                Text(model.hasCustomVoiceRule(for: selectedProfile)
-                                     ? "此 App 使用独立设置" : "此 App 正在继承全局设置")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                if model.hasCustomVoiceRule(for: selectedProfile) {
-                                    Button("恢复继承全局") {
-                                        model.resetVoiceRuleToGlobal(for: selectedProfile)
-                                    }
-                                    .controlSize(.small)
-                                }
-                            }
-                        }
-                        Text("这里设置的是遥控器开始传音时，AgentController 向当前 App 发送的快捷键。请先在对应语音工具里设成同一个键。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .padding(Spacing.cardPadding)
-                }
-
-                linkSelfCheckGroup
-
-                doubaoGuideGroup
-
-                SettingsGroup(title: "BlackHole 虚拟声卡") {
-                    SettingsRow(icon: blackHoleInstalled ? "checkmark.circle.fill" : "xmark.circle.fill",
-                                iconColor: blackHoleInstalled ? .green : .red,
-                                title: blackHoleInstalled ? "已安装 · 运行正常" : "未安装",
-                                subtitle: "BlackHole 2ch · /Library/Audio/Plug-Ins/HAL/") {
-                        Button(blackHoleInstalled ? "重新安装" : "去下载") {
-                            if let url = EnvironmentCheck.blackHole().guideURL {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                        .controlSize(.small)
-                    }
-                }
-
-                SettingsGroup(title: "实时电平表") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("按住语音键说话，可实时看到波形跳动")
-                            .font(.caption).foregroundStyle(.secondary)
-                        LevelMeterView(bars: model.levelBars, active: model.voiceActive)
-                        RowDivider().padding(.leading, -44)
-                        HStack {
-                            Text("输入增益").font(.body)
-                            Slider(value: $model.voiceGainDb, in: -12...12, step: 1)
-                            Text(String(format: "%+.0f dB", model.voiceGainDb))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 52, alignment: .trailing)
-                        }
-                        Text("增益改动在下次语音会话生效")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .padding(Spacing.cardPadding)
-                }
+                signalChainHeroCard
+                blackHoleManagementCard
+                voiceToolStudioCard
             }
             .padding(.horizontal, Spacing.page)
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $showAddApp) { AddRunningAppSheet() }
         .onAppear {
-            checked = false
-            // 让出一帧，使首帧显示「检测中…」
-            DispatchQueue.main.async { refreshLinkCheck() }
-            checkTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-                Task { @MainActor in refreshLinkCheck() }
-            }
-        }
-        .onDisappear { checkTimer?.invalidate(); checkTimer = nil; checked = false }
-        .onChange(of: model.levelBars) { _, bars in
-            // 语音会话期间收到非零电平 = 音频帧真的到了
-            if model.voiceActive, (bars.last ?? 0) > 0.02 { hadAudioFrames = true }
-        }
-    }
-
-    private func refreshLinkCheck() {
-        imeIsDoubao = currentInputSourceID()?.hasPrefix("com.bytedance.inputmethod") == true
-        remoteSeen = model.connected || EnvironmentCheck.remoteConnected().state == .granted
-        checked = true
-    }
-
-    // MARK: 链路自检（逐项亮灯，每项失败给一句修法）
-
-    private enum CheckLight { case ok, bad, pending, checking }
-
-    /// 第 3 项（D7 默认）：仅当输入模式不是「遥控器麦克风」时给「修复」，切到该模式。
-    private var audioFrameFix: (() -> Void)? {
-        guard model.voiceMode != .remoteMic else { return nil }
-        return { model.voiceMode = .remoteMic }
-    }
-
-    /// 首次检测完成前一律显示「检测中…」。
-    private func light(_ value: CheckLight) -> CheckLight { checked ? value : .checking }
-
-    private var linkSelfCheckGroup: some View {
-        SettingsGroup(title: "链路自检") {
-            checkRow(light: light(blackHoleInstalled ? .ok : .bad),
-                     title: "BlackHole 已安装",
-                     fix: "没装：在下方「BlackHole 虚拟声卡」点“去下载”，装完回到首启向导第 2 步重启音频服务。",
-                     fixAction: { onOpenOnboarding(1) })
-            RowDivider()
-            checkRow(light: light(remoteSeen ? .ok : .bad),
-                     title: "遥控器已连接",
-                     fix: "没连上：检查电量并靠近 Mac；仍不行就长按 主页+返回 3 秒重新配对。",
-                     fixAction: { onOpenOnboarding(2) })
-            RowDivider()
-            checkRow(light: light(hadAudioFrames ? .ok : (model.voiceActive ? .bad : .pending)),
-                     title: "按语音键有音频帧",
-                     fix: "现在按住遥控器语音键说一句话——下方电平表跳动即通过；不跳请确认输入模式选了「遥控器麦克风」。",
-                     pendingText: "待检测（按住语音键说话）",
-                     fixAction: audioFrameFix)
-            RowDivider()
-            checkRow(light: light(imeIsDoubao ? .ok : .bad),
-                     title: "当前输入法是豆包",
-                     fix: "点菜单栏输入法图标切到豆包输入法；没装豆包则先安装并在系统设置里启用它。",
-                     fixAction: {
-                         if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-                             NSWorkspace.shared.open(url)
-                         }
-                     })
-        }
-    }
-
-    @ViewBuilder
-    private func checkRow(light: CheckLight, title: String, fix: String, pendingText: String = "未通过",
-                          fixAction: (() -> Void)? = nil) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: light == .ok ? "checkmark.circle.fill"
-                  : ((light == .pending || light == .checking) ? "circle.dotted" : "xmark.circle.fill"))
-                .foregroundStyle(light == .ok ? Color.green
-                                 : ((light == .pending || light == .checking) ? Color.secondary : Color.red))
-                .frame(width: 20)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body)
-                if light != .ok && light != .checking {
-                    Text(fix).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            switch light {
-            case .ok:
-                EmptyView()
-            case .checking:
-                Text("检测中…")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-                    .noWrap()
-            case .pending:
-                Text(pendingText)
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
-            case .bad:
-                Text("未通过")
-                    .font(.caption)
-                    .foregroundStyle(Color.orange)
-                    .noWrap()
-                if let fixAction {
-                    Button("修复", action: fixAction).controlSize(.small).noWrap()
+            if model.services != nil {
+                model.refreshBlackHoleStatus()
+                if model.voiceProbes.isEmpty {
+                    model.reprobeVoiceTools(applyAutoProbed: false)
                 }
             }
         }
-        .padding(.horizontal, Spacing.rowH)
-        .padding(.vertical, Spacing.rowV)
     }
 
-    // MARK: 豆包麦克风设置图文（N-16；文字版分步，图占位）
+    // MARK: 顶栏（标题 + 三段模式切换）
 
-    private var doubaoGuideGroup: some View {
-        SettingsGroup(title: "豆包麦克风设置（遥控器麦克风模式必做一次）") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("1. 打开「豆包」App → 点右下角头像进入设置。")
-                Text("2. 找到「语音 / 麦克风」设置项。")
-                Text("3. 把麦克风（音频输入设备）从默认改为 **BlackHole 2ch**。")
-                Text("4. 回到这里按住遥控器语音键说话——上方自检第 3 项变绿即成功。")
-                doubaoMicIllustration
-                Text("只需要设置一次；说话时 AgentController 会临时把系统输入切到 BlackHole，松开语音键约 1 秒后自动还原。")
-                    .font(.footnote).foregroundStyle(.secondary)
+    private var headerSection: some View {
+        PageHeader(title: "语音",
+                   subtitle: "可视化音频链路监控 · 内置官方原签 BlackHole 2ch 一键部署 · 自由选择 Chatterfly、豆包、网易叭哥说或任意系统输入法。") {
+            Spacer(minLength: 12)
+            Picker("输入模式", selection: $model.voiceMode) {
+                Text("遥控器麦克风").tag(VoiceMode.remoteMic)
+                Text("Mac 麦克风").tag(VoiceMode.macMic)
+                Text("关闭").tag(VoiceMode.off)
             }
-            .font(.caption)
-            .padding(Spacing.cardPadding)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 300)
         }
     }
 
-    /// 豆包麦克风设置示意（矢量绘制的迷你设置行，代替裸占位矩形）。
-    private var doubaoMicIllustration: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "gearshape.fill").foregroundStyle(.secondary)
-                Text("豆包 · 设置").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
+    private var blackHoleBannerTitle: String {
+        switch model.blackHoleStatus {
+        case .notInstalled:
+            return "BlackHole 2ch 未安装"
+        case .needsReload:
+            return "BlackHole 2ch 驱动需重载音频服务"
+        case .updateAvailable(let cur, let target):
+            return "检测到旧版 BlackHole 2ch v\(cur)（可升至 v\(target)）"
+        case .ready:
+            return "BlackHole 2ch 已就绪"
+        }
+    }
+
+    // MARK: 区块 1：实时音频信号链 + 电平表与实时增益
+
+    private var signalChainHeroCard: some View {
+        let chain = Self.signalChainSummary(
+            voiceMode: model.voiceMode,
+            remote: model.displayRemoteModel,
+            toolID: activeToolID,
+            blackHole: model.blackHoleStatus
+        )
+        let bhReady = model.blackHoleStatus.isReady
+        let isRemoteFlow = model.voiceMode == .remoteMic
+        let isAnyVoiceOn = model.voiceMode != .off
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                signalNodeSource(title: chain.source)
+                signalArrow(active: isRemoteFlow)
+                signalNodeBlackHole(subtitle: chain.blackHole, ready: bhReady, active: isRemoteFlow)
+                signalArrow(active: isAnyVoiceOn)
+                signalNodeVoiceTool(title: chain.tool, subtitle: activeDescriptor.shortTag)
             }
+
             Divider()
-            HStack(spacing: 8) {
-                Image(systemName: "mic.fill").foregroundStyle(Color.accentColor)
-                Text("麦克风").font(.caption)
-                Spacer()
-                HStack(spacing: 4) {
-                    Text("BlackHole 2ch").font(.caption.weight(.medium))
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 8))
+
+            HStack(spacing: 16) {
+                HStack(spacing: 10) {
+                    Text("实时拾音电平")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .noWrap()
+                    LevelMeterView(bars: model.levelBars, active: model.voiceActive)
+                        .frame(maxWidth: 210)
                 }
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.small))
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tertiary)
-                Text("扬声器").font(.caption).foregroundStyle(.tertiary)
-                Spacer()
-                Text("系统默认").font(.caption).foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    Text("PCM 输入增益")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .noWrap()
+                    Slider(value: $model.voiceGainDb, in: -6...18, step: 1)
+                        .frame(width: 120)
+                    Text(String(format: "%+.0f dB", model.voiceGainDb))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.accent(colorScheme))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Palette.accent(colorScheme).opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(minWidth: 54)
+                }
             }
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.badge))
-        .overlay(RoundedRectangle(cornerRadius: Radius.badge)
-            .stroke(Color(nsColor: .separatorColor), lineWidth: 1))
+        .padding(16)
+        .cardBackground(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
     }
 
-    private var triggerKeyBinding: Binding<String> {
-        Binding(get: { model.voiceRule(for: selectedProfile).keyName }, set: { value in
-            model.updateVoiceRule(for: selectedProfile) { $0.keyName = value }
-        })
-    }
-
-    private var triggerModeBinding: Binding<String> {
-        Binding(get: { model.voiceRule(for: selectedProfile).mode }, set: { value in
-            model.updateVoiceRule(for: selectedProfile) { $0.mode = value }
-        })
-    }
-
-    private var imeModeBinding: Binding<String> {
-        Binding(get: {
-            model.voiceRule(for: selectedProfile).imeBundlePrefix == nil ? "standalone" : "doubao"
-        }, set: { value in
-            model.updateVoiceRule(for: selectedProfile) {
-                $0.imeBundlePrefix = value == "standalone" ? nil : "com.bytedance.inputmethod"
+    private func signalNodeSource(title: String) -> some View {
+        let subtitle: String
+        switch model.voiceMode {
+        case .remoteMic: subtitle = "ATVV 16kHz ADPCM"
+        case .macMic:    subtitle = "直接收音 · 跳过虚拟声卡"
+        case .off:       subtitle = "语音键已释放给普通映射"
+        }
+        return HStack(spacing: 10) {
+            if model.voiceMode == .macMic {
+                medallion(symbol: "mic.fill", colors: [Color.blue, Color.blue.opacity(0.72)], size: 30)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.secondary.opacity(0.10))
+                    RemoteArtwork2DView(model: model.displayRemoteModel,
+                                        selected: .constant(.voice),
+                                        flashing: nil,
+                                        emphasized: [],
+                                        interactive: false,
+                                        connected: model.connected)
+                        .frame(width: 16, height: 34)
+                }
+                .frame(width: 30, height: 38)
             }
-        })
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func signalNodeBlackHole(subtitle: String, ready: Bool, active: Bool) -> some View {
+        HStack(spacing: 10) {
+            medallion(symbol: "waveform",
+                      colors: ready ? [Color.green, Color.green.opacity(0.75)] : [Color.orange, Color.orange.opacity(0.75)],
+                      size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("BlackHole 2ch")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity(active ? 1.0 : 0.55)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func signalNodeVoiceTool(title: String, subtitle: String) -> some View {
+        HStack(spacing: 10) {
+            VoiceBrandLogoView(toolID: activeToolID, size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity(model.voiceMode == .off ? 0.5 : 1.0)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func signalArrow(active: Bool) -> some View {
+        Image(systemName: "arrow.right")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(active ? Palette.accent(colorScheme) : Color.secondary.opacity(0.35))
+            .accessibilityHidden(true)
+    }
+
+    private func medallion(symbol: String, colors: [Color], size: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.48, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: 区块 2：满宽两行式内置 BlackHole 2ch 虚拟声卡卡
+
+    private var blackHoleManagementCard: some View {
+        let status = model.blackHoleStatus
+        let ready = status.isReady
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // 第 1 行：标题 + 状态/技术徽标 + 只读上游版本检查
+            HStack(spacing: 8) {
+                medallion(symbol: "waveform",
+                          colors: ready ? [Color.green, Color.green.opacity(0.75)] : [Color.orange, Color.orange.opacity(0.75)],
+                          size: 26)
+                Text("内置 BlackHole 2ch 虚拟声卡")
+                    .font(.system(size: 14, weight: .semibold))
+                    .noWrap()
+                statusBadge(blackHoleBadgeText(for: status), tint: ready ? .green : .orange)
+                neutralTag(CoreAudioDevices.blackHole2chUID)
+                neutralTag("Apple Developer ID 原签校验")
+                Spacer(minLength: 8)
+                upstreamCheckControl
+            }
+
+            // 第 2 行：安全隔离说明 + 一键部署/校验按钮
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ready
+                         ? "精确绑定 BlackHole2ch_UID（与 16ch 互不干扰）；关闭语音或切换 Mac 麦克风时立即切断转发，绝不回退扬声器外放。"
+                         : "调用随包内置且经官方签名校验的 v\(status.bundledVersion) 安装包，单次管理员授权完成安装、coreaudiod 重载与 UID 校验。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let msg = model.blackHoleActionMessage, !msg.isEmpty {
+                        Text(msg)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ready ? .green : .orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if model.blackHoleBusy {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("正在校验并处理…").font(.caption).foregroundStyle(.secondary).noWrap()
+                    }
+                } else if ready {
+                    Button {
+                        model.refreshBlackHoleStatus()
+                        model.blackHoleActionMessage = "驱动与 \(CoreAudioDevices.blackHole2chUID) 双向校验正常"
+                    } label: {
+                        Label("重新校验驱动状态", systemImage: "arrow.counterclockwise")
+                    }
+                    .controlSize(.small)
+                    .noWrap()
+                } else {
+                    Button(Self.blackHoleActionTitle(for: status)) {
+                        triggerPrimaryBlackHoleAction()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .noWrap()
+                }
+            }
+        }
+        .padding(16)
+        .cardBackground(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
     }
 
     @ViewBuilder
-    /// 原型 radio(on,t,sub)：.row（gap 10、padding 9×12）+ 前置 .rdo 单选圈 + 标题/说明。
-    private func modeRow(_ mode: VoiceMode, title: String, subtitle: String) -> some View {
-        let on = model.voiceMode == mode
+    private var upstreamCheckControl: some View {
+        switch model.blackHoleUpstream {
+        case .idle:
+            Button("检查上游更新") {
+                model.checkBlackHoleUpstream()
+            }
+            .controlSize(.small)
+            .noWrap()
+        case .checking:
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("检查中…").font(.caption).foregroundStyle(.secondary).noWrap()
+            }
+        case .upToDate(let bundled):
+            Button {
+                model.checkBlackHoleUpstream()
+            } label: {
+                statusBadge("上游已是最新 v\(bundled)", tint: .green)
+            }
+            .buttonStyle(.plain)
+            .help("点击重新检查 ExistentialAudio/BlackHole 最新 Release")
+        case .upstreamNewer(let latest, _, let url):
+            Button {
+                NSWorkspace.shared.open(url)
+            } label: {
+                statusBadge("上游已发 v\(latest) · 查看", tint: .orange)
+            }
+            .buttonStyle(.plain)
+            .help("上游已有新版，待 AgentController 下次发版评审内置更新；点击查看 GitHub Release")
+        case .failed(let reason):
+            Button("重试上游检查") {
+                model.checkBlackHoleUpstream()
+            }
+            .controlSize(.small)
+            .noWrap()
+            .help(reason)
+        }
+    }
+
+    private func blackHoleBadgeText(for status: BlackHoleStatus) -> String {
+        switch status {
+        case .ready(let installed, _):       return "已安装并加载 v\(installed)"
+        case .updateAvailable(_, let b):     return "可一键升级至内置 v\(b)"
+        case .needsReload(let installed, _): return "已装 v\(installed) · 需重载"
+        case .notInstalled:                  return "尚未安装驱动"
+        }
+    }
+
+    private func triggerPrimaryBlackHoleAction() {
+        switch model.blackHoleStatus {
+        case .needsReload:
+            model.reloadBlackHoleCoreAudio()
+        case .notInstalled, .updateAvailable:
+            model.installOrUpgradeBlackHole()
+        case .ready:
+            model.refreshBlackHoleStatus()
+        }
+    }
+
+    // MARK: 区块 3：满宽目标语音输入工具与触发快捷键
+
+    private var voiceToolStudioCard: some View {
+        let probeBadgeText: String = {
+            if activeRule.autoProbed == false { return "自定义录制热键" }
+            if let probe = activeProbe { return probe.badgeText }
+            return "默认热键"
+        }()
+        let probeTint: Color = {
+            if activeRule.autoProbed == false { return Palette.accent(colorScheme) }
+            switch activeProbe?.status {
+            case .probed:          return .green
+            case .systemDictation: return Palette.accent(colorScheme)
+            default:               return .orange
+            }
+        }()
+        let currentMinHold = activeRule.minHoldMs ?? activeDescriptor.defaultMinHoldMs
+
+        return VStack(alignment: .leading, spacing: 14) {
+            // 两行标题栈（严格符合 DESIGN.md 防窄窗孤字折行）
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("目标语音输入工具与触发快捷键")
+                        .font(.system(size: 14, weight: .semibold))
+                        .noWrap()
+                    statusBadge(probeBadgeText, tint: probeTint)
+                    Spacer(minLength: 0)
+                }
+                Text("支持自由切换输入法或独立桌面语音 Agent，启动时自动探测各输入法内已绑定的触发热键")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // 4 品牌工具卡片（2×2 满宽网格，宽窄窗零横滚）
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(VoiceToolRegistry.all, id: \.id) { desc in
+                    voiceToolCard(desc)
+                }
+            }
+
+            Divider()
+
+            // 热键操作条：苹果按键符号 + 重新探测 + 录制快捷键 + 触发方式 + 防短按阈值
+            HStack(alignment: .center, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text("当前触发按键")
+                        .font(.system(size: 12, weight: .medium))
+                        .noWrap()
+                    KeycapSymbolsView(
+                        shortcut: activeShortcut,
+                        probeSource: activeRule.autoProbed == false ? "手动录制覆盖" : activeProbe?.sourcePath,
+                        compact: false
+                    )
+                    Button {
+                        model.reprobeVoiceTools(applyAutoProbed: true)
+                    } label: {
+                        Label("重新探测", systemImage: "arrow.counterclockwise")
+                    }
+                    .controlSize(.small)
+                    .noWrap()
+                    .help("重新扫描本机输入法 plist / JSON 与系统听写配置")
+                    VoiceShortcutRecorderButton(currentShortcut: activeShortcut) { recorded in
+                        model.applyRecordedVoiceShortcut(recorded, for: "global")
+                    }
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    Text("触发方式")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .noWrap()
+                    Picker("", selection: globalTriggerModeBinding) {
+                        Text("按住说话 (推荐)").tag("hold")
+                        Text("单击开始 / 再击结束").tag("tap")
+                        Text("双击开始 / 单击结束").tag("double")
+                    }
+                    .labelsHidden()
+                    .frame(width: 150)
+                    neutralTag("防短按阈值 \(currentMinHold) ms")
+                }
+            }
+
+            // 动态两步对齐说明（随当前工具变化，彻底消除豆包硬编码）
+            let steps = activeDescriptor.alignmentSteps(probe: activeProbe)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("「\(activeDescriptor.name)」两步对齐说明（\(activeDescriptor.bundleSummary)）")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                ForEach(Array(steps.enumerated()), id: \.offset) { idx, line in
+                    Text("\(idx + 1). \(line)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.6))
+
+            // 折叠式按 App 独立语音规则覆写（保留既有 per-app 能力）
+            Divider()
+            PrototypeDisclosure(isExpanded: $showPerAppOverrides) {
+                perAppVoiceOverrideSection
+                    .padding(.top, 10)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("按 App 独立语音规则")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Text("为特定前台应用单独覆盖语音工具或触发快捷键")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(16)
+        .cardBackground(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
+    }
+
+    private func voiceToolCard(_ desc: VoiceToolDescriptor) -> some View {
+        let selected = activeToolID == desc.id
+        let probe = model.voiceProbe(for: desc.id)
+        let cardShortcut = selected ? activeShortcut : (probe?.shortcut ?? desc.defaultShortcut)
+        let accent = Palette.accent(colorScheme)
+
         return Button {
-            model.voiceMode = mode
+            model.selectVoiceTool(desc.id, for: "global")
         } label: {
             HStack(spacing: 10) {
-                RadioDot(on: on)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.body)
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                VoiceBrandLogoView(toolID: desc.id, size: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(desc.name)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if probe?.installed == true && desc.id != .custom {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                                .help("本机已检出此工具")
+                        }
+                    }
+                    Text(desc.shortTag)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                KeycapSymbolsView(
+                    shortcut: cardShortcut,
+                    probeSource: probe?.sourcePath,
+                    compact: true
+                )
             }
-            .padding(.horizontal, Spacing.rowH)
-            .padding(.vertical, Spacing.rowV)
-            .frame(minHeight: Spacing.rowMinHeight)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? accent.opacity(colorScheme == .dark ? 0.16 : 0.08)
+                                 : Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(selected ? accent : Color(nsColor: .separatorColor),
+                        lineWidth: selected ? 1.5 : 0.75))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private var perAppVoiceOverrideSection: some View {
+        let profileRule = model.voiceRule(for: selectedProfile)
+        let profileShortcut = model.voiceShortcut(for: selectedProfile)
+        let profileToolID = model.voiceToolID(for: selectedProfile)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Grid(alignment: .leading, horizontalSpacing: Spacing.intra, verticalSpacing: 10) {
+                GridRow {
+                    Text("适用 App").font(.callout).frame(width: 74, alignment: .leading)
+                    Picker("", selection: $selectedProfile) {
+                        ForEach(selectableProfiles, id: \.self) { profile in
+                            Text(profileDisplayName(profile)).tag(profile)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 220, alignment: .leading)
+                    Button { showAddApp = true } label: {
+                        Image(systemName: "plus")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("从运行中的 App 添加")
+                }
+                GridRow {
+                    Text("语音工具").font(.callout).frame(width: 74, alignment: .leading)
+                    Picker("", selection: Binding(
+                        get: { profileToolID },
+                        set: { model.selectVoiceTool($0, for: selectedProfile) }
+                    )) {
+                        ForEach(VoiceToolRegistry.all, id: \.id) { desc in
+                            Text(desc.name).tag(desc.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 220, alignment: .leading)
+                    Color.clear.frame(width: 16, height: 1)
+                }
+                GridRow {
+                    Text("触发按键").font(.callout).frame(width: 74, alignment: .leading)
+                    HStack(spacing: 8) {
+                        KeycapSymbolsView(shortcut: profileShortcut, compact: true)
+                        VoiceShortcutRecorderButton(currentShortcut: profileShortcut) { recorded in
+                            model.applyRecordedVoiceShortcut(recorded, for: selectedProfile)
+                        }
+                    }
+                    Color.clear.frame(width: 16, height: 1)
+                }
+                GridRow {
+                    Text("触发方式").font(.callout).frame(width: 74, alignment: .leading)
+                    Picker("", selection: Binding(
+                        get: { profileRule.mode },
+                        set: { val in model.updateVoiceRule(for: selectedProfile) { $0.mode = val } }
+                    )) {
+                        Text("按住说话").tag("hold")
+                        Text("单击开始 / 再击结束").tag("tap")
+                        Text("双击开始 / 单击结束").tag("double")
+                    }
+                    .labelsHidden()
+                    .frame(width: 220, alignment: .leading)
+                    Color.clear.frame(width: 16, height: 1)
+                }
+            }
+
+            if selectedProfile != "global" {
+                HStack {
+                    Text(model.hasCustomVoiceRule(for: selectedProfile)
+                         ? "此 App 使用独立语音规则" : "此 App 正在继承全局语音规则")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if model.hasCustomVoiceRule(for: selectedProfile) {
+                        Button("恢复继承全局") {
+                            model.resetVoiceRuleToGlobal(for: selectedProfile)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    private var globalTriggerModeBinding: Binding<String> {
+        Binding(
+            get: { activeRule.mode },
+            set: { val in model.updateVoiceRule(for: "global") { $0.mode = val } }
+        )
+    }
+
+    // MARK: 小徽标
+
+    private func statusBadge(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.13), in: Capsule())
+            .noWrap()
+    }
+
+    private func neutralTag(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .noWrap()
     }
 }
 
@@ -407,25 +732,25 @@ struct LevelMeterView: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 4) {
             ForEach(Array(bars.enumerated()), id: \.offset) { _, level in
-                let h = max(4, CGFloat(level) * 48)
+                let h = max(4, CGFloat(level) * 28)
                 Capsule()
                     .fill(color(for: level))
-                    .frame(width: 6, height: h)
+                    .frame(width: 5, height: h)
             }
-            Spacer()
             if active {
                 Label("录音中", systemImage: "mic.fill")
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
+                    .padding(.leading, 6)
             }
         }
-        .frame(height: 52, alignment: .bottom)
+        .frame(height: 30, alignment: .bottom)
         .animation(Motion.meter, value: bars)
     }
 
     private func color(for level: Float) -> Color {
-        if level > 0.5 { return .primary.opacity(0.85) }
+        if level > 0.5 { return Color.accentColor }
         if level > 0.15 { return .secondary }
-        return Color.secondary.opacity(0.35)
+        return Color.secondary.opacity(0.32)
     }
 }
