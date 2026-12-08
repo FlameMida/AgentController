@@ -46,20 +46,21 @@ enum VoiceTriggerRouting {
                         probes: [VoiceToolID: VoiceProbeResult] = [:]) -> VoiceTriggerConfig {
         let fallback = VoiceTriggerRule()
         let rule = bundleID.flatMap { rules?[$0] } ?? rules?["global"] ?? fallback
-        let toolID = VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
+        let toolID = rule.toolID.flatMap(VoiceToolID.init(rawValue:))
+            ?? VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
         let desc = VoiceToolRegistry.descriptor(for: toolID)
         let normalizedKey = rule.keyName.lowercased()
-        let key = VoiceShortcut.keySpecs[normalizedKey] == nil ? desc.defaultShortcut.keyName : normalizedKey
+        let key = VoiceShortcut.keySpecs[normalizedKey] == nil ? fallback.keyName : normalizedKey
+        let mods = VoiceShortcut.canonicalModifiers(rule.modifiers ?? [])
         let mode = VoiceTriggerConfig.Mode(rawValue: rule.mode) ?? .hold
-        let minHold = UInt64(max(100, desc.defaultMinHoldMs))
+        let minHold = UInt64(max(100, rule.minHoldMs ?? desc.defaultMinHoldMs))
         let probe = probes[toolID]
-        // Chatterfly 开启全局语音热键或独立常驻工具（叭哥说 / imeBundlePrefix==nil）免切 TIS
-        let skipIME = (rule.imeBundlePrefix == nil)
-            || (toolID == .chatterfly && probe?.globalVoiceEnabled == true)
+        // Chatterfly 开启全局语音热键时免切 TIS；imeBundlePrefix==nil 时 switchIMEIfNeeded 本身不切输入法。
+        let skipIME = (toolID == .chatterfly && probe?.globalVoiceEnabled == true)
         return VoiceTriggerConfig(
             toolID: toolID,
             keyName: key,
-            modifiers: [],
+            modifiers: mods,
             mode: mode,
             imeBundlePrefix: rule.imeBundlePrefix,
             minHoldMs: minHold,

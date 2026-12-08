@@ -306,6 +306,14 @@ final class AppModel: ObservableObject {
     /// inline「已保存」微提示（自增触发）
     @Published var savedTick = 0
 
+    // 语音工作台与 BlackHole 2ch 运行时状态
+    @Published var voiceProbes: [VoiceToolID: VoiceProbeResult] = [:]
+    @Published var voiceProbeMessage: String?
+    @Published var blackHoleStatus: BlackHoleStatus = .notInstalled(bundledVersion: BlackHoleManager.fallbackBundledVersion)
+    @Published var blackHoleUpstream: BlackHoleUpstreamStatus = .idle
+    @Published var blackHoleBusy = false
+    @Published var blackHoleActionMessage: String?
+
     // App 级偏好（UserDefaults）
     @Published var voiceMode: VoiceMode { didSet { prefsChanged() } }
     @Published var voiceGainDb: Double { didSet { prefsChanged() } }
@@ -364,6 +372,13 @@ final class AppModel: ObservableObject {
             if migrated.version != loaded.version { _ = ConfigStore.save(migrated, to: configURL) }
         } else {
             self.config = defaultConfig()
+        }
+
+        if services != nil {
+            self.blackHoleStatus = BlackHoleManager.inspect()
+            let initialProbes = VoiceHotkeyProber.probeAll()
+            self.voiceProbes = initialProbes
+            services?.updateVoiceProbes(initialProbes)
         }
 
         // 鼠标模式无回调 API，0.5s 轮询 isActive（低频，可接受）。
@@ -448,6 +463,151 @@ final class AppModel: ObservableObject {
         guard profile != "global" else { return }
         config.voiceProfiles?.removeValue(forKey: profile)
         saveConfig()
+    }
+
+    // MARK: 多语音工具探测与 BlackHole 2ch 管理
+
+    func voiceToolID(for profile: String = "global") -> VoiceToolID {
+        let rule = voiceRule(for: profile)
+        if let raw = rule.toolID, let id = VoiceToolID(rawValue: raw) {
+            return id
+        }
+        return VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
+    }
+
+    var activeVoiceToolID: VoiceToolID {
+        voiceToolID(for: "global")
+    }
+
+    var activeVoiceToolDescriptor: VoiceToolDescriptor {
+        VoiceToolRegistry.descriptor(for: activeVoiceToolID)
+    }
+
+    func voiceShortcut(for profile: String = "global") -> VoiceShortcut {
+        let rule = voiceRule(for: profile)
+        return VoiceShortcut(keyName: rule.keyName, modifiers: rule.modifiers ?? [])
+    }
+
+    func voiceProbe(for toolID: VoiceToolID) -> VoiceProbeResult? {
+        voiceProbes[toolID]
+    }
+
+    /// 切换指定场景的语音工具：写入工具 ID、输入法前缀、防短按阈值并自动填入探测热键。
+    func selectVoiceTool(_ toolID: VoiceToolID, for profile: String = "global") {
+        let desc = VoiceToolRegistry.descriptor(for: toolID)
+        let probed = voiceProbes[toolID]
+        let shortcut = probed?.shortcut ?? desc.defaultShortcut
+        let mode = probed?.mode ?? desc.defaultMode
+        updateVoiceRule(for: profile) { rule in
+            rule.toolID = toolID.rawValue
+            rule.keyName = shortcut.keyName
+            rule.modifiers = shortcut.modifiers.isEmpty ? nil : shortcut.modifiers
+            rule.mode = mode
+            rule.imeBundlePrefix = desc.defaultIMEBundlePrefix
+            rule.minHoldMs = desc.defaultMinHoldMs
+            rule.autoProbed = true
+        }
+    }
+
+    /// 写入用户手动录制的单键或组合快捷键，同时关闭 autoProbed 避免重探测覆盖。
+    func applyRecordedVoiceShortcut(_ shortcut: VoiceShortcut, for profile: String = "global") {
+        guard shortcut.isValid else { return }
+        updateVoiceRule(for: profile) { rule in
+            rule.keyName = shortcut.keyName
+            rule.modifiers = shortcut.modifiers.isEmpty ? nil : shortcut.modifiers
+            rule.autoProbed = false
+        }
+    }
+
+    /// 重新扫描本机所有语音工具配置文件；对未手动覆盖（autoProbed != false）的规则同步最新热键。
+    func reprobeVoiceTools(applyAutoProbed: Bool = true) {
+        let probes = VoiceHotkeyProber.probeAll()
+        voiceProbes = probes
+        services?.updateVoiceProbes(probes)
+        if applyAutoProbed {
+            var rules = config.voiceProfiles ?? ["global": defaultVoiceRule(probes: probes)]
+            var changed = false
+            for (profile, var rule) in rules where rule.autoProbed != false {
+                let id = rule.toolID.flatMap(VoiceToolID.init(rawValue:))
+                    ?? VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
+                if let probed = probes[id], probed.status != .defaultFallback {
+                    let nextMods = probed.shortcut.modifiers.isEmpty ? nil : probed.shortcut.modifiers
+                    if rule.keyName != probed.shortcut.keyName || rule.modifiers != nextMods || rule.mode != probed.mode {
+                        rule.keyName = probed.shortcut.keyName
+                        rule.modifiers = nextMods
+                        rule.mode = probed.mode
+                        rules[profile] = rule
+                        changed = true
+                    }
+                }
+            }
+            if changed {
+                config.voiceProfiles = rules
+                saveConfig()
+            }
+        }
+        let current = probes[activeVoiceToolID]
+        voiceProbeMessage = current?.badgeText ?? "探测完成"
+    }
+
+    func refreshBlackHoleStatus() {
+        blackHoleStatus = BlackHoleManager.inspect()
+    }
+
+    func installOrUpgradeBlackHole() {
+        guard !blackHoleBusy else { return }
+        blackHoleBusy = true
+        blackHoleActionMessage = "正在校验官方原签并提权安装…"
+        BlackHoleManager.installBundled { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.blackHoleBusy = false
+                self.refreshBlackHoleStatus()
+                switch result {
+                case .installed(let ver):
+                    self.blackHoleActionMessage = "已安装并加载 BlackHole 2ch v\(ver)（\(CoreAudioDevices.blackHole2chUID) 就绪）"
+                case .reloaded(let ver):
+                    self.blackHoleActionMessage = "已重载音频服务，BlackHole 2ch v\(ver) 就绪"
+                case .cancelled:
+                    self.blackHoleActionMessage = "已取消管理员授权，可随时重试"
+                case .verificationFailed(let reason):
+                    self.blackHoleActionMessage = "安全校验未通过：\(reason)"
+                case .failed(let reason):
+                    self.blackHoleActionMessage = reason
+                }
+            }
+        }
+    }
+
+    func reloadBlackHoleCoreAudio() {
+        guard !blackHoleBusy else { return }
+        blackHoleBusy = true
+        blackHoleActionMessage = "正在重载音频服务 (coreaudiod)…"
+        BlackHoleManager.reloadCoreAudio { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.blackHoleBusy = false
+                self.refreshBlackHoleStatus()
+                switch result {
+                case .installed(let ver), .reloaded(let ver):
+                    self.blackHoleActionMessage = "音频服务已重载，BlackHole 2ch v\(ver) 就绪"
+                case .cancelled:
+                    self.blackHoleActionMessage = "已取消管理员授权"
+                case .verificationFailed(let reason), .failed(let reason):
+                    self.blackHoleActionMessage = reason
+                }
+            }
+        }
+    }
+
+    func checkBlackHoleUpstream() {
+        if case .checking = blackHoleUpstream { return }
+        blackHoleUpstream = .checking
+        BlackHoleManager.checkUpstreamRelease { [weak self] status in
+            MainActor.assumeIsolated {
+                self?.blackHoleUpstream = status
+            }
+        }
     }
 
     /// App 场景某槽位「恢复继承」：移除该槽位的显式设置并落盘（触发「已保存」）。

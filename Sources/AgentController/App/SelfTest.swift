@@ -659,7 +659,9 @@ enum SelfTest {
             expect(migratedV3.profiles["com.mitchellh.ghostty"] == nil,
                    "v2→v3 不补回用户删除的 Profile")
             expect(migratedV3.version == MappingConfig.currentVersion
-                   && migratedV3.voiceProfiles?["global"] == VoiceTriggerRule(),
+                   && migratedV3.voiceProfiles?["global"]?.keyName == "right_option"
+                   && migratedV3.voiceProfiles?["global"]?.mode == "hold"
+                   && migratedV3.voiceProfiles?["global"]?.toolID != nil,
                    "v2→v3 补全全局语音触发规则")
 
             var voiceRules = migratedV3.voiceProfiles ?? [:]
@@ -1209,8 +1211,8 @@ enum SelfTest {
             ]
             let migrated = migrateConfigIfNeeded(v9)
             let g = migrated.profiles["global"] ?? [:]
-            let migratedOK = MappingConfig.currentVersion == 10
-                && migrated.version == 10
+            let migratedOK = MappingConfig.currentVersion >= 10
+                && migrated.version == MappingConfig.currentVersion
                 && g["inputSource"]?.tap == .openApp("com.apple.Safari")
                 && g["inputSource"]?.hold == .overlay("app_wheel")
                 && g["inputSource"]?.layers?["1"] == .system("app_expose")
@@ -1234,6 +1236,92 @@ enum SelfTest {
             expect(migratedOK && defaultOK,
                    "v9 至 v10 平滑迁移保留自定义绑定并补齐 Google 扩展键默认槽位",
                    "cur=\(MappingConfig.currentVersion) migV=\(migrated.version) inputTap=\(String(describing: g["inputSource"]?.tap)) yt=\(String(describing: g["youtube"]?.tap))")
+        }
+
+        // ===== Subproject #3 T05: 新装择优默认与 v10 -> v11 无损配置迁移 =====
+        do {
+            // 1) 新装仅安装 Chatterfly 时开箱自动选中
+            let cfProbe = VoiceProbeResult(
+                toolID: .chatterfly, installed: true, status: .probed, badgeText: "已自动探测热键",
+                shortcut: VoiceShortcut(keyName: "right_option"), mode: "hold",
+                globalVoiceEnabled: true, sourcePath: "~/UserPreferences.plist", detailText: ""
+            )
+            let dbMiss = VoiceProbeResult(
+                toolID: .doubao, installed: false, status: .defaultFallback, badgeText: "未安装 · 默认热键",
+                shortcut: VoiceShortcut(keyName: "right_option"), mode: "hold",
+                globalVoiceEnabled: false, sourcePath: nil, detailText: ""
+            )
+            let bgMiss = VoiceProbeResult(
+                toolID: .bageshuo, installed: false, status: .defaultFallback, badgeText: "未安装 · 默认热键",
+                shortcut: VoiceShortcut(keyName: "right_ctrl"), mode: "hold",
+                globalVoiceEnabled: true, sourcePath: nil, detailText: ""
+            )
+            let customDefault = VoiceProbeResult(
+                toolID: .custom, installed: true, status: .defaultFallback, badgeText: "系统默认 / 自定义",
+                shortcut: VoiceShortcut(keyName: "f13"), mode: "hold",
+                globalVoiceEnabled: true, sourcePath: nil, detailText: ""
+            )
+            let ruleOnlyCF = defaultVoiceRule(probes: [
+                .chatterfly: cfProbe, .doubao: dbMiss, .bageshuo: bgMiss, .custom: customDefault,
+            ])
+            let ruleNoneInstalled = defaultVoiceRule(probes: [
+                .chatterfly: VoiceProbeResult(toolID: .chatterfly, installed: false, status: .defaultFallback, badgeText: "未安装", shortcut: VoiceShortcut(keyName: "right_option"), mode: "hold", globalVoiceEnabled: false, sourcePath: nil, detailText: ""),
+                .doubao: dbMiss, .bageshuo: bgMiss, .custom: customDefault,
+            ])
+            expect(ruleOnlyCF.toolID == "chatterfly"
+                   && ruleOnlyCF.keyName == "right_option"
+                   && ruleOnlyCF.minHoldMs == 300
+                   && ruleOnlyCF.autoProbed == true
+                   && ruleOnlyCF.imeBundlePrefix == "com.tencent.inputmethod.chatterfly"
+                   && ruleNoneInstalled.toolID == "custom"
+                   && ruleNoneInstalled.keyName == "f13"
+                   && ruleNoneInstalled.imeBundlePrefix == nil,
+                   "新装仅安装 Chatterfly 时开箱自动选中",
+                   "cf=\(ruleOnlyCF) none=\(ruleNoneInstalled)")
+
+            // 2) v10 豆包与自定义独立 App 配置无损升至 v11
+            let legacyV10JSON = """
+            {
+              "version": 10,
+              "settings": { "holdMs": 350, "doubleMs": 250 },
+              "profiles": { "global": {} },
+              "voiceProfiles": {
+                "global": {
+                  "keyName": "f13",
+                  "mode": "tap",
+                  "imeBundlePrefix": "com.bytedance.inputmethod"
+                },
+                "com.example.standalone": {
+                  "keyName": "left_ctrl",
+                  "mode": "hold"
+                },
+                "com.example.cf": {
+                  "keyName": "right_option",
+                  "mode": "hold",
+                  "imeBundlePrefix": "com.tencent.inputmethod.chatterfly"
+                }
+              }
+            }
+            """
+            let decodedV10 = try? JSONDecoder().decode(MappingConfig.self, from: Data(legacyV10JSON.utf8))
+            let migratedV11 = decodedV10.map { migrateConfigIfNeeded($0) }
+            let gRule = migratedV11?.voiceProfiles?["global"]
+            let sRule = migratedV11?.voiceProfiles?["com.example.standalone"]
+            let cRule = migratedV11?.voiceProfiles?["com.example.cf"]
+            expect(MappingConfig.currentVersion == 11
+                   && migratedV11?.version == 11
+                   && gRule?.toolID == "doubao"
+                   && gRule?.keyName == "f13"
+                   && gRule?.mode == "tap"
+                   && gRule?.imeBundlePrefix == "com.bytedance.inputmethod"
+                   && sRule?.toolID == "custom"
+                   && sRule?.keyName == "left_ctrl"
+                   && sRule?.mode == "hold"
+                   && sRule?.imeBundlePrefix == nil
+                   && cRule?.toolID == "chatterfly"
+                   && cRule?.keyName == "right_option",
+                   "v10 豆包与自定义独立 App 配置无损升至 v11",
+                   "v=\(String(describing: migratedV11?.version)) g=\(String(describing: gRule)) s=\(String(describing: sRule)) c=\(String(describing: cRule))")
         }
     }
 

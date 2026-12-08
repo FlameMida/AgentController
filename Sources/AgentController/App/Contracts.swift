@@ -232,15 +232,39 @@ struct KeyBinding: Codable, Equatable {
 
 /// 遥控器开始传音频时，要向当前 App 发送的语音工具快捷键。
 /// App 未单独配置时继承 `voiceProfiles["global"]`。
-struct VoiceTriggerRule: Codable, Equatable {
+struct VoiceTriggerRule: Codable, Equatable, Sendable {
+    /// 目标语音工具标识（"chatterfly" | "doubao" | "bageshuo" | "custom"）；nil 由 imeBundlePrefix 推断。
+    var toolID: String? = nil
     var keyName: String = "right_option"
+    /// 组合快捷键的修饰键列表（单修饰键或单功能键触发时为 nil 或空数组）。
+    var modifiers: [String]? = nil
     var mode: String = "hold"
-    /// nil 表示独立语音 App（不切输入法）；豆包输入法使用其 bundle id 前缀。
-    var imeBundlePrefix: String? = "com.bytedance.inputmethod"
+    /// nil 表示独立语音 App（不切输入法）；TIS 输入法使用其 bundle id 前缀。
+    var imeBundlePrefix: String? = nil
+    /// 防短按阈值（毫秒）；nil 时按 toolID 取注册表默认值。
+    var minHoldMs: Int? = nil
+    /// true 表示采用自动探测热键；用户手动录制快捷键后置 false，避免重探测覆盖。
+    var autoProbed: Bool? = nil
+
+    init(toolID: String? = nil,
+         keyName: String = "right_option",
+         modifiers: [String]? = nil,
+         mode: String = "hold",
+         imeBundlePrefix: String? = nil,
+         minHoldMs: Int? = nil,
+         autoProbed: Bool? = nil) {
+        self.toolID = toolID
+        self.keyName = keyName
+        self.modifiers = modifiers
+        self.mode = mode
+        self.imeBundlePrefix = imeBundlePrefix
+        self.minHoldMs = minHoldMs
+        self.autoProbed = autoProbed
+    }
 }
 
 struct MappingConfig: Codable {
-    static let currentVersion = 10  // v10 = Google 遥控器扩展键默认槽位补齐（仅填空位，不覆盖用户绑定）
+    static let currentVersion = 11  // v11 = 多语音工具解耦与 toolID 无损补齐（保留用户既有热键与前缀）
     struct Settings: Codable {
         var holdMs: Int = 350
         /// 双击判定窗口。默认配置存在双击绑定（如 Zoom 预设 TV 双击=摄像头），故必须 >0；

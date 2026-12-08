@@ -255,31 +255,31 @@
   - `defaultVoiceRule(probes: [VoiceToolID: VoiceProbeResult]) -> VoiceTriggerRule`
   - `AppModel` 新增状态与动作：`voiceProbes`, `blackHoleStatus`, `blackHoleUpstream`, `blackHoleBusy`, `blackHoleMessage`, `activeVoiceToolID(for:)`, `reprobeVoiceTools(applyAutoProbed:)`, `selectVoiceTool(_:for:)`, `applyRecordedVoiceShortcut(_:for:)`, `refreshBlackHoleStatus()`, `installOrUpgradeBlackHole()`, `reloadBlackHoleCoreAudio()`, `checkBlackHoleUpstream()`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`config` 套件）新增测试：
   1. 「新装仅安装 Chatterfly 时开箱自动选中」：构造仅 `.chatterfly` 已安装且探测到 `right_option` + `globalVoiceEnabled=true` 的探针字典，调用 `defaultVoiceRule(probes:)`，验证 `toolID == "chatterfly"`、`keyName == "right_option"`、`minHoldMs == 300`、`autoProbed == true`；再测全部未装返回 `toolID == "custom"`；
   2. 「v10 豆包与自定义独立 App 配置无损升至 v11」：解码不含新字段的旧 `v10` JSON（`global` 为 `f13`/`tap`/`com.bytedance.inputmethod`，某 App 覆写为 `left_ctrl`/`hold`/`nil`，另一覆写为 Chatterfly 前缀），执行 `migrateConfigIfNeeded`，验证 `version == 11`，`global.toolID == "doubao"` 且原 `f13`/`tap`/前缀完好，独立 App 覆写 `toolID == "custom"` 且原 `left_ctrl`/`nil` 完好，Chatterfly 覆写 `toolID == "chatterfly"`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行 `./build.sh && .build/AgentController --self-test config`，确认目标断言明确输出 `FAIL [config]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 扩展 `Contracts.swift` 中 `VoiceTriggerRule` 与 `MappingConfig.currentVersion = 11`（旧 JSON 缺省新字段零错误解码）。
   2. 在 `AppServices.swift` 实现 `migrateConfigIfNeeded` `v10 -> v11` 与 `defaultVoiceRule(probes:)`，并在 `AppServices` 启动期传入实时探测到的 Chatterfly `globalVoiceEnabled` 状态与增益初始值。
   3. 在 `AppModel.swift` 补齐语音工具探测、切换、快捷键录制落盘、BlackHole 状态检测/安装/重载/上游检查状态与方法（不阻塞主线程）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行 `./build.sh && .build/AgentController --self-test config && bash -n scripts/*.sh`，预期全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T05): 升级配置 v11 无损迁移、新装择优默认与 AppModel 语音/BlackHole 状态接线"`
 
-红转绿记录：[执行时填写]
+红转绿记录：新装择优默认 + v10 -> v11 无损迁移 | 本地 swiftc 红灯 `T05_RED_FAILED=2` (`actual=10`) | 见本次 T05 提交（4 项 `ok [config]` 含旧迁移回归，`T05_GREEN_FAILED=0`）
 
 ---
 
@@ -391,7 +391,7 @@
 ## 执行记录
 
 - **工作区与分支**：`/Users/maverick/mi_remote_control/.worktrees/plan-2026-12-08-02-voice-tools-and-blackhole` · 分支 `plan/2026-12-08-02-voice-tools-and-blackhole`（基线 `2de7dc7`）
-- **偏差记录**：T02 依获批 spec 更新了 `SelfTest.swift` 旧 `sessionPlan` 断言（旧断言允许 `macMic` 转发音频，已被 V1 严禁外放契约取代）。本地 CLT 缺 `SwiftUIMacros` 插件无法整编 UI，纯非 UI 模块用本地 `swiftc` 跑红绿单测，整仓与 UI 统一经 `xcode-27` CI 验证。
+- **偏差记录**：T02 依获批 spec 更新了 `SelfTest.swift` 旧 `sessionPlan` 断言（旧断言允许 `macMic` 转发音频，已被 V1 严禁外放契约取代）。T05 依获批 spec 将 `SelfTest.swift` 中旧 `v2->v3` 精确相等与 `currentVersion == 10` 断言更新为适配 `v11`（`toolID` 非空且 `currentVersion >= 10`）。本地 CLT 缺 `SwiftUIMacros` 插件无法整编 UI，纯非 UI 模块用本地 `swiftc` 跑红绿单测，整仓与 UI 统一经 `xcode-27` CI 验证。
 - **任务外发现**：[无]
 - **还原自查记录**：[T06/T07 完成后填写]
 - **审查与对账**：[收尾时填写]

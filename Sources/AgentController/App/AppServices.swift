@@ -271,6 +271,20 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
         cfg.profiles["global"] = g
         cfg.version = 10
     }
+    if cfg.version < 11 {
+        // v11：多语音工具解耦——按既有 imeBundlePrefix 无损推断并补齐 toolID，
+        // 绝不覆写用户已有的 keyName / modifiers / mode / imeBundlePrefix。
+        var rules = cfg.voiceProfiles ?? ["global": VoiceTriggerRule()]
+        if rules["global"] == nil { rules["global"] = VoiceTriggerRule() }
+        for (profileName, var rule) in rules {
+            if rule.toolID == nil {
+                rule.toolID = VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix).rawValue
+            }
+            rules[profileName] = rule
+        }
+        cfg.voiceProfiles = rules
+        cfg.version = 11
+    }
     return cfg
 }
 
@@ -351,7 +365,25 @@ func migrateToMentalModelV2(_ cfg: inout MappingConfig) {
     }
 }
 
-func defaultConfig() -> MappingConfig {
+/// 根据本机实测语音工具探测结果生成全新安装的全局默认语音规则（择优：Chatterfly > 豆包 > 叭哥说 > 自定义）。
+func defaultVoiceRule(probes: [VoiceToolID: VoiceProbeResult]) -> VoiceTriggerRule {
+    let toolID = VoiceHotkeyProber.recommendedDefaultTool(from: probes)
+    let desc = VoiceToolRegistry.descriptor(for: toolID)
+    let probed = probes[toolID]
+    let shortcut = probed?.shortcut ?? desc.defaultShortcut
+    let mode = probed?.mode ?? desc.defaultMode
+    return VoiceTriggerRule(
+        toolID: toolID.rawValue,
+        keyName: shortcut.keyName,
+        modifiers: shortcut.modifiers.isEmpty ? nil : shortcut.modifiers,
+        mode: mode,
+        imeBundlePrefix: desc.defaultIMEBundlePrefix,
+        minHoldMs: desc.defaultMinHoldMs,
+        autoProbed: true
+    )
+}
+
+func defaultConfig(voiceProbes: [VoiceToolID: VoiceProbeResult]? = nil) -> MappingConfig {
     // 默认配置 = 按键心智模型 v2（DESIGN §3.1b，2026-07-19 定稿）：
     //   内容操作：方向/OK/返回原生直通（引擎保护）。
     //   同级切换：音量± = 系统音量（跟键帽一致）；控制模式内 = 切 Agent/标签。
@@ -361,7 +393,8 @@ func defaultConfig() -> MappingConfig {
     //   零同按组合：单手拇指操作，「按住 A 再按 B」（OK+方向手势、OK 长按瞬时层）
     //   不进默认配置；引擎能力保留，供高级用户自配。层1 数据保留但默认无入口。
     var cfg = MappingConfig()
-    cfg.voiceProfiles = ["global": VoiceTriggerRule()]
+    let probes = voiceProbes ?? VoiceHotkeyProber.probeAll()
+    cfg.voiceProfiles = ["global": defaultVoiceRule(probes: probes)]
     cfg.profiles["global"] = [
         "up":      KeyBinding(tap: .keyStroke(key: "up_arrow", mods: []),
                               layers: ["1": .system("volume_up")]),
@@ -937,11 +970,12 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate {
     }
 }
 
-/// 主线程写配置/前台 App，蓝牙队列读；用锁隔离跨线程状态。
+/// 主线程写配置/前台 App/本机探测结果，蓝牙队列读；用锁隔离跨线程状态。
 private final class VoiceRuleStore: @unchecked Sendable {
     private let lock = NSLock()
     private var rules: [String: VoiceTriggerRule]?
     private var bundleID: String?
+    private var probes: [VoiceToolID: VoiceProbeResult] = [:]
 
     func update(config: MappingConfig) {
         lock.lock(); rules = config.voiceProfiles; lock.unlock()
@@ -951,12 +985,17 @@ private final class VoiceRuleStore: @unchecked Sendable {
         lock.lock(); self.bundleID = bundleID; lock.unlock()
     }
 
+    func update(probes: [VoiceToolID: VoiceProbeResult]) {
+        lock.lock(); self.probes = probes; lock.unlock()
+    }
+
     func resolve() -> VoiceTriggerConfig {
         lock.lock()
         let snapshotRules = rules
         let snapshotBundle = bundleID
+        let snapshotProbes = probes
         lock.unlock()
-        return VoiceTriggerRouting.resolve(snapshotRules, bundleID: snapshotBundle)
+        return VoiceTriggerRouting.resolve(snapshotRules, bundleID: snapshotBundle, probes: snapshotProbes)
     }
 }
 
@@ -1061,11 +1100,18 @@ final class AppServices {
     /// cliIME 双层 Optional：nil=CLI 未给；.some(nil)=--ime none（不切输入法）；.some(v)=指定前缀。
     static func startupVoiceTriggerConfig(globalRule: VoiceTriggerRule?,
                                           cliKey: String?, cliMode: String?,
-                                          cliIME: String??) -> VoiceTriggerConfig {
-        var cfg = VoiceTriggerRouting.resolve(globalRule.map { ["global": $0] }, bundleID: nil)
-        if let cliKey, VoiceTriggerConfig.keyTable[cliKey] != nil { cfg.keyName = cliKey }
+                                          cliIME: String??,
+                                          probes: [VoiceToolID: VoiceProbeResult] = [:]) -> VoiceTriggerConfig {
+        var cfg = VoiceTriggerRouting.resolve(globalRule.map { ["global": $0] }, bundleID: nil, probes: probes)
+        if let cliKey, VoiceShortcut.keySpecs[cliKey.lowercased()] != nil {
+            cfg.keyName = cliKey.lowercased()
+            cfg.modifiers = []
+        }
         if let cliMode, let mode = VoiceTriggerConfig.Mode(rawValue: cliMode) { cfg.mode = mode }
-        if let cliIME { cfg.imeBundlePrefix = cliIME }
+        if let cliIME {
+            cfg.imeBundlePrefix = cliIME
+            if cliIME == nil { cfg.skipIMESwitch = false }
+        }
         return cfg
     }
 
@@ -1129,6 +1175,7 @@ final class AppServices {
         if options.keys {
             let config = loadOrCreateConfig(at: options.configPath)
             voiceRuleStore.update(config: config)
+            voiceRuleStore.update(probes: VoiceHotkeyProber.probeAll())
             let km = KeyMapperApp(config: config, verbose: options.verbose)
             voiceRuleStore.update(bundleID: km.lastExternalApplication?.bundleIdentifier)
             km.onActiveApplication = { [weak voiceRuleStore] bundleID in
@@ -1307,6 +1354,11 @@ final class AppServices {
         } else if let displayOnly = result.displayOnly {
             onDISDisplayModel?(displayOnly)
         }
+    }
+
+    /// 同步本机语音热键探测结果至运行时路由（例如 Chatterfly 全局热键状态实时生效）。
+    func updateVoiceProbes(_ probes: [VoiceToolID: VoiceProbeResult]) {
+        voiceRuleStore.update(probes: probes)
     }
 
     /// 热加载映射配置（UI 写回 config.json 后调用）。
