@@ -70,6 +70,10 @@ fi
 cp -R Resources/RemoteModels "$APP/Contents/Resources/RemoteModels"
 cp -R Resources/RemoteArtwork "$APP/Contents/Resources/RemoteArtwork"
 
+# 开源协议与上游归属声明（随分发包附带，满足 GPL-3.0 与上游 MIT 保留条款）
+cp LICENSE "$APP/Contents/Resources/LICENSE"
+cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/THIRD_PARTY_LICENSES.md"
+
 # ---- 3.5 清理 AppleDouble 与 Finder 旁车文件 ----
 find "$APP" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
 

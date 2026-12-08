@@ -19,4 +19,6 @@
 
 ## 开源许可
 
-[MIT](LICENSE)
+[GNU General Public License v3.0 (GPL-3.0)](LICENSE)
+
+上游与第三方开源声明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

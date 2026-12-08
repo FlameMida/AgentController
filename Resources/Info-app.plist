@@ -26,5 +26,7 @@
     <string>连接蓝牙遥控器并接收语音数据。</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 AgentController contributors. Licensed under GPL-3.0.</string>
 </dict>
 </plist>
