@@ -39,16 +39,20 @@ jobs:
           git add Resources/AudioDrivers/blackhole.json Resources/AudioDrivers/BlackHole2ch.pkg
           git commit -m "chore(audio): 升级内置 BlackHole 2ch 原签安装包至 v${NEW_VER}"
           git push --force origin "$BRANCH"
+          BODY_FILE="$(mktemp)"
+          printf '%s\n' \
+            "自动检测到上游 [ExistentialAudio/BlackHole](https://github.com/ExistentialAudio/BlackHole/releases/tag/v${NEW_VER}) 新发版。" \
+            "" \
+            "- **版本**：\`v${NEW_VER}\`" \
+            "- **SHA-256**：\`${NEW_SHA}\`" \
+            "- **签名校验**：已通过 \`pkgutil --check-signature\`（\`Developer ID Installer: Existential Audio Inc. (Q5C99V536K)\` 与 Apple Notarization）" \
+            "" \
+            "请维护者在下次发版时决定是否合入此 PR。" > "$BODY_FILE"
           if ! gh pr list --head "$BRANCH" --state open --json number -q '.[0].number' | grep -q .; then
             gh pr create \
               --base main \
               --head "$BRANCH" \
               --title "chore(audio): 升级内置 BlackHole 2ch 至 v${NEW_VER}" \
-              --body "自动检测到上游 [ExistentialAudio/BlackHole](https://github.com/ExistentialAudio/BlackHole/releases/tag/v${NEW_VER}) 新发版。
-
-- **版本**：\`v${NEW_VER}\`
-- **SHA-256**：\`${NEW_SHA}\`
-- **签名校验**：已通过 \`pkgutil --check-signature\`（\`Developer ID Installer: Existential Audio Inc. (Q5C99V536K)\` 与 Apple Notarization）
-
-请维护者在下次发版时决定是否合入此 PR。"
+              --body-file "$BODY_FILE"
           fi
+          rm -f "$BODY_FILE"
