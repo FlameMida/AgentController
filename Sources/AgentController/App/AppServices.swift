@@ -423,44 +423,102 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
     private let decoder = ADPCMDecoder()
     private let post: PCMPostprocessor
     private let sink: PCMSink
+    private weak var audioBridge: AudioBridge?
     private let verbose: Bool
 
     /// 配置位：GUI 主线程写、ATVV 队列读——锁保护（Bool 竞态读写是未定义行为，
     /// 且会话中途切换会导致 stop 侧清理判断错位，见下方会话锁存）。
     private let cfgLock = NSLock()
-    private var _switchInput: Bool
-    private var _doubao: Bool
+    private var _forwardAudio: Bool
+    private var _triggerVoiceTool: Bool
     private var _suspended = false
     /// 暂停遥控（引擎 onSuspendChanged 接线）：暂停期间新语音会话被忽略——
-    /// 不切麦克风、不触发豆包、不转发音频、不报「语音中」。
+    /// 不切麦克风、不触发语音工具、不转发音频、不报「语音中」。
     var suspended: Bool {
         get { cfgLock.lock(); defer { cfgLock.unlock() }; return _suspended }
         set { cfgLock.lock(); _suspended = newValue; cfgLock.unlock() }
     }
-    /// 本会话是否因暂停被忽略（ATVV 队列读写）。
+    /// 本会话是否因暂停或关闭模式被忽略（ATVV 队列读写）。
     private var sessionIgnored = false
 
-    /// 语音会话计划（纯函数，供 self-test）：暂停时什么都不做。
-    static func sessionPlan(switchInput: Bool, doubao: Bool, suspended: Bool)
+    /// 语音会话计划（纯函数，供 self-test）：
+    /// - suspended 或 off：全关；
+    /// - remoteMic (forwardAudio=true)：切默认输入到 BlackHole + 触发语音工具 + 转发 PCM；
+    /// - macMic (forwardAudio=false, triggerVoiceTool=true)：仅触发语音工具，严禁切麦或转发远程 PCM。
+    static func sessionPlan(forwardAudio: Bool, triggerVoiceTool: Bool, suspended: Bool)
         -> (switchMic: Bool, trigger: Bool, forwardAudio: Bool) {
-        suspended ? (false, false, false) : (switchInput, doubao, true)
+        if suspended { return (false, false, false) }
+        return (forwardAudio, triggerVoiceTool, forwardAudio)
     }
-    /// GUI 语音页可切换（模式 A=true / 模式 B=false）。
-    var switchInput: Bool {
-        get { cfgLock.lock(); defer { cfgLock.unlock() }; return _switchInput }
-        set { cfgLock.lock(); _switchInput = newValue; cfgLock.unlock() }
+
+    var forwardAudio: Bool {
+        get { cfgLock.lock(); defer { cfgLock.unlock() }; return _forwardAudio }
+        set { cfgLock.lock(); _forwardAudio = newValue; cfgLock.unlock() }
     }
-    /// 是否触发豆包（模式 off=false）。
-    var doubao: Bool {
-        get { cfgLock.lock(); defer { cfgLock.unlock() }; return _doubao }
-        set { cfgLock.lock(); _doubao = newValue; cfgLock.unlock() }
+
+    var triggerVoiceTool: Bool {
+        get { cfgLock.lock(); defer { cfgLock.unlock() }; return _triggerVoiceTool }
+        set { cfgLock.lock(); _triggerVoiceTool = newValue; cfgLock.unlock() }
+    }
+
+    /// 实时更新 PCM 输入增益（主线程安全调用，下一批解码帧即刻生效）。
+    func setGain(dB: Double) {
+        post.setGain(dB: dB)
+    }
+
+    /// 实时切换语音模式：切离遥控器麦克风时立即切断在途音频转发并还原默认输入，绝不滞留外放。
+    func applyVoiceMode(forwardAudio: Bool, triggerVoiceTool: Bool) {
+        let (cutForwarding, needMicRestore, cutTrigger): (Bool, Bool, Bool) = {
+            cfgLock.lock(); defer { cfgLock.unlock() }
+            _forwardAudio = forwardAudio
+            _triggerVoiceTool = triggerVoiceTool
+            var stoppedForward = false
+            var restoreMic = false
+            var stopTrigger = false
+            if !forwardAudio {
+                pendingMicSwitch = false
+                if sessionForwardAudio {
+                    sessionForwardAudio = false
+                    stoppedForward = true
+                }
+                if sessionSwitchedMic {
+                    sessionSwitchedMic = false
+                    restoreMic = true
+                }
+            }
+            if !triggerVoiceTool {
+                pendingTrigger = false
+                if sessionTrigger && triggered {
+                    sessionTrigger = false
+                    triggered = false
+                    stopTrigger = true
+                }
+            }
+            return (stoppedForward, restoreMic, stopTrigger)
+        }()
+
+        if cutForwarding {
+            audioBridge?.stopImmediately()
+            sink.streamStopped()
+            log("语音模式切离遥控器麦克风，已立即切断音频转发")
+        }
+        if needMicRestore {
+            restoreWork?.cancel()
+            restoreWork = nil
+            micRestoreHandler()
+            log("默认麦克风已立即还原")
+        }
+        if cutTrigger {
+            triggerEndHandler()
+        }
     }
 
     /// 会话锁存（cfgLock 保护）：一次语音会话实际执行过的操作。stop/结束只按锁存
     /// 状态对称清理——会话中把模式切到 off/macMic 不能跳过已做操作的回滚。
     private var sessionActive = false
+    private var sessionForwardAudio = false
     private var sessionSwitchedMic = false
-    private var sessionDoubao = false
+    private var sessionTrigger = false
 
     /// GUI 状态反馈钩子（ATVV 队列回调）。
     var onConnection: ((Bool, String?) -> Void)?
@@ -468,18 +526,39 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
     /// GUI 注入：在一次语音会话开始时，按最近的前台 App 解析快捷键。
     var resolveTriggerConfig: (() -> VoiceTriggerConfig)?
 
-    /// 语音会话期间默认麦克风的切换目标（前缀匹配；默认 BlackHole，配置可换）。
-    private let micDeviceName: String
+    /// 语音会话期间默认麦克风的切换目标（默认精确绑定 BlackHole2ch_UID）。
+    private let micDeviceName: String?
+    private let micEngageHandler: () -> Bool
+    private let micRestoreHandler: () -> Void
+    private let triggerBeginHandler: (VoiceTriggerConfig?) -> Void
+    private let triggerEndHandler: () -> Void
 
     init(outputName: String?, wavPath: String?, gainDB: Double, verbose: Bool,
-         switchInput: Bool, doubao: Bool, micDeviceName: String = "BlackHole",
-         extraSink: PCMSink? = nil) {
+         forwardAudio: Bool, triggerVoiceTool: Bool, micDeviceName: String? = nil,
+         extraSink: PCMSink? = nil,
+         primarySink: PCMSink? = nil,
+         micEngage: (() -> Bool)? = nil,
+         micRestore: (() -> Void)? = nil,
+         onTriggerBegin: ((VoiceTriggerConfig?) -> Void)? = nil,
+         onTriggerEnd: (() -> Void)? = nil) {
         self.post = PCMPostprocessor(gainDB: gainDB)
         self.verbose = verbose
-        self._switchInput = switchInput
-        self._doubao = doubao
+        self._forwardAudio = forwardAudio
+        self._triggerVoiceTool = triggerVoiceTool
         self.micDeviceName = micDeviceName
-        var sinks: [PCMSink] = [AudioBridge(deviceName: outputName)]
+        self.micEngageHandler = micEngage ?? { DefaultInput.engage(deviceName: micDeviceName) }
+        self.micRestoreHandler = micRestore ?? { DefaultInput.restore() }
+        self.triggerBeginHandler = onTriggerBegin ?? { VoiceTrigger.begin(config: $0) }
+        self.triggerEndHandler = onTriggerEnd ?? { VoiceTrigger.end() }
+
+        var sinks: [PCMSink] = []
+        if let primarySink {
+            sinks.append(primarySink)
+        } else {
+            let bridge = AudioBridge(target: AudioOutputTarget.forConfiguredName(outputName))
+            self.audioBridge = bridge
+            sinks.append(bridge)
+        }
         if let wavPath {
             sinks.append(WAVSink(url: URL(fileURLWithPath: wavPath)))
         }
@@ -503,10 +582,12 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
     }
 
     func atvvVoiceStarted() {
-        sessionIgnored = !Self.sessionPlan(switchInput: switchInput, doubao: doubao,
-                                           suspended: suspended).forwardAudio
+        let plan = Self.sessionPlan(forwardAudio: forwardAudio,
+                                    triggerVoiceTool: triggerVoiceTool,
+                                    suspended: suspended)
+        sessionIgnored = !plan.forwardAudio && !plan.trigger
         if sessionIgnored {
-            log("语音开始（遥控已暂停，忽略本次会话）")
+            log("语音开始（已暂停或关闭语音模式，忽略本次会话）")
             return
         }
         log("语音开始")
@@ -517,24 +598,22 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         restoreWork?.cancel()
         restoreWork = nil
         // 会话锁存：本会话按此刻的配置执行并记录实际做过的操作，
-        // 结束/stop 只按锁存值对称回滚（会话中途改配置不影响本会话清理）。
-        let (wantSwitch, wantDoubao): (Bool, Bool) = {
-            cfgLock.lock(); defer { cfgLock.unlock() }
-            sessionActive = true
-            sessionSwitchedMic = inheritedMicRestore   // 真正切换或继承未完成的还原才置位，见 atvvAudioFrame 的 pendingMicSwitch 分支
-            sessionDoubao = _doubao
-            return (_switchInput, _doubao)
-        }()
-        // 抖动幽灵会话（有 START/STOP 但零音频帧）不做任何有副作用的操作：
-        // 麦克风切换和豆包触发一样，等第一个真实音频帧到达再执行——否则遥控器
-        // BLE START/STOP 每次抖动都会拿系统默认输入设备开刀一次，Bluetooth 耳机
-        // 据此重新协商音频 profile，每次都炸出一下可闻的杂音。
-        pendingMicSwitch = wantSwitch
-        pendingTrigger = wantDoubao
-        cfgLock.lock(); triggered = false; cfgLock.unlock()
-        decoder.reset(predictor: 0, stepIndex: 0)
-        post.reset()
-        sink.streamStarted(sampleRate: 16000)
+        // 结束/stop 只按锁存值对称回滚。
+        cfgLock.lock()
+        sessionActive = true
+        sessionForwardAudio = plan.forwardAudio
+        sessionSwitchedMic = inheritedMicRestore
+        sessionTrigger = plan.trigger
+        pendingMicSwitch = plan.switchMic
+        pendingTrigger = plan.trigger
+        triggered = false
+        cfgLock.unlock()
+
+        if plan.forwardAudio {
+            decoder.reset(predictor: 0, stepIndex: 0)
+            post.reset()
+            sink.streamStarted(sampleRate: 16000)
+        }
     }
 
     private var restoreWork: DispatchWorkItem?
@@ -550,27 +629,32 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         }
         log("语音结束")
         onVoiceActive?(false)
-        pendingMicSwitch = false
-        pendingTrigger = false
-        let (didSwitch, didDoubao, didTrigger): (Bool, Bool, Bool) = {
+        let (didForward, didSwitch, didTriggerRole, didFireTrigger): (Bool, Bool, Bool, Bool) = {
             cfgLock.lock(); defer { cfgLock.unlock() }
-            let r = (sessionSwitchedMic, sessionDoubao, triggered)
+            pendingMicSwitch = false
+            pendingTrigger = false
+            let r = (sessionForwardAudio, sessionSwitchedMic, sessionTrigger, triggered)
             sessionActive = false
+            sessionForwardAudio = false
             sessionSwitchedMic = false
-            sessionDoubao = false
+            sessionTrigger = false
+            triggered = false
             return r
         }()
-        if didDoubao && didTrigger { VoiceTrigger.end() } // 只有真正触发过才停
+        if didTriggerRole && didFireTrigger { triggerEndHandler() }
         if didSwitch {
             // 延迟还原麦克风：给识别收尾留 1.2s，期间听到的是 BlackHole 静音而非环境音
+            let restoreFn = micRestoreHandler
             let work = DispatchWorkItem {
-                DefaultInput.restore()
+                restoreFn()
                 log("默认麦克风已还原")
             }
             restoreWork = work
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.2, execute: work)
         }
-        sink.streamStopped()
+        if didForward {
+            sink.streamStopped()
+        }
     }
 
     /// 服务停止兜底：语音会话仍在进行时按锁存状态强制收尾
@@ -580,49 +664,161 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         let hadPendingMicRestore = restoreWork != nil
         restoreWork?.cancel()
         restoreWork = nil
-        pendingMicSwitch = false
-        pendingTrigger = false
-        let (active, didSwitch): (Bool, Bool) = {
+        let (active, didForward, didSwitch): (Bool, Bool, Bool) = {
             cfgLock.lock(); defer { cfgLock.unlock() }
-            let r = (sessionActive, sessionSwitchedMic)
+            pendingMicSwitch = false
+            pendingTrigger = false
+            let r = (sessionActive, sessionForwardAudio, sessionSwitchedMic)
             sessionActive = false
+            sessionForwardAudio = false
             sessionSwitchedMic = false
-            sessionDoubao = false
+            sessionTrigger = false
+            triggered = false
             return r
         }()
         if active {
             log("服务停止：语音会话仍在进行，强制收尾")
             onVoiceActive?(false)
-            sink.streamStopped()
+            if didForward {
+                audioBridge?.stopImmediately()
+                sink.streamStopped()
+            }
         }
         // 即使 ATVV 已先发 VoiceStopped，普通 end 仍可能在等待最短按住/去抖；
         // 服务停止必须无条件取消延迟并同步补 keyUp/恢复输入法。
         VoiceTrigger.shutdown()
         if didSwitch || hadPendingMicRestore {
-            DefaultInput.restore()
+            micRestoreHandler()
         }
     }
 
     func atvvAudioFrame(_ frame: Data, sync: (predictor: Int16, stepIndex: Int)?) {
         if sessionIgnored { return }
-        if pendingMicSwitch {
+        let (doMic, doTrig, shouldForward): (Bool, Bool, Bool) = {
+            cfgLock.lock(); defer { cfgLock.unlock() }
+            let m = pendingMicSwitch
+            let t = pendingTrigger
             pendingMicSwitch = false
-            let engaged = DefaultInput.engage(deviceName: micDeviceName)
-            // 只置位不清零：engage 失败时保留从上一会话继承的还原责任。
-            if engaged { cfgLock.lock(); sessionSwitchedMic = true; cfgLock.unlock() }
-            log(engaged
-                ? "默认麦克风 → \(micDeviceName)"
-                : "切换默认麦克风失败（未找到 \(micDeviceName)*，未装虚拟声卡？语音出字不可用，按键功能不受影响）")
-        }
-        if pendingTrigger {
             pendingTrigger = false
-            cfgLock.lock(); triggered = true; cfgLock.unlock()
-            VoiceTrigger.begin(config: resolveTriggerConfig?())
+            if t { triggered = true }
+            return (m, t, sessionForwardAudio)
+        }()
+
+        if doMic {
+            let engaged = micEngageHandler()
+            if engaged {
+                cfgLock.lock()
+                sessionSwitchedMic = true
+                cfgLock.unlock()
+            }
+            let targetDesc = micDeviceName ?? CoreAudioDevices.blackHole2chUID
+            log(engaged
+                ? "默认麦克风 → \(targetDesc)"
+                : "切换默认麦克风失败（未找到 \(targetDesc)，未装虚拟声卡？语音出字不可用，按键功能不受影响）")
         }
+        if doTrig {
+            triggerBeginHandler(resolveTriggerConfig?())
+        }
+        guard shouldForward else { return }
         if let sync {
             decoder.reset(predictor: sync.predictor, stepIndex: sync.stepIndex)
         }
         sink.write(post.process(decoder.decode(frame)))
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        final class RecordingSink: PCMSink {
+            var starts = 0
+            var stops = 0
+            var writtenSamples: [[Int16]] = []
+            func streamStarted(sampleRate: Double) { starts += 1 }
+            func write(_ samples: [Int16]) { writtenSamples.append(samples) }
+            func streamStopped() { stops += 1 }
+        }
+
+        // 1) sessionPlan 四态验证
+        let pRemote = sessionPlan(forwardAudio: true, triggerVoiceTool: true, suspended: false)
+        let pMac = sessionPlan(forwardAudio: false, triggerVoiceTool: true, suspended: false)
+        let pOff = sessionPlan(forwardAudio: false, triggerVoiceTool: false, suspended: false)
+        let pSusp = sessionPlan(forwardAudio: true, triggerVoiceTool: true, suspended: true)
+        let planOK = pRemote == (true, true, true)
+            && pMac == (false, true, false)
+            && pOff == (false, false, false)
+            && pSusp == (false, false, false)
+
+        // 2) macMic 模式绝不启动 sink、不转发样本、不切默认麦克风，仅触发语音工具
+        let macSink = RecordingSink()
+        var macMicEngaged = 0
+        var macTrigBegins = 0
+        var macTrigEnds = 0
+        let macApp = VoiceBridgeApp(
+            outputName: nil, wavPath: nil, gainDB: 0, verbose: false,
+            forwardAudio: false, triggerVoiceTool: true,
+            primarySink: macSink,
+            micEngage: { macMicEngaged += 1; return true },
+            micRestore: {},
+            onTriggerBegin: { _ in macTrigBegins += 1 },
+            onTriggerEnd: { macTrigEnds += 1 }
+        )
+        let sampleFrame = Data([0x77, 0x77, 0x77, 0x77])
+        macApp.atvvVoiceStarted()
+        macApp.atvvAudioFrame(sampleFrame, sync: (predictor: 1000, stepIndex: 10))
+        macApp.atvvVoiceStopped()
+        let macModeOK = macSink.starts == 0 && macSink.writtenSamples.isEmpty && macSink.stops == 0
+            && macMicEngaged == 0 && macTrigBegins == 1 && macTrigEnds == 1
+
+        // 3) 会话中途从 remoteMic 切到 macMic 立即切断转发并还原默认输入，后续帧丢弃
+        let liveSink = RecordingSink()
+        var liveMicEngaged = 0
+        var liveMicRestored = 0
+        let liveApp = VoiceBridgeApp(
+            outputName: nil, wavPath: nil, gainDB: 0, verbose: false,
+            forwardAudio: true, triggerVoiceTool: true,
+            primarySink: liveSink,
+            micEngage: { liveMicEngaged += 1; return true },
+            micRestore: { liveMicRestored += 1 },
+            onTriggerBegin: { _ in },
+            onTriggerEnd: {}
+        )
+        liveApp.atvvVoiceStarted()
+        liveApp.atvvAudioFrame(sampleFrame, sync: (predictor: 1000, stepIndex: 10))
+        let writesBeforeCut = liveSink.writtenSamples.count
+        liveApp.applyVoiceMode(forwardAudio: false, triggerVoiceTool: true)
+        liveApp.atvvAudioFrame(sampleFrame, sync: nil)
+        liveApp.atvvVoiceStopped()
+        let midCutOK = liveSink.starts == 1
+            && writesBeforeCut == 1
+            && liveSink.writtenSamples.count == 1
+            && liveSink.stops == 1
+            && liveMicEngaged == 1
+            && liveMicRestored == 1
+
+        ctx.expect(planOK && macModeOK && midCutOK,
+                   "切至 Mac 麦克风或关闭模式立即切断转发",
+                   detail: "plan=\(planOK) mac=\(macModeOK) midCut=\(midCutOK) liveStops=\(liveSink.stops) writes=\(liveSink.writtenSamples.count)")
+
+        // 4) 实时增益热更新（0 dB -> +6 dB 峰值约放大 2x）
+        let gainSink = RecordingSink()
+        let gainApp = VoiceBridgeApp(
+            outputName: nil, wavPath: nil, gainDB: 0, verbose: false,
+            forwardAudio: true, triggerVoiceTool: false,
+            primarySink: gainSink,
+            micEngage: { true },
+            micRestore: {},
+            onTriggerBegin: { _ in },
+            onTriggerEnd: {}
+        )
+        gainApp.atvvVoiceStarted()
+        gainApp.atvvAudioFrame(Data([0x22, 0x22, 0x22, 0x22]), sync: (predictor: 2000, stepIndex: 5))
+        let peak0 = gainSink.writtenSamples.last?.map { abs(Int($0)) }.max() ?? 0
+        gainApp.setGain(dB: 6.0)
+        gainApp.atvvAudioFrame(Data([0x22, 0x22, 0x22, 0x22]), sync: (predictor: 2000, stepIndex: 5))
+        let peak6 = gainSink.writtenSamples.last?.map { abs(Int($0)) }.max() ?? 0
+        gainApp.atvvVoiceStopped()
+        let ratio = peak0 > 0 ? Double(peak6) / Double(peak0) : 0
+        ctx.expect(peak0 > 500 && ratio > 1.75 && ratio < 2.25,
+                   "语音输入增益实时热更新",
+                   detail: "peak0=\(peak0) peak6=\(peak6) ratio=\(String(format: "%.2f", ratio))")
     }
 }
 
@@ -831,8 +1027,8 @@ final class AppServices {
         var wavPath: String?
         var gainDB: Double = 0
         var verbose = false
-        var switchInput = true
-        var doubao = false
+        var forwardAudio = true
+        var voiceTrigger = false
         var keys = false
         /// GUI 开启；CLI 保留 --trigger-key/--trigger-mode/--ime 的全局覆盖行为。
         var perAppVoiceRouting = false
@@ -899,9 +1095,9 @@ final class AppServices {
                                   wavPath: options.wavPath,
                                   gainDB: options.gainDB,
                                   verbose: options.verbose,
-                                  switchInput: options.switchInput,
-                                  doubao: options.doubao,
-                                  micDeviceName: settings.voiceOutputDevice ?? "BlackHole",
+                                  forwardAudio: options.forwardAudio,
+                                  triggerVoiceTool: options.voiceTrigger,
+                                  micDeviceName: settings.voiceOutputDevice,
                                   extraSink: options.levelSink)
         bridge = ATVVBridge(delegate: voiceApp)
         bridge.micExtendEnabled = settings.micExtendKeepAlive ?? true

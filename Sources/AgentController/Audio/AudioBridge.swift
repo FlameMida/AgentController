@@ -4,89 +4,25 @@ import CoreAudio
 import AudioToolbox
 
 // 音频输出桥：把 ATVV 解码出的 16kHz Int16 单声道 PCM 实时播放到指定输出设备
-// （典型用法：播到 "BlackHole 2ch"，由豆包输入法把它当麦克风识别成文字）。
+// （默认精确绑定 BlackHole2ch_UID，目标设备缺失时拒绝启动，严禁回退至 Mac 扬声器外放）。
 
-// MARK: - CoreAudio 设备工具
+enum AudioBridgeError: Error, Equatable, LocalizedError {
+    case targetDeviceUnavailable(AudioOutputTarget)
+    case missingAudioUnit
+    case bindDeviceFailed(OSStatus)
+    case invalidSourceFormat
 
-private enum CoreAudioDevices {
-
-    /// 枚举系统里所有音频设备的 AudioObjectID。
-    static func allDeviceIDs() -> [AudioObjectID] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var dataSize: UInt32 = 0
-        var status = AudioObjectGetPropertyDataSize(
-            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize
-        )
-        guard status == noErr, dataSize > 0 else { return [] }
-
-        let count = Int(dataSize) / MemoryLayout<AudioObjectID>.size
-        var ids = [AudioObjectID](repeating: 0, count: count)
-        status = AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &ids
-        )
-        guard status == noErr else { return [] }
-        return ids
-    }
-
-    /// 该设备是否有输出流（>0 个输出通道）。
-    static func hasOutputStreams(_ deviceID: AudioObjectID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var dataSize: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &dataSize) == noErr,
-              dataSize > 0 else { return false }
-
-        let bufferList = UnsafeMutablePointer<AudioBufferList>.allocate(
-            capacity: Int(dataSize) / MemoryLayout<AudioBufferList>.stride + 1
-        )
-        defer { bufferList.deallocate() }
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &dataSize, bufferList) == noErr
-        else { return false }
-
-        let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
-        var channels: UInt32 = 0
-        for buffer in buffers { channels += buffer.mNumberChannels }
-        return channels > 0
-    }
-
-    /// 设备名（kAudioObjectPropertyName）。
-    static func name(of deviceID: AudioObjectID) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioObjectPropertyName,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var name: CFString? = nil
-        var dataSize = UInt32(MemoryLayout<CFString?>.size)
-        let status = withUnsafeMutablePointer(to: &name) { ptr -> OSStatus in
-            AudioObjectGetPropertyData(deviceID, &address, 0, nil, &dataSize, ptr)
+    var errorDescription: String? {
+        switch self {
+        case .targetDeviceUnavailable(let target):
+            return "目标音频输出设备不可用（\(target)），已阻止回退到系统扬声器"
+        case .missingAudioUnit:
+            return "outputNode 无可用 audioUnit"
+        case .bindDeviceFailed(let status):
+            return "绑定输出设备失败 (\(status))"
+        case .invalidSourceFormat:
+            return "无法创建 16kHz PCM 源格式"
         }
-        guard status == noErr, let cf = name else { return nil }
-        return cf as String
-    }
-
-    /// 所有带输出流的设备名。
-    static func outputDeviceNames() -> [String] {
-        allDeviceIDs()
-            .filter { hasOutputStreams($0) }
-            .compactMap { name(of: $0) }
-    }
-
-    /// 按名字前缀匹配第一个有输出流的设备。
-    static func findOutputDevice(namePrefix: String) -> AudioObjectID? {
-        for id in allDeviceIDs() where hasOutputStreams(id) {
-            if let n = name(of: id), n.hasPrefix(namePrefix) {
-                return id
-            }
-        }
-        return nil
     }
 }
 
@@ -163,7 +99,8 @@ private final class RingBuffer: @unchecked Sendable {
 /// 串起来（render 回调只碰 ring），因此标注 @unchecked Sendable —— 由 stateQueue 保证隔离。
 final class AudioBridge: PCMSink, @unchecked Sendable {
 
-    private let deviceName: String?
+    let target: AudioOutputTarget
+    private let deviceResolver: @Sendable (AudioOutputTarget) -> AudioObjectID?
     private let engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
     private let ring: RingBuffer
@@ -177,11 +114,40 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
     /// 每次状态迁移自增；停机的后台排空完成后据此判断期间是否又来了新的 start（来了则取消停机）。
     private var generation = 0
 
-    /// - Parameter deviceName: 目标输出设备名前缀（如 "BlackHole 2ch"）；nil = 系统默认输出。
-    init(deviceName: String?) {
-        self.deviceName = deviceName
-        // 几秒容量（按 16k 源速率算，实际以 float 存，容量给足）：4 秒
+    private let statusLock = NSLock()
+    private var _lastStartError: AudioBridgeError?
+    var lastStartError: AudioBridgeError? {
+        statusLock.lock()
+        defer { statusLock.unlock() }
+        return _lastStartError
+    }
+
+    init(target: AudioOutputTarget = .deviceUID(CoreAudioDevices.blackHole2chUID),
+         deviceResolver: @escaping @Sendable (AudioOutputTarget) -> AudioObjectID? = {
+             CoreAudioDevices.findOutputDevice(target: $0)
+         }) {
+        self.target = target
+        self.deviceResolver = deviceResolver
+        // 4 秒 16kHz 环形缓冲
         self.ring = RingBuffer(capacity: 16000 * 4)
+    }
+
+    /// 按配置字符串构造（nil / "BlackHole" / "BlackHole 2ch" 均规范化为精确 UID 绑定）。
+    convenience init(deviceName: String?) {
+        self.init(target: AudioOutputTarget.forConfiguredName(deviceName))
+    }
+
+    /// 解析目标设备 ID；非 `.systemDefault` 且目标缺失时明确失败，绝不回退默认扬声器。
+    func resolveTargetDeviceID() -> Result<AudioObjectID?, AudioBridgeError> {
+        switch target {
+        case .systemDefault:
+            return .success(nil)
+        case .deviceUID, .deviceNamePrefix:
+            if let deviceID = deviceResolver(target) {
+                return .success(deviceID)
+            }
+            return .failure(.targetDeviceUnavailable(target))
+        }
     }
 
     // MARK: PCMSink
@@ -193,15 +159,26 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
             guard !isRunning else { return }
             sourceSampleRate = sampleRate
             ring.clear()
-            // 若上一次 stop 的后台排空尚未真正停机，引擎仍在运行——直接复用，不重复 attach。
+            // 若上一次 stop 的后台排空尚未真正停机，引擎仍在运行——先确认目标设备仍在位再复用。
             if engine.isRunning, sourceNode != nil {
+                if case .failure(let err) = resolveTargetDeviceID() {
+                    setLastStartError(err)
+                    stopEngineLocked()
+                    NSLog("[AudioBridge] \(err.localizedDescription)")
+                    return
+                }
+                setLastStartError(nil)
                 isRunning = true
                 NSLog("[AudioBridge] 复用运行中的引擎（取消上一次停机）")
                 return
             }
             do {
                 try start()
+                setLastStartError(nil)
                 isRunning = true
+            } catch let err as AudioBridgeError {
+                setLastStartError(err)
+                NSLog("[AudioBridge] \(err.localizedDescription)")
             } catch {
                 NSLog("[AudioBridge] 启动失败: \(error)")
             }
@@ -209,7 +186,8 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
     }
 
     func write(_ samples: [Int16]) {
-        // Int16 → Float [-1, 1]
+        // 未成功启动目标虚拟声卡时直接丢弃样本，避免无意义积压缓冲。
+        guard !samples.isEmpty else { return }
         var floats = [Float](repeating: 0, count: samples.count)
         for i in 0..<samples.count {
             floats[i] = Float(samples[i]) / 32768.0
@@ -240,26 +218,53 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
                         NSLog("[AudioBridge] 停机被新的 start 取消")
                         return
                     }
-                    engine.stop()
-                    if let node = sourceNode {
-                        engine.detach(node)
-                        sourceNode = nil
-                    }
+                    stopEngineLocked()
                 }
             }
+        }
+    }
+
+    /// 模式切离遥控器麦克风时立即切断输出：不等排空、清空缓冲并同步停机。
+    func stopImmediately() {
+        stateQueue.sync {
+            generation += 1
+            isRunning = false
+            ring.clear()
+            stopEngineLocked()
+        }
+    }
+
+    /// 供自测同步等待 stateQueue 排空。
+    func flushStateForTesting() -> Bool {
+        stateQueue.sync { isRunning }
+    }
+
+    private func setLastStartError(_ err: AudioBridgeError?) {
+        statusLock.lock()
+        _lastStartError = err
+        statusLock.unlock()
+    }
+
+    private func stopEngineLocked() {
+        if engine.isRunning {
+            engine.stop()
+        }
+        if let node = sourceNode {
+            engine.detach(node)
+            sourceNode = nil
         }
     }
 
     // MARK: 引擎搭建
 
     private func start() throws {
-        // S10：先绑定目标输出设备，再读取输出格式——绑定会改变 outputNode 的当前设备，
-        // 其采样率随之变化，必须在绑定之后读取才拿到目标设备的真实采样率。
-        if let name = deviceName {
-            if let deviceID = CoreAudioDevices.findOutputDevice(namePrefix: name) {
+        // 严格隔离：先验证并绑定目标设备，目标缺失直接抛错中止，绝不回退默认扬声器。
+        switch resolveTargetDeviceID() {
+        case .failure(let err):
+            throw err
+        case .success(let maybeID):
+            if let deviceID = maybeID {
                 try bindOutputDevice(deviceID)
-            } else {
-                NSLog("[AudioBridge] 未找到输出设备 \"\(name)\"，回退系统默认输出")
             }
         }
 
@@ -268,22 +273,19 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
         let outputSampleRate = outputFormat.sampleRate > 0 ? outputFormat.sampleRate : 48000
 
         // 源节点声明为源采样率（16k）单声道 float；engine 自动把 16k→输出设备采样率做上采样。
-        // ponytail: 让 AVAudioEngine 内部转换器处理重采样，比手写线性插值简单可靠。
         guard let srcFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: sourceSampleRate,
             channels: 1,
             interleaved: false
         ) else {
-            throw NSError(domain: "AudioBridge", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "无法创建源格式"])
+            throw AudioBridgeError.invalidSourceFormat
         }
 
         let ringRef = ring
         let node = AVAudioSourceNode(format: srcFormat) { _, _, frameCount, audioBufferList in
             let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
             let n = Int(frameCount)
-            // 单声道非交错：只有一个 buffer
             if let mData = abl[0].mData {
                 let ptr = mData.assumingMemoryBound(to: Float.self)
                 ringRef.read(into: ptr, count: n)
@@ -293,7 +295,6 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
         self.sourceNode = node
         engine.attach(node)
 
-        // 连接到主混音器，用输出设备的采样率格式（engine 会在 source(16k)→mixer 之间自动转换）。
         let connectFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: outputSampleRate,
@@ -314,10 +315,8 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
 
     /// 把 engine.outputNode 底层的 AUHAL 绑定到指定 CoreAudio 设备。
     private func bindOutputDevice(_ deviceID: AudioObjectID) throws {
-        let audioUnit = engine.outputNode.audioUnit
-        guard let au = audioUnit else {
-            throw NSError(domain: "AudioBridge", code: -2,
-                          userInfo: [NSLocalizedDescriptionKey: "outputNode 无 audioUnit"])
+        guard let au = engine.outputNode.audioUnit else {
+            throw AudioBridgeError.missingAudioUnit
         }
         var dev = deviceID
         let status = AudioUnitSetProperty(
@@ -329,16 +328,39 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
             UInt32(MemoryLayout<AudioObjectID>.size)
         )
         guard status == noErr else {
-            throw NSError(domain: "AudioBridge", code: Int(status),
-                          userInfo: [NSLocalizedDescriptionKey: "绑定输出设备失败 (\(status))"])
+            throw AudioBridgeError.bindDeviceFailed(status)
         }
     }
 
-    // MARK: 静态枚举
+    // MARK: 静态枚举与自检
 
     /// 枚举所有输出设备名（给 CLI --list-audio-devices 用）。
     static func listOutputDevices() -> [String] {
         CoreAudioDevices.outputDeviceNames()
+    }
+
+    static func selfCheck(into ctx: TestContext) {
+        let missingTarget = AudioOutputTarget.deviceUID(CoreAudioDevices.blackHole2chUID)
+        let bridge = AudioBridge(target: missingTarget, deviceResolver: { _ in nil })
+        let resolved = bridge.resolveTargetDeviceID()
+        bridge.streamStarted(sampleRate: 16000)
+        bridge.write([1200, -1200, 3000])
+        let running = bridge.flushStateForTesting()
+        let startErr = bridge.lastStartError
+        bridge.stopImmediately()
+
+        let targetsOK = AudioOutputTarget.forConfiguredName(nil) == missingTarget
+            && AudioOutputTarget.forConfiguredName("BlackHole 2ch") == missingTarget
+            && AudioOutputTarget.forConfiguredName("BlackHole") == missingTarget
+            && AudioOutputTarget.forConfiguredName("") == .systemDefault
+            && AudioOutputTarget.forConfiguredName("VB-Cable") == .deviceNamePrefix("VB-Cable")
+
+        ctx.expect(resolved == .failure(.targetDeviceUnavailable(missingTarget))
+                   && !running
+                   && startErr == .targetDeviceUnavailable(missingTarget)
+                   && targetsOK,
+                   "BlackHole 未安装时启动语音流不外放",
+                   detail: "resolved=\(resolved) running=\(running) err=\(String(describing: startErr)) targetsOK=\(targetsOK)")
     }
 }
 

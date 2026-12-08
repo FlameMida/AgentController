@@ -471,6 +471,11 @@ enum SelfTest {
                    "打包门禁拦截缺失或篡改的 BlackHole .pkg（资源定位与校验）",
                    "manifest=\(String(describing: manifest?.version)) sha=\(actualSHA256 ?? "nil") logosOK=\(logosOK)")
         }
+
+        // ===== Subproject #3 T02: CoreAudio UID 精确绑定、严禁外放与实时增益 =====
+        CoreAudioDevices.selfCheck(into: ctx)
+        AudioBridge.selfCheck(into: ctx)
+        VoiceBridgeApp.selfCheck(into: ctx)
     }
 
     private static func runConfig(_ ctx: TestContext) {
@@ -2282,13 +2287,13 @@ enum SelfTest {
                    && !relayCodes.contains { TapEngine.swallowWhileSuspended(keycode: $0, suspended: false) }
                    && !realKeyboard.contains { TapEngine.swallowWhileSuspended(keycode: $0, suspended: true) },
                    "暂停遥控：全部遥控中转键（方向/OK/Home/菜单/TV/电源/音量）吞弃，真键盘放行，恢复后不吞")
-            let ignored = VoiceBridgeApp.sessionPlan(switchInput: true, doubao: true, suspended: true)
-            let live = VoiceBridgeApp.sessionPlan(switchInput: true, doubao: true, suspended: false)
-            let mac = VoiceBridgeApp.sessionPlan(switchInput: false, doubao: true, suspended: false)
+            let ignored = VoiceBridgeApp.sessionPlan(forwardAudio: true, triggerVoiceTool: true, suspended: true)
+            let live = VoiceBridgeApp.sessionPlan(forwardAudio: true, triggerVoiceTool: true, suspended: false)
+            let mac = VoiceBridgeApp.sessionPlan(forwardAudio: false, triggerVoiceTool: true, suspended: false)
             expect(!ignored.switchMic && !ignored.trigger && !ignored.forwardAudio
                    && live.switchMic && live.trigger && live.forwardAudio
-                   && !mac.switchMic && mac.trigger && mac.forwardAudio,
-                   "暂停遥控：语音键会话被忽略（不切麦克风、不触发豆包、不转发音频）")
+                   && !mac.switchMic && mac.trigger && !mac.forwardAudio,
+                   "暂停遥控与 Mac 麦克风隔离：暂停全关、Mac 麦克风仅触发不转发音频")
         }
 
         // ===== T03: 合成 CGEvent 进程自签与防自环拦截 =====

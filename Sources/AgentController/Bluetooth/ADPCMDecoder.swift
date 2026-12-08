@@ -82,8 +82,9 @@ struct FrameAccumulator {
     }
 }
 
-/// PCM 后处理：[1,2,1]/4 三点平滑（跨批次保留末两样本）+ 线性增益。
-final class PCMPostprocessor {
+/// PCM 后处理：[1,2,1]/4 三点平滑（跨批次保留末两样本）+ 线性增益（锁保护支持实时热调）。
+final class PCMPostprocessor: @unchecked Sendable {
+    private let gainLock = NSLock()
     private var gain: Double
     private var prev1: Int16?  // 上一样本 x[n-1]
     private var prev2: Int16?  // 上上样本 x[n-2]
@@ -94,7 +95,16 @@ final class PCMPostprocessor {
     }
 
     func setGain(dB: Double) {
-        self.gain = pow(10.0, dB / 20.0)
+        let next = pow(10.0, dB / 20.0)
+        gainLock.lock()
+        gain = next
+        gainLock.unlock()
+    }
+
+    private func currentGain() -> Double {
+        gainLock.lock()
+        defer { gainLock.unlock() }
+        return gain
     }
 
     /// 清空跨批平滑历史（新语音会话开始 / 同步帧重置时调用，避免用上段的尾样本污染新流）。
@@ -106,6 +116,7 @@ final class PCMPostprocessor {
     /// 处理一批样本。三点平滑窗口跨批次连续。
     func process(_ samples: [Int16]) -> [Int16] {
         guard !samples.isEmpty else { return [] }
+        let activeGain = currentGain()
         var out = [Int16]()
         out.reserveCapacity(samples.count)
         for i in 0..<samples.count {
@@ -119,7 +130,7 @@ final class PCMPostprocessor {
             } else {
                 smoothed = Int32(x2)
             }
-            let scaled = Double(smoothed) * gain
+            let scaled = Double(smoothed) * activeGain
             let clamped = min(max(scaled, -32768), 32767)
             out.append(Int16(clamped))
             prev2 = prev1

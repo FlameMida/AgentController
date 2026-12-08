@@ -1,12 +1,12 @@
 import Foundation
 import CoreAudio
 
-/// 语音会话期间把系统默认输入设备切到 BlackHole，结束后还原。
-/// 这样跟随系统默认麦克风的应用（豆包输入法等）无需任何手动设置。
+/// 语音会话期间把系统默认输入设备切到 BlackHole 2ch（精确匹配 BlackHole2ch_UID），结束后还原。
+/// 这样跟随系统默认麦克风的语音工具（Chatterfly、豆包输入法、网易叭哥说等）无需手动切麦。
 enum DefaultInput {
 
     private static var savedDevice: AudioDeviceID?
-    /// 正常会话在 ATVV 队列操作；退出时还可能与已开始执行的延迟恢复 work 交错。
+    /// 正常会话在 ATVV 队列操作；退出/模式切换时可能与延迟恢复 work 交错。
     /// 锁住 engage/restore 的完整读改写，保证重复恢复幂等且无静态变量数据竞争。
     private static let stateLock = NSLock()
 
@@ -31,42 +31,35 @@ enum DefaultInput {
                                           UInt32(MemoryLayout<AudioDeviceID>.size), &d) == noErr
     }
 
-    /// 按名字前缀找有输入流的设备
-    static func findInputDevice(named prefix: String) -> AudioDeviceID? {
-        var addr = address(kAudioHardwarePropertyDevices)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr else { return nil }
-        var devs = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &devs) == noErr else { return nil }
-
-        for dev in devs {
-            // 有输入流？
-            var streamAddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
-                                                        mScope: kAudioDevicePropertyScopeInput,
-                                                        mElement: kAudioObjectPropertyElementMain)
-            var streamSize: UInt32 = 0
-            guard AudioObjectGetPropertyDataSize(dev, &streamAddr, 0, nil, &streamSize) == noErr, streamSize > 0 else { continue }
-            // 名字匹配
-            var nameAddr = address(kAudioObjectPropertyName)
-            var name: Unmanaged<CFString>?
-            var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-            guard AudioObjectGetPropertyData(dev, &nameAddr, 0, nil, &nameSize, &name) == noErr,
-                  let cf = name?.takeRetainedValue() else { continue }
-            if (cf as String).hasPrefix(prefix) { return dev }
-        }
-        return nil
+    /// 按精确 UID（优先）或自定义前缀查找有输入流的设备。
+    static func findInputDevice(uid: String? = CoreAudioDevices.blackHole2chUID,
+                                fallbackNamePrefix: String? = nil) -> AudioDeviceID? {
+        CoreAudioDevices.findInputDevice(uid: uid, fallbackNamePrefix: fallbackNamePrefix)
     }
 
-    /// 语音开始：默认输入切到 deviceName，记住原设备。已切过则幂等。
-    static func engage(deviceName: String) -> Bool {
+    /// 语音开始：默认输入切到指定 UID/前缀设备，记住原设备。已切过则幂等。
+    static func engage(uid: String? = CoreAudioDevices.blackHole2chUID,
+                       fallbackNamePrefix: String? = nil) -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard let target = findInputDevice(named: deviceName) else { return false }
+        guard let target = findInputDevice(uid: uid, fallbackNamePrefix: fallbackNamePrefix) else { return false }
         let cur = currentDefault()
         if cur == target { return true }
         guard setDefault(target) else { return false }
         if savedDevice == nil { savedDevice = cur }
         return true
+    }
+
+    /// 兼容配置字符串入口：BlackHole / BlackHole 2ch 统一按精确 BlackHole2ch_UID 匹配。
+    static func engage(deviceName: String?) -> Bool {
+        switch AudioOutputTarget.forConfiguredName(deviceName) {
+        case .deviceUID(let uid):
+            return engage(uid: uid, fallbackNamePrefix: nil)
+        case .deviceNamePrefix(let prefix):
+            return engage(uid: nil, fallbackNamePrefix: prefix)
+        case .systemDefault:
+            return false
+        }
     }
 
     /// 语音结束：还原原默认输入。

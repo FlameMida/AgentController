@@ -85,10 +85,10 @@ while let argument = args.first {
         opts.verbose = true
     case "--no-input-switch":
         cliServiceMode = true
-        opts.switchInput = false
-    case "--doubao":
+        opts.forwardAudio = false
+    case "--voice-trigger", "--doubao":
         cliServiceMode = true
-        opts.doubao = true
+        opts.voiceTrigger = true
     case "--keys":
         cliServiceMode = true
         opts.keys = true
@@ -158,7 +158,7 @@ while let argument = args.first {
         print("AgentController --self-test [suite] 运行内置自检（可用套件: \(SelfTest.suiteNames.joined(separator: ", "))）")
         print("AgentController --ui-preview        GUI 但不启动引擎（开发验证）")
         print("AgentController [--list-audio-devices] [--output <name>] [--wav <path>] [--gain <dB>] [--verbose]")
-        print("                [--keys] [--config <path>] [--doubao] [--run-action '<action json>']")
+        print("                [--keys] [--config <path>] [--voice-trigger] [--run-action '<action json>']")
         print("                [--doctor] [--login-item on|off|status] [--claude-hooks install|uninstall|status]")
         exit(0)
     default:

@@ -90,7 +90,7 @@
 
   `git commit -m "feat(T01): 内置官方原签 BlackHole 2ch pkg、语音品牌 PNG 与打包验签上游检测"`
 
-红转绿记录：打包门禁拦截缺失或篡改的 BlackHole .pkg | `xcode-27` Run `47970143634` (`0c02e5b`) `FAIL [audio]` (`manifest=nil sha=nil logosOK=false`) | 见本次提交与后续 `xcode-27` CI 绿灯记录
+红转绿记录：打包门禁拦截缺失或篡改的 BlackHole .pkg | `xcode-27` Run `47970143634` (`0c02e5b`) `FAIL [audio]` (`manifest=nil sha=nil logosOK=false`) | `d61e7f7` (`xcode-27` Run `47971028732` 全绿：`test` + `package-gate` 含篡改/缺失负例 + `ui-snapshots`)
 
 ---
 
@@ -112,7 +112,7 @@
   - `VoiceBridgeApp.sessionPlan(forwardAudio: Bool, triggerVoiceTool: Bool, suspended: Bool) -> (switchMic: Bool, trigger: Bool, forwardAudio: Bool)`
   - `VoiceBridgeApp.setGain(dB: Double)`、`VoiceBridgeApp.applyVoiceMode(forwardAudio: Bool, triggerVoiceTool: Bool)`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`audio` 套件）新增 4 组测试：
   1. 「BlackHole 未安装时启动语音流不外放」：注入仅含内置扬声器的设备列表给 `AudioBridge(target: .deviceUID("BlackHole2ch_UID"))`，验证目标解析返回 `nil` 且尝试启动返回 `.targetDeviceUnavailable`，绝不绑定默认扬声器；
@@ -120,25 +120,25 @@
   3. 「切至 Mac 麦克风或关闭模式立即切断转发」：验证 `VoiceBridgeApp.sessionPlan` 对 `remoteMic`/`macMic`/`off`/`suspended` 返回准确三元组，且 `macMic`/`off` 下 `forwardAudio == false`；在伪造 `PCMSink` 上验证模式从 `remoteMic` 切向 `macMic` 时立即收到 `streamStopped()`；
   4. 「语音输入增益实时热更新」：验证 `PCMPostprocessor` 动态 `setGain(dB: 6)` 后输出幅度约为原值 2 倍，`VoiceBridgeApp.setGain(dB:)` 同步生效。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行 `./build.sh && .build/AgentController --self-test audio`，确认目标断言明确输出 `FAIL [audio]`（旧 `sessionPlan` 在 `macMic`/`off` 返回 `forwardAudio == true`，旧设备匹配误中 `16ch` 或回退默认输出）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `CoreAudioDevices.swift` 统一 CoreAudio 枚举与纯解析函数。
   2. 重构 `AudioBridge.swift` 使用 `AudioOutputTarget` 与可注入设备查找器，找不到目标设备抛 `AudioBridgeError.targetDeviceUnavailable` 不启动引擎，新增 `stopImmediately()`；重构 `DefaultInput.swift` 走 `CoreAudioDevices` 精确 UID 匹配。
   3. 为 `PCMPostprocessor` 加线程安全锁保护 `gain` 读写，接入 `VoiceBridgeApp.setGain(dB:)`、`applyVoiceMode(forwardAudio:triggerVoiceTool:)`，去 `doubao` 属性名耦合并更新 `AppServices`、`AppModel`、`main.swift`（保留 `--doubao` CLI 别名）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行 `./build.sh && .build/AgentController --self-test audio && bash -n scripts/*.sh`，预期全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T02): 精确绑定 BlackHole2ch_UID、严禁回退扬声器外放并支持语音增益实时更新"`
 
-红转绿记录：[执行时填写]
+红转绿记录：系统并存 16ch/2ch 精确命中 + 严禁外放 + 切模式切断 + 实时增益 | 本地 swiftc 红灯 `FAIL [audio]`（旧前缀误中 `16ch`，旧 `sessionPlan` 返回 `mac.forwardAudio=true`） | 见本次 T02 提交（4 项 `ok [audio]`，`T02_GREEN_FAILED=0`）
 
 ---
 
@@ -391,7 +391,7 @@
 ## 执行记录
 
 - **工作区与分支**：`/Users/maverick/mi_remote_control/.worktrees/plan-2026-12-08-02-voice-tools-and-blackhole` · 分支 `plan/2026-12-08-02-voice-tools-and-blackhole`（基线 `2de7dc7`）
-- **偏差记录**：[无]
+- **偏差记录**：T02 依获批 spec 更新了 `SelfTest.swift` 旧 `sessionPlan` 断言（旧断言允许 `macMic` 转发音频，已被 V1 严禁外放契约取代）。本地 CLT 缺 `SwiftUIMacros` 插件无法整编 UI，纯非 UI 模块用本地 `swiftc` 跑红绿单测，整仓与 UI 统一经 `xcode-27` CI 验证。
 - **任务外发现**：[无]
 - **还原自查记录**：[T06/T07 完成后填写]
 - **审查与对账**：[收尾时填写]

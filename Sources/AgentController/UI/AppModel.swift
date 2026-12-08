@@ -396,14 +396,15 @@ final class AppModel: ObservableObject {
         applyVoiceMode()
     }
 
-    /// 语音模式 → VoiceBridgeApp 开关（A=切BlackHole+豆包 / B=仅豆包 / off=全关）。
+    /// 语音模式与输入增益 → VoiceBridgeApp 实时开关（remoteMic=转发+触发 / macMic=仅触发严禁转发 / off=全关）。
     func applyVoiceMode() {
         guard let voice = services?.voiceApp else { return }
         switch voiceMode {
-        case .remoteMic: voice.switchInput = true;  voice.doubao = true
-        case .macMic:    voice.switchInput = false; voice.doubao = true
-        case .off:       voice.switchInput = false; voice.doubao = false
+        case .remoteMic: voice.applyVoiceMode(forwardAudio: true, triggerVoiceTool: true)
+        case .macMic:    voice.applyVoiceMode(forwardAudio: false, triggerVoiceTool: true)
+        case .off:       voice.applyVoiceMode(forwardAudio: false, triggerVoiceTool: false)
         }
+        voice.setGain(dB: voiceGainDb)
     }
 
     // MARK: 映射配置读写
