@@ -298,43 +298,72 @@
   - `struct SceneBrandLogoView: View`（`profileID: String`, `size: CGFloat`）
   - `enum ProfileFilterTab: String, CaseIterable`（`all` / `agent` / `music` / `work`）与纯函数 `ProfilePage.filteredProfiles(in:category:)`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/UI/SceneBrandLogoView.swift`（`selfCheck`）与 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「桌面 App 原生图标优先与 CLI 官方 PNG 回退」：注入 `appURLResolver` 仅对 `com.spotify.client` 返回 `/Applications/Spotify.app`，对 `com.anthropic.claudefordesktop` 返回 `nil`；断言 `com.spotify.client` 解析为 `.nativeApp`、`com.anthropic.claudefordesktop` 与 `scene:agy_cli` 均解析为对应 `.bundledPNG`、`"global"` 为 `.globeFallback`；
   2. 验证 `ProfilePage.filteredProfiles` 在 `.agent` 返回 7 项、`.music` 返回 4 项、`.work` 返回效率场景、`.all` 返回全部（含用户自建 profile），且全部场景名与标签零 Emoji。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先写最小空壳，运行 `./build.sh && .build/AgentController --self-test ui`，确认目标断言明确输出 `FAIL [ui]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `SceneBrandLogoView.swift`（进程级 `NSImage` 缓存、22% continuous rounded rect、像素计算内边距、`agy_cli.png` `.none` 最近邻插值保像素清晰、`chatgpt_app`/`pi_agent` 深底衬托）。
   2. 升级 `ProfilePage.swift`：顶部新增分段筛选器（`全部` / `主流 AI Agent` / `音乐播放器` / `日常效率`），全局默认行 + 场景列表行统一改用 `SceneBrandLogoView`，展示官方场景名、匹配规则说明、覆盖键数、`当前生效` / `终端 CLI` / `音乐` / `Hooks` 胶囊标签与预设库图标接入（保留既有点击/编辑映射流，不提前改 `#5` 弹窗）。
   3. 扩充 `SnapshotRunner.swift` 输出 `profiles-all`、`profiles-agent`、`profiles-music` 快照。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test ui && bash scripts/check-brand-assets.sh Resources` 与源码零 Emoji 扫描。
   预期：全部通过。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
   启动本地 `--snapshot`（或推送分支在 GitHub Actions `xcode-27` 运行 `ui-snapshots`）导出 `profiles-all.png`、`profiles-agent.png`、`profiles-music.png`，用 `read_file` 逐屏核对 `renderProfilesPage` 定稿：检查 7 AI Agent + 4 音乐播放器官方 Logo 清晰度（尤其 `agy_cli` 12×10 彩虹像素、Clawd、Codex、ChatGPT、Pi）、分类计数、文案零截断与零 Emoji，记录于执行记录。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T06): 落地 SceneBrandLogoView、ProfilePage 分类场景页与快照自查"`
 
-红转绿记录：待填写
+红转绿记录：桌面 App 原生图标优先与 CLI 官方 PNG 回退 + 分类筛选计数与零 Emoji | 本地 Swift 空壳 `passed=0 failed=2 FAIL [ui]` | `feat(T06)` (`a2a7573`) 与审查加固 (`9befcf1`)；`xcode-27` CI Run `47997394995` 三任务（`test` / `package-gate` / `ui-snapshots`）全部绿灯
 
 ---
 
 ## 执行记录
 
 - **工作区与分支**：`.worktrees/plan/2026-12-08-03-agent-music-scenes` · 分支 `plan/2026-12-08-03-agent-music-scenes`（基线 `1a4c004`）
-- **偏差记录**：T02 升级 `MappingConfig.currentVersion = 12` 时同步将 `SelfTest.swift` 原 v10→v11 断言中的 `== 11` 对齐为前向兼容写法 `>= 11 && migratedV11?.version == MappingConfig.currentVersion`（与 v9/v10 测试一致）。
-- **任务外发现**：无
-- **Requirement 对账**：待收尾填写
+- **偏差记录**：
+  1. T02 升级 `MappingConfig.currentVersion = 12` 时，同步将 `SelfTest.swift:1311` 原 v10→v11 断言中的 `== 11` 对齐为前向兼容写法 `>= 11 && migratedV11?.version == MappingConfig.currentVersion`（与 v9/v10 迁移断言一致）。
+  2. 因本机命令行工具链（Swift 6.4.2 CLT）不含 `SwiftUIMacros` 插件，本地用 `swiftc -parse` + 核心模块编译套件快检，完整应用编译、`--self-test`、签名打包门禁与 `--snapshot` 均在 GitHub Actions `xcode-27` 真机环境闭环验证（最终 Run `47997394995` 全绿）。
+  3. 同步将用户前置选定的方案 B（Obsidian Liquid Glass）四语言静态 README 品牌素材包共 44 项（`zh-CN`/`en`/`ja`/`ko` × 10 SVG + `hardware-lineup.png` + `source/`）落盘 `assets/readme/`（`014c94c`），`README.md` 按计划留待 `#5` 重写未改动。
+- **视觉还原自查（T06 步骤 5）**：已拉取 `xcode-27` Run `47997394995` 的 `ui-snapshots` 工件并逐屏目视校验 `profiles-all-light.png`、`profiles-agent-light.png`、`profiles-music-dark.png`、`profiles-layer-light.png`：
+  - 7 款 AI Agent 与 4 款音乐播放器官方品牌 Logo 全部以 22% macOS Squircle 清晰渲染（`agy_cli` 12×10 彩虹像素锐利无模糊，Clawd / Codex / ChatGPT / Pi 对比度正常）；
+  - 分段筛选计数（`全部 (24)` / `主流 AI Agent (7)` / `音乐播放器 (4)` / `日常效率 (12)`）与动态分组标题一致；
+  - `Claude Code` 行标签收口为中性灰 `终端 CLI` + `Hooks`（无重复文本、严守统一配色原则），`全局默认` 在全局生效时正常显示绿点「当前生效」；全屏零截断、零重叠、零 Emoji。
+- **双路独立只读审查处置（`9befcf1`）**：
+  - 规格与正确性审查 + 质量与规范审查共识别并落地全部高/中危及精选低危改进：
+    1. `KeyMapperApp` 新增单调 `activationGeneration`、`deliveryLock` 保序下发与 `startWorkspaceObservation()` 先接线后观测，根除旧异步探测反写覆盖新前台场景及 `init` 回调竞态；
+    2. `KeyMapperApp` / `SceneMatcher` 清理 `.agentDone` 与退出 `claude` 时的旧 Hook 窗口，并绑定 `recentClaudeHookBundleID` 防跨终端劫持；
+    3. `LiveSceneProber.runProcessCapture` 改为异步管道读 + 先等 0.4s 硬超时 `SIGTERM -> SIGKILL` + 有损 UTF-8 解码，并补齐 `AXUIElement` 类型核验与 WebApp 单次异步标题探测；
+    4. `scripts/package.sh` 与 `scripts/package-test.sh`（.app 与 zip 往返）全量接入 `scripts/check-brand-assets.sh`，加固符号链接目录、`file -b` 路径欺骗与 `.DS_Store` 隔离负例门禁；
+    5. 清理 `Presets.claudeCode` 失效层 0 `back.hold` 与 `Presets.chrome` 5 项层 0 `tap` 覆盖，自测扩大至全部 13 个官方场景；收口 `SceneMatcher.matchAgentCommand` 精准解包（消除 `python3 calc.py pi` / `yarn test claude` 误判并支持 `npx @openai/codex@latest`）；
+    6. `MappingDetailView` 接入 `SceneBrandLogoView`、`ProfilePage` 改中性徽标并修正全局生效标记、`HintBarCatalog.hints` 优先展示场景显式覆盖层绑定、`FloatingBadgeController` 对齐权威 `activeScene`、`SpotifyControl` 补充 latest-wins 队列折叠、`AppServices.onShowUI` 消除 `eventListener.onEvent` 竞态。
+- **任务外发现**：无（已保留的跨子项目非目标均归属 `#5`）。
+- **Requirement 对账**：
+
+| Spec Requirement / Scenario | 实现位置 | 验证方式与结果 |
+|---|---|---|
+| R1-S1 终端内运行 4 款 CLI Agent 自动命中对应场景并在退出后切回 | `SceneMatcher.swift`, `AppServices.swift` | `SceneMatcher.selfCheck` + `KeyMapperApp` 回归（Run `47997394995` PASS） |
+| R1-S2 浏览器切换至 YouTube Music 标签自动生效，切离标签立即切回浏览器场景 | `SceneMatcher.swift`, `AppServices.swift` | `SceneMatcher.selfCheck`（Run `47997394995` PASS） |
+| R1-S3 Antigravity 桌面端多 Bundle ID 别名统一命中同一场景 | `SceneCatalog.swift`, `SceneMatcher.swift` | `SceneCatalog.selfCheck` + `SceneMatcher.selfCheck`（Run `47997394995` PASS） |
+| R1-S4 用户手动删除某官方场景后自动降级不空转 | `SceneMatcher.swift`, `AppServices.swift` | `SceneMatcher.selfCheck` + `KeyMapperApp.updateConfig`（Run `47997394995` PASS） |
+| R2-S1 Spotify 未运行时触发后台定向动作不误启动应用 | `SpotifyControl.swift`, `ActionRunner.swift` | `SpotifyControl.selfCheck`（Run `47997394995` PASS） |
+| R2-S2 Spotify 后台定向动作执行失败或超时不阻塞主线程 | `SpotifyControl.swift`, `AppModel.swift` | `SpotifyControl.selfCheck`（0.15s 真超时强杀，Run `47997394995` PASS） |
+| R3-S1 打包校验拦截缺失或非 PNG 的品牌图标与旁车污染 | `Resources/BrandLogos/*.png`, `scripts/check-brand-assets.sh`, `package*.sh`, `ci.yml` | `config` 套件 16 项魔数校验 + `package-gate` 5 项负例门禁（Run `47997394995` PASS） |
+| R3-S2 桌面 App 原生图标优先与 CLI 官方 PNG 回退 | `SceneBrandLogoView.swift`, `ProfilePage.swift`, `MappingDetailView.swift` | `SceneBrandLogoResolver.selfCheck` + `ui-snapshots` 目视复核（Run `47997394995` PASS） |
+| R4-S1 老配置 v11 升级至 v12 补齐官方场景且保留用户自定义键位（含新装 13 场景层 0 保护） | `Contracts.swift`, `Presets.swift`, `AppServices.swift` | `SelfTest.swift` `config` 套件（全部 13 场景 tap+hold 保护，Run `47997394995` PASS） |
+| R5-S1 终端运行 Claude Code 进入层 2 时 HUD 与提示条展示 Claude Code 专属映射（含分类场景页零 Emoji） | `AppModel.swift`, `OverlayCenter.swift`, `MappingPage.swift`, `ProfilePage.swift`, `StatusItemController.swift` | `SelfTest.swift` `ui` 套件（HUD + HintBar 均含 `⌃O` 与 `⇧Tab`）+ `ui-snapshots`（Run `47997394995` PASS） |
+
 - **交付方式**：待询问门确认
