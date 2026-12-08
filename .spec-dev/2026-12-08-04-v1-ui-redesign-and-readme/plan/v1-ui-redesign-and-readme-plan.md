@@ -231,23 +231,23 @@
   - `struct StandaloneProfileEditorSheet: View`（`profileID: String`）
   - `SettingsNav.editingProfileModalID: String?`（支持 `SnapshotRunner` 确定性打开独立弹窗截屏）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `ProfilePage.swift` / `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「非生效场景独立弹窗编辑与添加未激活 App 不污染当前生效场景」：断言 `ProfilePage.editRoute(for: "scene:claude_code", activeSceneID: "scene:claude_code") == .jumpToActiveMapping`、`editRoute(for: "global", activeSceneID: "scene:claude_code") == .jumpToGlobalMapping`、`editRoute(for: "com.spotify.client", activeSceneID: "scene:claude_code") == .openStandaloneModal("com.spotify.client")`；模拟通过解耦写接口编辑 `com.spotify.client` 后断言 `model.mappingViewScope == .activeScene`、`model.selectedKey == .ok`、`model.activeSceneID == "scene:claude_code"`。
   2. 「独立弹窗重置为预设对内置场景恢复官方绑定、对自定义场景安全返回 false」：复用并补充弹窗内 `canResetToPreset(profileID:)` 断言（官方 13 场景及内置预设为 `true`，自定义 profile 为 `false`）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检验证新路由枚举与测试尚未实现。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 扩展 `SheetScaffold.swift`：增加泛型 `HeaderLeading: View`、`HeaderBadge: View`（默认 `EmptyView`）兼容全部旧调用方，顶部横排图标 + 标题/同行徽标 + 副标题 + 关闭按钮。
   2. 在 `ProfilePage.swift` 实现 `ProfilePage.editRoute` 与 `StandaloneProfileEditorSheet`（`970×642`，使用 `SheetScaffold` 带 `SceneBrandLogoView` + 名称 + `独立弹窗编辑（不影响主映射页「…」）` 中性徽标；主体并排参数化 `RemoteStageView` 与 `KeyInspectorView`，所有编辑走 `model.updateBinding(for:in: profileID)`；底栏提供内置场景「重置为预设」与主按钮「完成」）。
   3. 更新 `ProfilePage` 列表行按钮：`.jumpToActiveMapping` / `.jumpToGlobalMapping` 渲染主操作按钮 `跳主映射页编辑`（切 `.mapping` 并置对应 `mappingViewScope`），`.openStandaloneModal` 渲染中性按钮 `弹窗编辑…` 并把点击行/添加新 App 路由到 `nav.editingProfileModalID = id`；右键菜单保留「速查全表」与「删除」；修正 `PresetLibrarySheet` 卡底 `.cardBackground(in:)` 与 `"场景配置页"` 文案。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
@@ -255,11 +255,11 @@
 
   在 T08 `xcode-27` `--snapshot` 产出的 `profiles-all-light` 与 `sheet-profile-modal-light/dark` 截图中对照 `v1-design-v16` 核验当前生效蓝按钮 vs 非生效中性弹窗按钮及独立弹窗排版。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T04): 实现场景配置页双路由与非生效场景独立弹窗编辑"`
 
-红转绿记录：
+红转绿记录：SheetScaffold 头部图标/徽标槽 + ProfileEditRoute 双路由 + StandaloneProfileEditorSheet 970×642 独立本地态编辑 + AddRunningAppSheet/MappingDetailView 零污染路由 | 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T04)`
 
 ---
 

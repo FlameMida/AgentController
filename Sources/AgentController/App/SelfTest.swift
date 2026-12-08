@@ -3986,5 +3986,45 @@ enum SelfTest {
             }
             expect(matrixOK, "窄窗全键矩阵无遗漏覆盖 13–15 键")
         }
+
+        // ===== Subproject #5 T04: 场景配置页双路由与非生效场景独立弹窗编辑 =====
+        do {
+            let rActive = ProfilePage.editRoute(for: SceneCatalog.claudeCodeID, activeSceneID: SceneCatalog.claudeCodeID)
+            let rGlobal = ProfilePage.editRoute(for: "global", activeSceneID: SceneCatalog.claudeCodeID)
+            let rInactive = ProfilePage.editRoute(for: SceneCatalog.spotifyID, activeSceneID: SceneCatalog.claudeCodeID)
+            let routesOK = rActive == .jumpToActiveMapping
+                && rGlobal == .jumpToGlobalMapping
+                && rInactive == .openStandaloneModal(SceneCatalog.spotifyID)
+
+            let tmpDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-s5-t04-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+            let cfgURL = tmpDir.appendingPathComponent("config.json")
+
+            let isolationOK = MainActor.assumeIsolated { () -> Bool in
+                let am = AppModel(configURL: cfgURL, services: nil)
+                am.noteActiveScene(ResolvedScene(profileID: SceneCatalog.claudeCodeID,
+                                                 matchedSceneID: SceneCatalog.claudeCodeID,
+                                                 displayName: "Claude Code",
+                                                 bundleID: "com.mitchellh.ghostty"))
+                am.selectedKey = .ok
+                am.updateBinding(for: .volUp, in: SceneCatalog.spotifyID) {
+                    $0.tap = .system("spotify_next")
+                }
+                return am.mappingViewScope == .activeScene
+                    && am.selectedKey == .ok
+                    && am.activeSceneID == SceneCatalog.claudeCodeID
+                    && am.binding(for: .volUp, in: SceneCatalog.spotifyID).tap == .system("spotify_next")
+            }
+            expect(routesOK && isolationOK,
+                   "非生效场景独立弹窗编辑与添加未激活 App 不污染当前生效场景",
+                   "routes=(\(rActive),\(rGlobal),\(rInactive))")
+
+            let builtInAllOK = SceneCatalog.all.allSatisfy { StandaloneProfileEditorSheet.canResetToPreset(profileID: $0.profileID) }
+                && StandaloneProfileEditorSheet.canResetToPreset(profileID: "global")
+                && !StandaloneProfileEditorSheet.canResetToPreset(profileID: "com.example.unknown")
+            expect(builtInAllOK, "独立弹窗重置为预设对内置场景恢复官方绑定、对自定义场景安全返回 false")
+        }
     }
 }

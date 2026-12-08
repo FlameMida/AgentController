@@ -95,7 +95,7 @@ struct VoicePage: View {
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .sheet(isPresented: $showAddApp) { AddRunningAppSheet() }
+        .sheet(isPresented: $showAddApp) { AddRunningAppSheet { selectedProfile = $0 } }
         .onAppear {
             if model.services != nil {
                 model.refreshBlackHoleStatus()

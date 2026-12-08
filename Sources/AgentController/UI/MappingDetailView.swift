@@ -45,9 +45,10 @@ struct MappingDetailView: View {
         if isQuickLook {
             quickLookBody
         } else {
-            SheetScaffold(title: titleText, subtitle: subtitleText, onClose: { dismiss() }) {
-                // 骨架无图标位：应用图标放在正文顶部（T12 允许的小偏差）
-                appIcon
+            SheetScaffold(title: titleText,
+                          subtitle: subtitleText,
+                          onClose: { dismiss() },
+                          headerLeading: { appIcon }) {
                 table
             } footer: {
                 Text(Self.footnote)
@@ -121,7 +122,7 @@ struct MappingDetailView: View {
                     }
                 }
             }
-            .background(Color(nsColor: .controlBackgroundColor))
+            .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card))
             .clipShape(RoundedRectangle(cornerRadius: Radius.card))
             .overlay(RoundedRectangle(cornerRadius: Radius.card)
                 .stroke(Color(nsColor: .separatorColor), lineWidth: 1))

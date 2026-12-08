@@ -2,14 +2,31 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// 场景配置页点击编辑后的双路由策略：当前生效/全局默认跳转主映射页，其余非生效场景在独立弹窗中编辑。
+enum ProfileEditRoute: Equatable, Sendable {
+    case jumpToActiveMapping
+    case jumpToGlobalMapping
+    case openStandaloneModal(String)
+}
+
 @MainActor
 struct ProfilePage: View {
+    nonisolated static func editRoute(for profileID: String, activeSceneID: String) -> ProfileEditRoute {
+        if profileID == activeSceneID {
+            return .jumpToActiveMapping
+        }
+        if profileID == "global" {
+            return .jumpToGlobalMapping
+        }
+        return .openStandaloneModal(profileID)
+    }
+
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var nav: SettingsNav
     @Binding var selection: SidebarItem
     @State private var showAddApp = false
     @State private var showPresets = false
-    @State private var detailProfile: ProfileDetailSelection?
+    @State private var detailProfile: ProfileSheetID?
     @State private var hoveredProfile: String?
 
     private var filteredProfiles: [String] {
@@ -25,11 +42,18 @@ struct ProfilePage: View {
         }
     }
 
+    private var modalSheetSelection: Binding<ProfileSheetID?> {
+        Binding(
+            get: { nav.editingProfileModalID.map(ProfileSheetID.init(id:)) },
+            set: { nav.editingProfileModalID = $0?.id }
+        )
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
                 PageHeader(title: "场景配置",
-                           subtitle: "按前台应用与终端 CLI 进程自动切换映射。采用本机原生图标与官网实采品牌 Logo，未覆盖槽位继承全局默认。")
+                           subtitle: "按前台应用与终端 CLI 进程自动切换映射。当前生效与全局默认跳转主映射页，其余场景以独立弹窗编辑且不打断当前实时场景。")
                 PageStatusBanner(page: .profile)
 
                 Picker("场景分类", selection: $nav.profileFilter) {
@@ -50,7 +74,10 @@ struct ProfilePage: View {
                                  hooksSupported: false) {
                             SceneBrandLogoView(profileID: "global", size: 28)
                         }
-                        .onTapGesture { detailProfile = ProfileDetailSelection(id: "global") }
+                        .onTapGesture { openEditRoute(for: "global") }
+                        .contextMenu {
+                            Button("速查全表") { detailProfile = ProfileSheetID(id: "global") }
+                        }
                     }
                 }
 
@@ -90,7 +117,6 @@ struct ProfilePage: View {
                             .noWrap()
                     }
 
-                    // 原型：添加 / 预设靠左，JSON 导入导出靠右
                     Spacer(minLength: 10)
                     Button("导入 JSON 文件") { importJSON() }.noWrap()
                     Button("导出 JSON") { exportJSON() }.noWrap()
@@ -101,32 +127,56 @@ struct ProfilePage: View {
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .sheet(isPresented: $showAddApp) { AddRunningAppSheet() }
+        .sheet(isPresented: $showAddApp) {
+            AddRunningAppSheet { bundleID in
+                openEditRoute(for: bundleID)
+            }
+        }
         .sheet(isPresented: $showPresets) { PresetLibrarySheet() }
+        .sheet(item: modalSheetSelection) { selected in
+            StandaloneProfileEditorSheet(profileID: selected.id)
+        }
         .sheet(item: $detailProfile) { selected in
-            MappingDetailView(config: model.config, profile: selected.id,
+            MappingDetailView(config: model.config,
+                              profile: selected.id,
                               model: model.displayRemoteModel,
                               onEdit: {
                                   detailProfile = nil
-                                  model.currentProfile = selected.id
-                                  selection = .mapping
+                                  openEditRoute(for: selected.id)
                               })
                 .frame(width: 900, height: 610)
         }
     }
 
-    /// 全局行与场景行共用：品牌图标 + 名称/徽标/匹配说明 + 生效/编辑标签 + 编辑映射 + hover 删除 + chevron。
+    private func openEditRoute(for profileID: String) {
+        switch Self.editRoute(for: profileID, activeSceneID: model.activeSceneID) {
+        case .jumpToActiveMapping:
+            model.mappingViewScope = .activeScene
+            selection = .mapping
+        case .jumpToGlobalMapping:
+            model.mappingViewScope = .global
+            selection = .mapping
+        case .openStandaloneModal(let targetID):
+            nav.editingProfileModalID = targetID
+        }
+    }
+
+    /// 全局行与场景行共用：品牌图标 + 名称/徽标/匹配说明 + 实时生效标签 + 双路由按钮 + hover 删除 + chevron。
     private func sceneRow<Icon: View>(id: String,
                                       title: String,
                                       subtitle: String,
                                       badge: String?,
                                       hooksSupported: Bool,
                                       @ViewBuilder icon: () -> Icon) -> some View {
-        HStack(spacing: Spacing.intra) {
+        let route = Self.editRoute(for: id, activeSceneID: model.activeSceneID)
+        return HStack(spacing: Spacing.intra) {
             icon()
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(.medium)).lineLimit(1)
+                    if id == model.activeSceneID {
+                        RowTag(kind: .front)
+                    }
                     if let badge, !badge.isEmpty {
                         SceneMetaBadge(text: badge)
                     }
@@ -140,20 +190,25 @@ struct ProfilePage: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 8)
-            if id == model.activeSceneID {
-                RowTag(kind: .front)
+
+            switch route {
+            case .jumpToActiveMapping:
+                Button("跳主映射页编辑") { openEditRoute(for: id) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .noWrap()
+            case .jumpToGlobalMapping:
+                Button("跳主映射页编辑") { openEditRoute(for: id) }
+                    .glassButton()
+                    .controlSize(.small)
+                    .noWrap()
+            case .openStandaloneModal:
+                Button("弹窗编辑…") { openEditRoute(for: id) }
+                    .glassButton()
+                    .controlSize(.small)
+                    .noWrap()
             }
-            if id == model.currentProfile {
-                RowTag(kind: .editing)
-            }
-            Button("编辑映射") {
-                model.currentProfile = id
-                selection = .mapping
-            }
-            .foregroundStyle(Color.accentColor)
-            .glassButton()
-            .controlSize(.small)
-            .noWrap()
+
             if id != "global", hoveredProfile == id {
                 Button {
                     removeProfile(id)
@@ -178,7 +233,6 @@ struct ProfilePage: View {
         let desc = SceneCatalog.descriptor(for: profileID)
         let overrideText = overrides.isEmpty ? "全部继承全局" : "已覆盖 \(overrides.count) 个键 · 其余继承全局"
         let subtitle = desc.map { "\($0.matchSummary) · \(overrideText)" } ?? overrideText
-        // 整行可点进详情；删除只在 hover 时出现（系统设置语汇：行尾只留 chevron），也可右键删除
         sceneRow(id: profileID,
                  title: profileDisplayName(profileID),
                  subtitle: subtitle,
@@ -186,19 +240,24 @@ struct ProfilePage: View {
                  hooksSupported: desc?.hooksSupported ?? false) {
             SceneBrandLogoView(profileID: profileID, size: 28)
         }
-        .onTapGesture { detailProfile = ProfileDetailSelection(id: profileID) }
+        .onTapGesture { openEditRoute(for: profileID) }
         .onHover { hovering in
             withAnimation(Motion.select) { hoveredProfile = hovering ? profileID : nil }
         }
         .contextMenu {
-            Button("查看详情") { detailProfile = ProfileDetailSelection(id: profileID) }
+            Button("速查全表") { detailProfile = ProfileSheetID(id: profileID) }
             Button("删除该场景专用方案", role: .destructive) { removeProfile(profileID) }
         }
     }
 
     private func removeProfile(_ bundle: String) {
         model.config.profiles.removeValue(forKey: bundle)
-        if model.currentProfile == bundle { model.currentProfile = "global" }
+        if nav.editingProfileModalID == bundle {
+            nav.editingProfileModalID = nil
+        }
+        if model.currentProfile == bundle {
+            model.mappingViewScope = .activeScene
+        }
         model.saveConfig()
     }
 
@@ -216,7 +275,7 @@ struct ProfilePage: View {
             }
             model.config = migrateConfigIfNeeded(imported)
             if model.config.profiles["global"] == nil { model.config.profiles["global"] = [:] }
-            model.currentProfile = "global"
+            model.mappingViewScope = .activeScene
             model.saveConfig()
         } catch {
             showError(title: "无法导入配置", message: error.localizedDescription)
@@ -227,7 +286,7 @@ struct ProfilePage: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "AgentController-config.json"
-        panel.message = "导出当前全部映射与 Profile"
+        panel.message = "导出当前全部映射与场景配置"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard ConfigStore.save(model.config, to: url) else {
             showError(title: "无法导出配置", message: "请检查目标文件夹权限后重试。")
@@ -244,31 +303,201 @@ struct ProfilePage: View {
     }
 }
 
-private struct ProfileDetailSelection: Identifiable {
+private struct ProfileSheetID: Identifiable {
     let id: String
 }
 
-/// 场景行标签：「当前生效」带绿点、「正在编辑」强调色胶囊。
+// MARK: - 非生效场景独立编辑弹窗（970×642，维护本地 selectedKey/layer/viewMode，零污染主映射页）
+
+@MainActor
+struct StandaloneProfileEditorSheet: View {
+    nonisolated static let idealSize = CGSize(width: 970, height: 642)
+
+    nonisolated static func canResetToPreset(profileID: String) -> Bool {
+        AppModel.hasBuiltInPreset(for: profileID)
+    }
+
+    let profileID: String
+
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var nav: SettingsNav
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var selectedKey: RemoteKey = .ok
+    @State private var layer: AnnotationLayer = .base
+    @State private var viewMode: RemoteViewMode = .threeD
+    @State private var showsAdvanced = false
+    @State private var resetMessage: String?
+
+    private var subtitleText: String {
+        SceneCatalog.descriptor(for: profileID)?.matchSummary ?? "Bundle ID: \(profileID)"
+    }
+
+    private var activeSceneLabel: String {
+        profileDisplayName(model.activeSceneID)
+    }
+
+    var body: some View {
+        SheetScaffold(
+            title: "编辑场景映射 · \(profileDisplayName(profileID))",
+            subtitle: subtitleText,
+            onClose: { closeModal() },
+            closeHelp: "关闭独立编辑弹窗 (Esc)"
+        ) {
+            SceneBrandLogoView(profileID: profileID, size: 30)
+        } headerBadge: {
+            Text("独立弹窗编辑（不影响主映射页「\(activeSceneLabel)」）")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+                .lineLimit(1)
+        } content: {
+            GeometryReader { geo in
+                let isCompact = geo.size.width < 760
+                ScrollView {
+                    if isCompact {
+                        VStack(alignment: .leading, spacing: 14) {
+                            narrowModalShowcase
+                            KeyInspectorView(
+                                profile: profileID,
+                                selectedKey: $selectedKey,
+                                showsAdvanced: $showsAdvanced,
+                                onOpenVoicePage: nil
+                            )
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        let stageCardWidth = max(400, min(472, geo.size.width - 16 - 350))
+                        let stageScale = max(0.76, min(0.95, (stageCardWidth - 20) / RemoteStageView.wideStageWidth))
+                        HStack(alignment: .top, spacing: 16) {
+                            RemoteStageView(
+                                layer: $layer,
+                                viewMode: $viewMode,
+                                showsAnnotations: true,
+                                scale: stageScale,
+                                profile: profileID,
+                                selectedKeyBinding: $selectedKey,
+                                onOpenFullscreen3D: nil
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.top, 10)
+                            .padding(.bottom, 8)
+                            .frame(width: stageCardWidth)
+                            .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+                                    .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+                            )
+
+                            KeyInspectorView(
+                                profile: profileID,
+                                selectedKey: $selectedKey,
+                                showsAdvanced: $showsAdvanced,
+                                onOpenVoicePage: nil
+                            )
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } footer: {
+            if let resetMessage {
+                Label(resetMessage, systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Palette.success(colorScheme))
+            } else {
+                Text("改动即时写入配置；未覆盖槽位自动继承「全局默认」。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if Self.canResetToPreset(profileID: profileID) {
+                Button("重置为预设") {
+                    if model.resetProfileToPreset(profileID) {
+                        resetMessage = "已恢复「\(profileDisplayName(profileID))」官方推荐预设"
+                    }
+                }
+                .controlSize(.small)
+                .noWrap()
+            }
+            Button("完成") { closeModal() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .controlSize(.small)
+                .noWrap()
+        }
+        .frame(width: nav.narrowWindow ? 740 : Self.idealSize.width,
+               height: Self.idealSize.height)
+    }
+
+    private var narrowModalShowcase: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            RemoteStageToolbar(
+                remoteModel: model.displayRemoteModel,
+                layer: $layer,
+                viewMode: $viewMode,
+                compactFullscreenLabel: true,
+                onOpenFullscreen3D: nil
+            )
+            HStack(alignment: .top, spacing: 12) {
+                RemoteStageView(
+                    layer: $layer,
+                    viewMode: $viewMode,
+                    showsAnnotations: false,
+                    scale: 1.0,
+                    profile: profileID,
+                    selectedKeyBinding: $selectedKey,
+                    compactPedestal: true,
+                    onOpenFullscreen3D: nil
+                )
+                NarrowRemoteKeyMatrix(
+                    remoteModel: model.displayRemoteModel,
+                    config: model.config,
+                    profile: profileID,
+                    layer: layer,
+                    selectedKey: $selectedKey
+                )
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        .padding(12)
+        .cardBackground(in: shape)
+        .overlay(shape.stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1))
+    }
+
+    private func closeModal() {
+        nav.editingProfileModalID = nil
+        dismiss()
+    }
+}
+
+/// 场景行实时状态标签：「当前生效」绿色实心点胶囊。
 private struct RowTag: View {
-    enum Kind { case front, editing }
+    enum Kind { case front }
     let kind: Kind
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         switch kind {
         case .front:
             HStack(spacing: 4) {
-                Circle().fill(Color.green).frame(width: 6, height: 6)
-                Text("当前生效").font(.caption2).foregroundStyle(.secondary).noWrap()
+                Circle().fill(Palette.success(colorScheme)).frame(width: 6, height: 6)
+                Text("当前生效")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Palette.success(colorScheme))
+                    .noWrap()
             }
-        case .editing:
-            // 原型 .tag.edit：实心强调色、白字、圆角 5
-            Text("正在编辑")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.white)
-                .noWrap()
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Palette.success(colorScheme).opacity(0.13), in: Capsule())
         }
     }
 }
@@ -291,12 +520,13 @@ private struct SceneMetaBadge: View {
     }
 }
 
-// MARK: - 从运行中的 App 添加
+// MARK: - 从运行中的 App 添加（绝不覆盖主映射页当前生效场景）
 
 @MainActor
 struct AddRunningAppSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    var onAdded: ((String) -> Void)? = nil
 
     private var apps: [NSRunningApplication] {
         NSWorkspace.shared.runningApplications
@@ -313,8 +543,10 @@ struct AddRunningAppSheet: View {
                         model.config.profiles[bundle] = [:]
                         model.saveConfig()
                     }
-                    model.currentProfile = bundle
                     dismiss()
+                    if let onAdded {
+                        DispatchQueue.main.async { onAdded(bundle) }
+                    }
                 } label: {
                     HStack {
                         if let icon = app.icon {
@@ -398,7 +630,7 @@ struct PresetLibrarySheet: View {
             }
         }
         .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card))
         .clipShape(RoundedRectangle(cornerRadius: Radius.card))
         .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
     }
@@ -461,6 +693,6 @@ struct PresetLibrarySheet: View {
 
     private func apply(_ preset: Preset, onlyFillEmpty: Bool) {
         model.applyPreset(preset, to: preset.bundleID, onlyFillEmpty: onlyFillEmpty)
-        appliedMessage = "已套用「\(preset.displayName)」，可在 Profile 页撤销本次套用"
+        appliedMessage = "已套用「\(preset.displayName)」，可在场景配置页撤销本次套用"
     }
 }
