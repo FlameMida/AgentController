@@ -165,7 +165,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             onHealthCheck: { [weak self] in
                 self?.closeAnyPanel()
                 self?.onOpenWindow?()
-                NotificationCenter.default.post(name: .miremoteShowHealthCheck, object: nil)
+                NotificationCenter.default.post(name: .agentControllerShowHealthCheck, object: nil)
             },
             onQuit: { [weak self] in self?.onQuit?() })
             .environmentObject(model)
@@ -350,7 +350,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     @objc private func quit() { onQuit?() }
     @objc private func showHealth() {
         onOpenWindow?()
-        NotificationCenter.default.post(name: .miremoteShowHealthCheck, object: nil)
+        NotificationCenter.default.post(name: .agentControllerShowHealthCheck, object: nil)
     }
 }
 

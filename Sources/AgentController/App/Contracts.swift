@@ -287,6 +287,10 @@ struct MappingConfig: Codable {
         var remoteUsageOverrides: [String: String]? = nil
         /// ATVV 长语音 10 秒保活（MIC_EXTEND），nil 视为开启。
         var micExtendKeepAlive: Bool? = nil
+        /// Secure Input 混合安全接管与非抢焦提示开关，nil 视为开启；关闭时退回纯原生直通（仅保语音键静默）。
+        var secureInputTakeoverEnabled: Bool? = nil
+        /// AI Agent Hooks 审批联动开关（events.sock 事件处理），nil 视为开启；关闭不停 socket，保留 .showUI 唤窗。
+        var agentHooksEnabled: Bool? = nil
     }
     var version: Int = currentVersion
     var settings: Settings = Settings()

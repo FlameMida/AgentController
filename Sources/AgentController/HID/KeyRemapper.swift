@@ -61,10 +61,11 @@ enum KeyRemapper {
     /// hidutil 映射形态。relay = 正常中转表（tap 接管）；Secure Input 期间 tap 收不到事件，
     /// 改用不依赖 tap 的形态，杜绝中转键直通前台。
     enum MappingMode: Equatable {
-        case relay                // 正常：全部中转，tap 吞键喂引擎
-        case secureInputBase      // Secure Input 基础态：方向/OK/音量回原生，其余功能键静默（经 IOHID 路由）
-        case secureInputCaptured  // Secure Input 捕获态（层2/浮层/鼠标模式）：全 11 主控键静默，非语音键经 IOHID 路由
-        case secureInputPaused    // Secure Input + 暂停遥控：遥控键全部静默（保持 D9 暂停语义）
+        case relay                  // 正常：全部中转，tap 吞键喂引擎
+        case secureInputBase        // Secure Input 基础态：方向/OK/音量回原生，其余功能键静默（经 IOHID 路由）
+        case secureInputCaptured    // Secure Input 捕获态（层2/浮层/鼠标模式）：全 11 主控键静默，非语音键经 IOHID 路由
+        case secureInputPaused      // Secure Input + 暂停遥控：遥控键全部静默（保持 D9 暂停语义）
+        case secureInputPassthrough // Secure Input + 关闭混合接管：仅保语音键静默防密码框泄漏 F5，其余键原生直通
     }
 
     /// 无系统行为的静默目标：F21（macOS 无虚拟键码，系统不产键盘事件，见 silentTable）。
@@ -75,10 +76,16 @@ enum KeyRemapper {
     /// 其余功能键的原生 usage 有副作用，改映 F21 静默并由 IOHID 监听接管。
     static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .volUp, .volDown, .mute]
 
-    /// 由 Secure Input、暂停态与捕获态决定映射形态（纯函数，self-test 直接测）。
-    static func mappingMode(secureInput: Bool, suspended: Bool, captured: Bool = false) -> MappingMode {
+    /// 两层判定优先级：!secureInput 恒返回 .relay（常规暂停由 TapEngine 直接吞弃，不重装 hidutil）；
+    /// 仅在 secureInput == true 内按 suspended(.secureInputPaused) > !takeoverEnabled(.secureInputPassthrough)
+    /// > captured(.secureInputCaptured) > .secureInputBase 判定。
+    static func mappingMode(secureInput: Bool,
+                            suspended: Bool,
+                            captured: Bool = false,
+                            takeoverEnabled: Bool = true) -> MappingMode {
         guard secureInput else { return .relay }
         if suspended { return .secureInputPaused }
+        guard takeoverEnabled else { return .secureInputPassthrough }
         return captured ? .secureInputCaptured : .secureInputBase
     }
 
@@ -105,6 +112,8 @@ enum KeyRemapper {
             return relay.flatMap { entry in
                 entry.sources.map { ($0.hidutilValue, inertUsage64) }
             } + silent
+        case .secureInputPassthrough:
+            return silent
         }
     }
 
@@ -124,6 +133,8 @@ enum KeyRemapper {
                 + silentTable
         case .secureInputCaptured, .secureInputPaused:
             return table.map { ($0.src, inertUsage) } + silentTable
+        case .secureInputPassthrough:
+            return silentTable
         }
     }
 
@@ -512,6 +523,8 @@ final class TapEngine: @unchecked Sendable {
         var secureInput = false
         /// 引擎是否处于非基础捕获态（层2/浮层/鼠标模式）；Secure Input 期间用于热切全键静默。
         var captured = false
+        /// 通用页「Secure Input 混合安全接管与非抢焦提示」开关；false 时退回纯原生直通（仅保语音键静默）。
+        var takeoverEnabled = true
         /// 当前活跃遥控器型号（用于动态反查 F15/F16 与 IOHIDOnlyFilter 路由）。
         var model: RemoteModel = RemoteIdentity.activeModel
     }
@@ -525,23 +538,49 @@ final class TapEngine: @unchecked Sendable {
     /// 在 modeTransitionLock 保护下原子更新状态并同步 KeyRemapper.mode/model 与 IOHIDOnlyFilter 路由。
     private func applyModeTransition(
         _ mutate: (inout PressState) -> Bool
-    ) -> (changed: Bool, mode: KeyRemapper.MappingMode, suspended: Bool, secure: Bool, captured: Bool, model: RemoteModel, modeChanged: Bool) {
+    ) -> (changed: Bool, mode: KeyRemapper.MappingMode, suspended: Bool, secure: Bool, captured: Bool, effectiveSecureTip: Bool, model: RemoteModel, modeChanged: Bool) {
         modeTransitionLock.lock()
         defer { modeTransitionLock.unlock() }
-        let snap: (changed: Bool, secure: Bool, suspended: Bool, captured: Bool, model: RemoteModel) = stateLock.withLock { st in
+        let snap: (changed: Bool, secure: Bool, suspended: Bool, captured: Bool, takeover: Bool, model: RemoteModel) = stateLock.withLock { st in
             let didChange = mutate(&st)
-            return (didChange, st.secureInput, st.suspended, st.captured, st.model)
+            return (didChange, st.secureInput, st.suspended, st.captured, st.takeoverEnabled, st.model)
         }
         let newMode = KeyRemapper.mappingMode(secureInput: snap.secure,
                                               suspended: snap.suspended,
-                                              captured: snap.captured)
+                                              captured: snap.captured,
+                                              takeoverEnabled: snap.takeover)
+        let effectiveTip = snap.secure && snap.takeover
         guard snap.changed else {
-            return (false, newMode, snap.suspended, snap.secure, snap.captured, snap.model, false)
+            return (false, newMode, snap.suspended, snap.secure, snap.captured, effectiveTip, snap.model, false)
         }
         let modeChanged = KeyRemapper.setMode(newMode)
         _ = KeyRemapper.setModel(snap.model)
         onMappingModeChanged?(newMode, snap.suspended, snap.model)
-        return (true, newMode, snap.suspended, snap.secure, snap.captured, snap.model, modeChanged)
+        return (true, newMode, snap.suspended, snap.secure, snap.captured, effectiveTip, snap.model, modeChanged)
+    }
+
+    /// 热更新 Secure Input 混合安全接管偏好：若当前正处于 Secure Input，即时切换 hidutil/IOHID 形态与提示可见性。
+    func setSecureInputTakeoverEnabled(_ enabled: Bool) {
+        let res = applyModeTransition { st in
+            guard st.takeoverEnabled != enabled else { return false }
+            st.takeoverEnabled = enabled
+            return true
+        }
+        guard res.changed else { return }
+        if res.secure {
+            onSecureInputChanged?(res.effectiveSecureTip)
+        }
+        guard res.modeChanged else { return }
+        healthQueue.async { [weak self] in
+            guard let self, self.tap != nil,
+                  self.stateLock.withLock({ $0.mappingInstalled }) else { return }
+            let ok = KeyRemapper.install()
+            self.stateLock.withLock { $0.mappingInstalled = ok }
+            self.onMappingState?(ok)
+            self.delegate?.hidLog(ok
+                ? "Secure Input 接管偏好同步完成（当前形态：\(KeyRemapper.mode)）"
+                : "Secure Input 接管偏好切换映射失败")
+        }
     }
 
     /// 切换活跃遥控器型号并同步 TapEngine / KeyRemapper / IOHIDOnlyFilter。
@@ -587,7 +626,7 @@ final class TapEngine: @unchecked Sendable {
         stateLock.withLock { $0.mappingInstalled = ok }
         startHealthTimerOnce()
         startSecureTimerOnce()
-        return (ok, res.secure)
+        return (ok, res.effectiveSecureTip)
     }
 
     /// 低频健康检查：tap 可能被系统静默禁用（辅助功能撤权等），每 30s 校验一次。
@@ -683,10 +722,12 @@ final class TapEngine: @unchecked Sendable {
             releaseNativeHeld()
             modeTransitionLock.lock()
             let (prev, currentModel) = stateLock.withLock { st -> (Bool, RemoteModel) in
-                let p = st.secureInput
+                let p = st.secureInput && st.takeoverEnabled
                 let m = st.model
+                let takeover = st.takeoverEnabled
                 st = PressState()
                 st.model = m
+                st.takeoverEnabled = takeover
                 return (p, m)
             }
             KeyRemapper.setMode(.relay)
@@ -849,7 +890,7 @@ final class TapEngine: @unchecked Sendable {
         guard res.changed else { return }
         resetPressState()
         router?.resetInputState(reason: secure ? "进入 Secure Input" : "退出 Secure Input")
-        onSecureInputChanged?(secure)
+        onSecureInputChanged?(res.effectiveSecureTip)
         guard tap != nil, stateLock.withLock({ $0.mappingInstalled }) else {
             delegate?.hidLog(secure ? "Secure Input 开启（映射未在位，健康检查按安全形态重装）"
                                     : "Secure Input 结束（映射未在位，健康检查按中转表重装）")
@@ -861,10 +902,14 @@ final class TapEngine: @unchecked Sendable {
         onMappingState?(ok)
         let latestMode = KeyRemapper.mode
         if secure {
-            delegate?.hidLog(ok ? (latestMode == .secureInputPaused ? "Secure Input 开启：遥控键全部静默（已暂停）"
-                                   : (latestMode == .secureInputCaptured ? "Secure Input 开启：捕获态全 11 键静默（经 IOHID 路由）"
-                                                                         : "Secure Input 开启：方向/OK/音量回原生，功能键经 IOHID 路由"))
-                                : "Secure Input 开启，但切换安全映射失败")
+            let msg: String
+            switch latestMode {
+            case .secureInputPaused:      msg = "Secure Input 开启：遥控键全部静默（已暂停）"
+            case .secureInputPassthrough: msg = "Secure Input 开启：混合接管已关闭，仅保语音键静默其余原生直通"
+            case .secureInputCaptured:    msg = "Secure Input 开启：捕获态全 11 键静默（经 IOHID 路由）"
+            default:                      msg = "Secure Input 开启：方向/OK/音量回原生，功能键经 IOHID 路由"
+            }
+            delegate?.hidLog(ok ? msg : "Secure Input 开启，但切换安全映射失败")
         } else {
             delegate?.hidLog(ok ? "Secure Input 结束：已恢复中转映射" : "Secure Input 结束，但恢复中转映射失败")
         }
@@ -891,8 +936,8 @@ final class TapEngine: @unchecked Sendable {
         }
     }
 
-    /// self-test 钩子：读当前 Secure Input 锁存值。
-    var isSecureInputActive: Bool { stateLock.withLock { $0.secureInput } }
+    /// self-test 钩子：读当前有效 Secure Input 接管提示状态（混合接管关闭时返回 false）。
+    var isSecureInputActive: Bool { stateLock.withLock { $0.secureInput && $0.takeoverEnabled } }
 
     // MARK: - 失效安全
 

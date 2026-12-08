@@ -76,17 +76,80 @@ struct PrototypeDisclosure<Label: View, Content: View>: View {
 }
 
 enum Palette {
-    /// 按当前 colorScheme 直接取值（不依赖系统强调色 / 动态色在玻璃容器里的解析）。
-    static func accent(_ scheme: ColorScheme) -> Color {
+    /// 主强调蓝（DESIGN.md primary）：浅 #0066D6、深 #3D8BFF。仅限当前选中键、焦点环与主操作按钮。
+    static func primary(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(.sRGB, red: 0x3d / 255.0, green: 0x8b / 255.0, blue: 1, opacity: 1)
-            : Color(.sRGB, red: 0x0a / 255.0, green: 0x66 / 255.0, blue: 1, opacity: 1)
+            ? Color(.sRGB, red: 0x3D / 255.0, green: 0x8B / 255.0, blue: 1.0, opacity: 1)
+            : Color(.sRGB, red: 0x00 / 255.0, green: 0x66 / 255.0, blue: 0xD6 / 255.0, opacity: 1)
     }
-    /// 原型 --line2（单选圈未选中描边）：浅 #d2d2d8、深 #48484e
+
+    /// 兼容旧调用方别名，统一指向 V1 主强调蓝。
+    static func accent(_ scheme: ColorScheme) -> Color { primary(scheme) }
+
+    /// 主操作悬停蓝（DESIGN.md primary-hover）：浅 #0052AD、深 #5CA0FF。
+    static func primaryHover(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0x5C / 255.0, green: 0xA0 / 255.0, blue: 1.0, opacity: 1)
+            : Color(.sRGB, red: 0x00 / 255.0, green: 0x52 / 255.0, blue: 0xAD / 255.0, opacity: 1)
+    }
+
+    /// 场景专属覆盖暖琥珀（DESIGN.md tertiary / warning）：浅 #B45309、深 #F59E0B。
+    static func overrideAmber(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0, opacity: 1)
+            : Color(.sRGB, red: 0xB4 / 255.0, green: 0x53 / 255.0, blue: 0x09 / 255.0, opacity: 1)
+    }
+
+    /// 未设置槽位灰（DESIGN.md unset-ink）：浅 #6E6E73、深 #8E8E93。
+    static func unsetInk(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0x8E / 255.0, green: 0x8E / 255.0, blue: 0x93 / 255.0, opacity: 1)
+            : Color(.sRGB, red: 0x6E / 255.0, green: 0x6E / 255.0, blue: 0x73 / 255.0, opacity: 1)
+    }
+
+    /// 常规表面主文字色（DESIGN.md on-surface / on-glass-dark）：浅 #1D1D1F、深 #F8FAFC。
+    static func onSurface(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? onGlassDark : Color(.sRGB, red: 0x1D / 255.0, green: 0x1D / 255.0, blue: 0x1F / 255.0, opacity: 1)
+    }
+
+    /// 常规表面次级文字色（DESIGN.md on-surface-muted / on-glass-dark-muted）：浅 #52525B、深 #CBD5E1。
+    static func onSurfaceMuted(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? onGlassDarkMuted : Color(.sRGB, red: 0x52 / 255.0, green: 0x52 / 255.0, blue: 0x5B / 255.0, opacity: 1)
+    }
+
+    /// 成功态绿（DESIGN.md success）：浅 #15803D、深 #22C55E。
+    static func success(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0x22 / 255.0, green: 0xC5 / 255.0, blue: 0x5E / 255.0, opacity: 1)
+            : Color(.sRGB, red: 0x15 / 255.0, green: 0x80 / 255.0, blue: 0x3D / 255.0, opacity: 1)
+    }
+
+    /// 警告态琥珀（DESIGN.md warning）：浅 #B45309、深 #F59E0B。
+    static func warning(_ scheme: ColorScheme) -> Color { overrideAmber(scheme) }
+
+    /// 错误态红（DESIGN.md error）：浅 #B91C1C、深 #EF4444。
+    static func error(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(.sRGB, red: 0xEF / 255.0, green: 0x44 / 255.0, blue: 0x44 / 255.0, opacity: 1)
+            : Color(.sRGB, red: 0xB9 / 255.0, green: 0x1C / 255.0, blue: 0x1C / 255.0, opacity: 1)
+    }
+
+    /// 恒暗黑曜石底色（DESIGN.md surface-glass-dark）：#161923。
+    static let surfaceGlassDark = Color(.sRGB, red: 0x16 / 255.0, green: 0x19 / 255.0, blue: 0x23 / 255.0, opacity: 1)
+    /// 恒暗面板主文字（DESIGN.md on-glass-dark）：#F8FAFC。
+    static let onGlassDark = Color(.sRGB, red: 0xF8 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0, opacity: 1)
+    /// 恒暗面板次级文字（DESIGN.md on-glass-dark-muted）：#CBD5E1。
+    static let onGlassDarkMuted = Color(.sRGB, red: 0xCB / 255.0, green: 0xD5 / 255.0, blue: 0xE1 / 255.0, opacity: 1)
+    /// 恒暗面板内框发丝线：#272D3F。
+    static let glassDarkBorder = Color(.sRGB, red: 0x27 / 255.0, green: 0x2D / 255.0, blue: 0x3F / 255.0, opacity: 1)
+    /// 高危按住 3.0s 填满红（DESIGN.md danger-fill）：#DC2626。
+    static let dangerFill = Color(.sRGB, red: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0, opacity: 1)
+
+    /// 原型 --line2（单选圈未选中描边）：浅 #D2D2D7、深 #48484E。
     static func line2(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(.sRGB, red: 0x48 / 255.0, green: 0x48 / 255.0, blue: 0x4e / 255.0, opacity: 1)
-            : Color(.sRGB, red: 0xd2 / 255.0, green: 0xd2 / 255.0, blue: 0xd8 / 255.0, opacity: 1)
+            ? Color(.sRGB, red: 0x48 / 255.0, green: 0x48 / 255.0, blue: 0x4E / 255.0, opacity: 1)
+            : Color(.sRGB, red: 0xD2 / 255.0, green: 0xD2 / 255.0, blue: 0xD7 / 255.0, opacity: 1)
     }
 }
 
@@ -104,11 +167,18 @@ struct RadioDot: View {
 }
 
 enum Radius {
+    static let xs: CGFloat = 5
+    static let sm: CGFloat = 7
+    static let md: CGFloat = 10
+    static let lg: CGFloat = 14
+    static let xl: CGFloat = 20
+    static let full: CGFloat = 9999
+
     static let small: CGFloat = 6
-    static let badge: CGFloat = 7
-    static let card: CGFloat = 10
+    static let badge: CGFloat = sm
+    static let card: CGFloat = lg
     static let hud: CGFloat = 12
-    static let overlay: CGFloat = 16
+    static let overlay: CGFloat = xl
 }
 
 /// 动效体系：浮层弹入用 spring，选中/焦点切换用 0.15s 缓动；
@@ -169,11 +239,11 @@ extension PageHeader where Accessory == EmptyView {
 // 侧栏与工具栏交给系统（NavigationSplitView + 桥接工具栏），这里只处理需要手工上材质的表面。
 
 enum GlassKind {
-    case sheet, panel, overlay
+    case sheet, panel, overlay, darkOverlay
 }
 
 enum GlassAppearance: Equatable {
-    case liquidGlass, material, opaque
+    case liquidGlass, material, opaque, opaqueDark
 }
 
 enum GlassSurface {
@@ -181,10 +251,13 @@ enum GlassSurface {
     /// 置 true 后按未开启处理，以便截到玻璃外观。产品路径永不设置。
     nonisolated(unsafe) static var snapshotIgnoresReduceTransparency = false
 
-    /// 外观选择规则（纯函数）：降低透明度一律不透明；有玻璃 API 用液态玻璃；
-    /// 否则菜单栏面板保持原版不透明，其余用 material。
+    /// 外观选择规则（纯函数）：降低透明度时恒暗表面退化为不透明黑曜石 #161923（.opaqueDark），
+    /// 其余表面退化为不透明窗口底（.opaque）；有玻璃 API 用液态玻璃；
+    /// 否则菜单栏旧面板保持不透明，其余用 material。
     static func appearance(kind: GlassKind, glassAvailable: Bool, reduceTransparency: Bool) -> GlassAppearance {
-        if reduceTransparency && !snapshotIgnoresReduceTransparency { return .opaque }
+        if reduceTransparency && !snapshotIgnoresReduceTransparency {
+            return kind == .darkOverlay ? .opaqueDark : .opaque
+        }
         if glassAvailable { return .liquidGlass }
         return kind == .panel ? .opaque : .material
     }
@@ -209,6 +282,14 @@ enum GlassSurface {
         }
         check(appearance(kind: .overlay, glassAvailable: true, reduceTransparency: false) == .liquidGlass,
               "overlay + glass = liquidGlass")
+        check(appearance(kind: .darkOverlay, glassAvailable: true, reduceTransparency: false) == .liquidGlass,
+              "darkOverlay + glass = liquidGlass")
+        check(appearance(kind: .darkOverlay, glassAvailable: false, reduceTransparency: false) == .material,
+              "darkOverlay fallback = material")
+        check(appearance(kind: .darkOverlay, glassAvailable: true, reduceTransparency: true) == .opaqueDark,
+              "darkOverlay + reduceTransparency (glass) = opaqueDark")
+        check(appearance(kind: .darkOverlay, glassAvailable: false, reduceTransparency: true) == .opaqueDark,
+              "darkOverlay + reduceTransparency (no glass) = opaqueDark")
         check(appearance(kind: .sheet, glassAvailable: false, reduceTransparency: false) == .material,
               "sheet fallback = material")
         check(appearance(kind: .panel, glassAvailable: false, reduceTransparency: false) == .opaque,
@@ -219,10 +300,12 @@ enum GlassSurface {
                       "reduceTransparency = opaque (\(kind), glass=\(glass))")
             }
         }
+        check(Radius.card == 14 && Radius.overlay == 20 && Radius.md == 10 && Radius.sm == 7,
+              "DESIGN.md V1 圆角令牌")
     }
 }
 
-/// 三种外观只改背景，不改 padding / frame，保证信息、布局与命中区一致。
+/// 四种外观只改背景与边框，不改 padding / frame，保证信息、布局与命中区一致。
 private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     let kind: GlassKind
     let shape: S
@@ -233,15 +316,32 @@ private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
                                        glassAvailable: GlassSurface.glassAvailable,
                                        reduceTransparency: reduceTransparency) {
         case .liquidGlass:
-            liquidGlass(content)
+            if kind == .darkOverlay {
+                darkLiquidGlass(content)
+            } else {
+                liquidGlass(content)
+            }
         case .material:
-            content
-                .background(.regularMaterial, in: shape)
-                .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+            if kind == .darkOverlay {
+                content
+                    .background(.ultraThinMaterial, in: shape)
+                    .background(Palette.surfaceGlassDark.opacity(0.84), in: shape)
+                    .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+            } else {
+                content
+                    .background(.regularMaterial, in: shape)
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+            }
         case .opaque:
             content
                 .background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .overlay(shape.stroke(Color(nsColor: .separatorColor)))
+        case .opaqueDark:
+            content
+                .background(Palette.surfaceGlassDark, in: shape)
+                .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
+                .shadow(color: .black.opacity(0.30), radius: 18, y: 8)
         }
     }
 
@@ -255,6 +355,28 @@ private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
         }
         #else
         content.background(.regularMaterial, in: shape)
+        #endif
+    }
+
+    @ViewBuilder
+    private func darkLiquidGlass(_ content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            content
+                .background(Palette.surfaceGlassDark.opacity(0.76), in: shape)
+                .glassEffect(.regular, in: shape)
+                .overlay(shape.stroke(Palette.glassDarkBorder.opacity(0.95), lineWidth: 1))
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .background(Palette.surfaceGlassDark.opacity(0.84), in: shape)
+                .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
+        }
+        #else
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .background(Palette.surfaceGlassDark.opacity(0.84), in: shape)
+            .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
         #endif
     }
 }

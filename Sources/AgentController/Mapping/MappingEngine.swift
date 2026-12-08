@@ -121,6 +121,8 @@ final class MappingEngine: @unchecked Sendable {
     var onEscapeHatch: (() -> Void)?
     /// 切入层或鼠标模式需要关闭当前浮层时于主线程回调（UI 侧接 `overlayCenter?.close()`）。
     var onDismissOverlay: (() -> Void)?
+    /// 外部打断（蓝牙断连、系统睡眠、遥控暂停、Secure Input 切换）需立即终止高危 3.0s 确认计时时主线程回调。
+    var onCancelOverlayConfirm: (() -> Void)?
     /// TapRoute 快照发生变化时回调（供 T07 Secure Input 监听捕获态）。
     var onTapRouteChanged: ((TapRoute) -> Void)?
 
@@ -337,6 +339,9 @@ final class MappingEngine: @unchecked Sendable {
         momentaryOwner = nil
         recomputeLayer()      // 若在瞬时层则通知回落（内部含快照发布）
         publishTapRoute()     // 层未变化时 recomputeLayer 不发布，这里兜底刷新 okDown
+        if let cancel = onCancelOverlayConfirm {
+            mainDispatch { cancel() }
+        }
         log("RESET input state (\(reason))")
     }
 

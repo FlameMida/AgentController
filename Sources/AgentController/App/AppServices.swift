@@ -1006,11 +1006,11 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
         }
     }
 
-    /// 外部 App 的 MRU 栈（最新在前，最多 3 个；[0]=当前前台，[1]=上一个）。
+    /// 外部 App 的 MRU 栈（最新在前，最多 8 个；[0]=当前前台，[1]=上一个）。
     /// 主线程维护（NSWorkspace 通知在主线程投递）；App 轮盘 UI 直接读，
     /// `app_mru_back` 动作经主线程走 activateMRUBack()。
     private(set) var mruExternalApplications: [NSRunningApplication] = []
-    private static let mruCapacity = 5   // App 轮盘容量（五大 App 目标，DESIGN §3.1b）
+    static let mruCapacity = 8   // App 轮盘容量（DESIGN.md 8 节点液态玻璃轨道环）
 
     /// MRU 压栈纯逻辑（自测覆盖）：去重后插到栈顶，截断到 cap。
     static func mruPush(_ stack: [String], _ id: String, cap: Int = mruCapacity) -> [String] {
@@ -1341,7 +1341,7 @@ final class IOHIDOnlyFilter: HIDEngineDelegate, @unchecked Sendable {
                 .subtracting([.voice])
         case .secureInputCaptured:
             return Set(model.supportedKeys).subtracting([.voice])
-        case .secureInputPaused:
+        case .secureInputPaused, .secureInputPassthrough:
             return []
         }
     }
@@ -1415,6 +1415,14 @@ final class AppServices {
     private let remoteFusionLock = NSLock()
     private var cachedDISModel: String?
     private var lastHIDRemote: DetectedRemote?
+    /// AI Agent Hooks（events.sock 非 .showUI 事件）处理开关锁。
+    private let agentHooksLock = NSLock()
+    private var agentHooksEnabledFlag = true
+
+    var isAgentHooksEnabled: Bool {
+        get { agentHooksLock.withLock { agentHooksEnabledFlag } }
+        set { agentHooksLock.withLock { agentHooksEnabledFlag = newValue } }
+    }
 
     /// 启动期语音触发三级合并（纯函数，供自测）：内置默认 ← 配置 global 规则 ← CLI 标志。
     /// cliIME 双层 Optional：nil=CLI 未给；.some(nil)=--ime none（不切输入法）；.some(v)=指定前缀。
@@ -1482,6 +1490,7 @@ final class AppServices {
                                   extraSink: options.levelSink)
         bridge = ATVVBridge(delegate: voiceApp)
         bridge.micExtendEnabled = settings.micExtendKeepAlive ?? true
+        agentHooksEnabledFlag = settings.agentHooksEnabled ?? true
         bridge.onModelNumber = { [weak self] modelNumber in
             self?.handleDISModelNumber(modelNumber)
         }
@@ -1509,6 +1518,7 @@ final class AppServices {
         }
         if options.keys {
             let config = loadOrCreateConfig(at: options.configPath)
+            isAgentHooksEnabled = config.settings.agentHooksEnabled ?? true
             voiceRuleStore.update(config: config)
             voiceRuleStore.update(probes: VoiceHotkeyProber.probeAll())
             let km = KeyMapperApp(config: config, verbose: options.verbose, observeWorkspace: false)
@@ -1529,6 +1539,7 @@ final class AppServices {
             MouseMode.shared.onActiveChanged = { [weak km] _ in km?.engine.refreshTapRoute() }
             let tap = TapEngine(delegate: km)
             tap.router = km.engine  // 方向键三态分流的快照来源
+            tap.setSecureInputTakeoverEnabled(config.settings.secureInputTakeoverEnabled ?? true)
             let filter = IOHIDOnlyFilter(km)
             let hid = HIDEngine(delegate: filter)
             hid.setActiveModel(RemoteIdentity.activeModel)
@@ -1600,6 +1611,7 @@ final class AppServices {
                 self?.onShowUI?()
                 return
             }
+            guard self?.isAgentHooksEnabled == true else { return }
             self?.keyMapper?.noteAgentHookEvent(event)
             AgentNotifier.notify(event) { log("EVENT \($0)") }
         }
@@ -1709,6 +1721,8 @@ final class AppServices {
         FocusInput.extraTerminalBundles = Set(config.settings.terminalApps ?? [])
         hidEngine?.setUsageOverrides(config.settings.remoteUsageOverrides)
         bridge.micExtendEnabled = config.settings.micExtendKeepAlive ?? true
+        isAgentHooksEnabled = config.settings.agentHooksEnabled ?? true
+        tapEngine?.setSecureInputTakeoverEnabled(config.settings.secureInputTakeoverEnabled ?? true)
         voiceRuleStore.update(config: config)
         keyMapper?.updateConfig(config)
     }

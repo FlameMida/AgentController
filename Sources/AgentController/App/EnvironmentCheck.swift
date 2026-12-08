@@ -1,5 +1,7 @@
 import Foundation
 import ApplicationServices
+import CoreBluetooth
+import CoreGraphics
 import IOKit.hid
 
 /// M6 环境检测纯 API（无 UI），供 M5 首次启动向导（DESIGN §7 三步向导）逐项调用。
@@ -60,6 +62,36 @@ enum EnvironmentCheck {
     @discardableResult
     static func requestInputMonitoring() -> Bool {
         IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+    }
+
+    // MARK: - 蓝牙（Bluetooth）
+
+    /// 将 CoreBluetooth 授权枚举映射至统一只读状态，供通用页「系统权限与授权」与自测使用。
+    static func bluetoothState(from auth: CBManagerAuthorization) -> EnvCheckState {
+        switch auth {
+        case .allowedAlways:       return .granted
+        case .denied, .restricted: return .denied
+        case .notDetermined:       return .unknown
+        @unknown default:          return .unknown
+        }
+    }
+
+    /// 只读查询蓝牙授权状态（不弹授权窗），提供系统设置深链。
+    static func bluetooth() -> EnvCheckResult {
+        EnvCheckResult(
+            state: bluetoothState(from: CBCentralManager.authorization),
+            guideURL: URL(string:
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth"))
+    }
+
+    // MARK: - 屏幕录制（Screen Recording，可选 · 窗口选择器实时缩略图）
+
+    /// 只读查询屏幕录制权限（CGPreflightScreenCaptureAccess 绝不触发系统弹窗）。
+    static func screenRecording() -> EnvCheckResult {
+        EnvCheckResult(
+            state: CGPreflightScreenCaptureAccess() ? .granted : .denied,
+            guideURL: URL(string:
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))
     }
 
     // MARK: - BlackHole 虚拟声卡

@@ -35,6 +35,7 @@ func shortcutWarning(key: String, mods: [String]) -> String? {
 /// 已拍板：Esc = 录入 Esc 键；取消用右上角 X 按钮。
 @MainActor
 struct ShortcutRecorderSheet: View {
+    nonisolated static let cancelHintText = "直接按下真实组合键，左右修饰键自动区分；Esc 也会被录入，取消请点右上角关闭按钮"
     var onConfirm: (Action) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -58,7 +59,7 @@ struct ShortcutRecorderSheet: View {
                     .font(.title3.weight(.medium))
                     .foregroundStyle(Color.accentColor)
                     .padding(.vertical, 10)
-                Text("直接按下真实组合键，左右修饰键自动区分；Esc 也会被录入，取消请点右上角 ✕")
+                Text(Self.cancelHintText)
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             } else {

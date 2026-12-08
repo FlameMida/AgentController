@@ -72,18 +72,18 @@
   - `enum HUDDisplayMode: String, CaseIterable`（`activeScreen` / `primaryScreen`）与 `ActiveScreen.current(frontAppPid: pid_t?, mode: HUDDisplayMode) -> NSScreen?`
   - `Notification.Name.agentControllerShowHealthCheck`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/UI/DesignSystem.swift`（`GlassSurface.selfCheck`）与 `Sources/AgentController/App/SelfTest.swift` 新增测试：
   1. 「静态与纯逻辑自检拦截 Emoji 与暗色玻璃降级违例」：断言 `GlassSurface.appearance(kind: .darkOverlay, glassAvailable: true, reduceTransparency: true) == .opaqueDark`、`glassAvailable: false, reduceTransparency: false == .material`、`glassAvailable: false, reduceTransparency: true == .opaqueDark`，断言 `Radius.card == 14 && Radius.overlay == 20`，断言 `ShortcutRecorderSheet.cancelHintText` 零 Emoji/Dingbat（`!SecureInputTips.containsEmoji(...)`）。
   2. 「关闭 Secure Input 混合接管切至 .secureInputPassthrough 且暂停态始终优先」：断言 `mappingMode(secureInput: false, suspended: true, captured: false, takeoverEnabled: false) == .relay`、`mappingMode(secureInput: true, suspended: true, captured: false, takeoverEnabled: false) == .secureInputPaused`、`mappingMode(secureInput: true, suspended: false, captured: false, takeoverEnabled: false) == .secureInputPassthrough`、`pairs(for: .secureInputPassthrough, model: .rc003)` 仅含 `silentUsages`、`IOHIDOnlyFilter.allowedKeys(for: .secureInputPassthrough)` 为空集。
   3. 「引擎重置与暂停触发高危确认取消回调与 8 容量 MRU 栈」：在 `mapping` 套件断言 `MappingEngine` 调用 `resetInputState()` 与 `setSuspended(true)` 均触发 `onCancelOverlayConfirm`；断言 `KeyMapperApp.mruCapacity == 8`；断言 `ActiveScreen.resolve(..., mode: .primaryScreen)` 固定返回主屏、`EnvironmentCheck.bluetoothState(from:)` 三态映射正确。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检与目标断言核验（本机 `swiftc -parse` 验证语法，推送/CI 或非 SwiftUI 核心切片跑通失败断言；预期 `GlassSurface` 缺少 `.darkOverlay`/`.opaqueDark`、`MappingMode` 缺少 `.secureInputPassthrough`、`mruCapacity == 5` 触发目标 `FAIL`）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 更新 `DesignSystem.swift`：`Palette` 落地 `DESIGN.md` V1 色板、`Radius` 升级 `card = 14 / overlay = 20` 及 `xs/sm/md/lg/xl/full`、`GlassKind` 增 `.darkOverlay`、`GlassAppearance` 增 `.opaqueDark`（`GlassSurfaceModifier` 在 `.darkOverlay` 玻璃/材质下叠深黑曜半透明底 `#161923` 与 `#272D3F` 细边，`.opaqueDark` 用不透明 `#161923` + 细边）。
   2. 修正 `ActionPicker.swift:61` 提示语（去掉 `✕` `U+2715`，改为 `"取消请点右上角关闭按钮"` 并抽出 `ShortcutRecorderSheet.cancelHintText` 供自测）；将 `miremoteShowHealthCheck` 重命名为 `agentControllerShowHealthCheck`（同步 `RootView.swift` / `StatusItemController.swift`）并清理 `MiRemote` 旧注释。
@@ -92,16 +92,16 @@
   5. 更新 `MappingEngine.swift`：新增 `onCancelOverlayConfirm`，在 `_resetInputState` 与 `setSuspended(true)` 中经 `mainDispatch` 回调。
   6. 更新 `EnvironmentCheck.swift`（新增 `screenRecording()`、`bluetooth()`、`bluetoothState(from:)`）与 `ScreenGeometry.swift`（新增 `HUDDisplayMode` 与 `ActiveScreen.resolve/current` 的 `mode` 重载）；`build.sh` 新增 `-framework ScreenCaptureKit`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描（推送 CI 时验 `--self-test mapping` / `hid` / `ui`）。
   预期：语法、脚本与零 Emoji 扫描全绿，核心单测全过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T01): 收敛 V1 设计令牌与暗色玻璃降级并补齐引擎开关与防误触契约"`
 
-红转绿记录：
+红转绿记录：静态与纯逻辑自检（.darkOverlay/.opaqueDark、.secureInputPassthrough 两层优先级、onCancelOverlayConfirm、mruCapacity==8、EnvironmentCheck 蓝牙/屏幕录制、HUDDisplayMode、零 Emoji） | 本地 `swiftc -parse` + 完整类型检查过滤（`real_non_macro_errors=0`）+ `ZERO_EMOJI_OK`（全量 `--self-test` 交 `xcode-27` CI 闭环验证） | `feat(T01)`
 
 ---
 

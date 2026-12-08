@@ -7,11 +7,30 @@ struct ScreenBox: Equatable {
     let visibleFrame: CGRect
 }
 
-/// 活跃屏解析：光标所在屏 > 前台窗所在屏 > 主屏。
+/// 多显示器浮层与 HUD 落屏偏好（通用页配置，存 UserDefaults）。
+enum HUDDisplayMode: String, CaseIterable, Sendable {
+    case activeScreen
+    case primaryScreen
+
+    var title: String {
+        switch self {
+        case .activeScreen:  return "跟随活跃显示器"
+        case .primaryScreen: return "固定主显示器"
+        }
+    }
+}
+
+/// 活跃屏解析：光标所在屏 > 前台窗所在屏 > 主屏；支持固定主显示器偏好。
 enum ActiveScreen {
     /// 纯逻辑活跃屏挑选（AppKit 坐标系；screens[0] 约定为主屏）。
-    static func resolve(cursorPoint: CGPoint, frontWindowFrame: CGRect?, screens: [ScreenBox]) -> ScreenBox? {
+    static func resolve(cursorPoint: CGPoint,
+                        frontWindowFrame: CGRect?,
+                        screens: [ScreenBox],
+                        mode: HUDDisplayMode = .activeScreen) -> ScreenBox? {
         guard !screens.isEmpty else { return nil }
+        if mode == .primaryScreen {
+            return screens.first
+        }
         if let hit = screens.first(where: { $0.frame.contains(cursorPoint) }) {
             return hit
         }
@@ -34,16 +53,19 @@ enum ActiveScreen {
         return screens.first
     }
 
-    /// 运行时获取当前活跃屏（主线程调用）。优先顺序：光标屏 > 前台窗屏 > 主屏。
+    /// 运行时获取当前目标屏（主线程调用）。
     @MainActor
-    static func current(frontAppPid: pid_t? = nil) -> NSScreen? {
+    static func current(frontAppPid: pid_t? = nil, mode: HUDDisplayMode = .activeScreen) -> NSScreen? {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return NSScreen.main }
+        if mode == .primaryScreen {
+            return screens.first
+        }
         let boxes = screens.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
         let cursor = NSEvent.mouseLocation
         let pid = frontAppPid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         let winFrame = pid.flatMap { frontWindowAppKitFrame(pid: $0, primaryHeight: screens[0].frame.height) }
-        guard let resolved = resolve(cursorPoint: cursor, frontWindowFrame: winFrame, screens: boxes),
+        guard let resolved = resolve(cursorPoint: cursor, frontWindowFrame: winFrame, screens: boxes, mode: mode),
               let idx = boxes.firstIndex(of: resolved) else {
             return NSScreen.main ?? screens.first
         }

@@ -1513,10 +1513,11 @@ enum SelfTest {
             s = KeyMapperApp.mruPush(s, "b")
             expect(s == ["b", "c", "a"], "MRU 重复项上浮去重", "\(s)")
             s = KeyMapperApp.mruPush(s, "d")
-            expect(s == ["d", "b", "c", "a"], "MRU 容量 5 内不截断", "\(s)")
-            s = KeyMapperApp.mruPush(s, "e"); s = KeyMapperApp.mruPush(s, "f")
-            expect(s == ["f", "e", "d", "b", "c"], "MRU 容量截断到 5", "\(s)")
-            expect(KeyMapperApp.mruBackTarget(s, current: "f") == "e", "MRU 回切=第一个非当前项")
+            expect(s == ["d", "b", "c", "a"], "MRU 容量 8 内不截断", "\(s)")
+            for id in ["e", "f", "g", "h", "i"] { s = KeyMapperApp.mruPush(s, id) }
+            expect(KeyMapperApp.mruCapacity == 8 && s == ["i", "h", "g", "f", "e", "d", "b", "c"],
+                   "MRU 容量升级至 8（8 节点液态玻璃轮盘）", "\(s)")
+            expect(KeyMapperApp.mruBackTarget(s, current: "i") == "h", "MRU 回切=第一个非当前项")
             expect(KeyMapperApp.mruBackTarget(["d"], current: "d") == nil, "MRU 只有当前项时无目标")
             expect(KeyMapperApp.mruBackTarget([], current: nil) == nil, "MRU 空栈无目标")
         }
@@ -2301,11 +2302,34 @@ enum SelfTest {
             expect(KR.mappingMode(secureInput: false, suspended: false, captured: false) == .relay
                    && KR.mappingMode(secureInput: false, suspended: true, captured: false) == .relay
                    && KR.mappingMode(secureInput: false, suspended: false, captured: true) == .relay
+                   && KR.mappingMode(secureInput: false, suspended: true, captured: false, takeoverEnabled: false) == .relay
                    && KR.mappingMode(secureInput: true, suspended: false, captured: false) == .secureInputBase
                    && KR.mappingMode(secureInput: true, suspended: false, captured: true) == .secureInputCaptured
                    && KR.mappingMode(secureInput: true, suspended: true, captured: false) == .secureInputPaused
-                   && KR.mappingMode(secureInput: true, suspended: true, captured: true) == .secureInputPaused,
-                   "Secure Input 四态映射判据：relay / secureInputBase / secureInputCaptured / secureInputPaused")
+                   && KR.mappingMode(secureInput: true, suspended: true, captured: true) == .secureInputPaused
+                   && KR.mappingMode(secureInput: true, suspended: true, captured: false, takeoverEnabled: false) == .secureInputPaused
+                   && KR.mappingMode(secureInput: true, suspended: false, captured: false, takeoverEnabled: false) == .secureInputPassthrough
+                   && KR.mappingMode(secureInput: true, suspended: false, captured: true, takeoverEnabled: false) == .secureInputPassthrough,
+                   "关闭 Secure Input 混合接管切至 .secureInputPassthrough 且暂停态始终优先")
+
+            let passthroughPairs = KR.pairs(for: .secureInputPassthrough, model: .rc003)
+            let silentOnly = Set(RemoteRegistry.silentUsages(for: .rc003).map(\.hidutilValue))
+            expect(Set(passthroughPairs.map(\.src)) == silentOnly
+                   && passthroughPairs.allSatisfy { $0.dst == KR.inertUsage64 }
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPassthrough, suspended: false).isEmpty,
+                   ".secureInputPassthrough 仅保语音键静默且 IOHID 放行空集")
+
+            // 引擎重置与暂停触发高危确认取消回调
+            do {
+                final class NoopRunner: ActionRunning { func run(_ action: Action) {} }
+                var cancelCount = 0
+                let eng = MappingEngine(config: defaultConfig(), runner: NoopRunner(), delegate: nil,
+                                        dispatch: { $0() }, scheduleAfter: { _, _ in }, mainDispatch: { $0() })
+                eng.onCancelOverlayConfirm = { cancelCount += 1 }
+                eng.resetInputState(reason: "蓝牙断连")
+                eng.setSuspended(true)
+                expect(cancelCount == 2, "引擎重置与暂停触发高危确认取消回调", "count=\(cancelCount)")
+            }
 
             expect(!KR.isCaptured(route: TapRoute())
                    && KR.isCaptured(route: TapRoute(effectiveLayer: 2))
@@ -3120,9 +3144,22 @@ enum SelfTest {
             let fallback = ActiveScreen.resolve(cursorPoint: CGPoint(x: 9999, y: 9999),
                                                 frontWindowFrame: nil,
                                                 screens: screens)
-            expect(byCursor == leftBox && byWindow == leftBox && fallback == mainBox,
-                   "ActiveScreen.resolve 优先级：光标屏 > 前台窗屏 > 主屏",
-                   "cursor=\(String(describing: byCursor?.frame)) win=\(String(describing: byWindow?.frame)) fb=\(String(describing: fallback?.frame))")
+            let forcedPrimary = ActiveScreen.resolve(cursorPoint: CGPoint(x: -500, y: 300),
+                                                     frontWindowFrame: CGRect(x: -1200, y: 100, width: 800, height: 600),
+                                                     screens: screens,
+                                                     mode: .primaryScreen)
+            expect(byCursor == leftBox && byWindow == leftBox && fallback == mainBox && forcedPrimary == mainBox,
+                   "ActiveScreen.resolve 优先级：光标屏 > 前台窗屏 > 主屏，固定主屏模式恒返主屏",
+                   "cursor=\(String(describing: byCursor?.frame)) win=\(String(describing: byWindow?.frame)) fb=\(String(describing: fallback?.frame)) pri=\(String(describing: forcedPrimary?.frame))")
+
+            expect(!SecureInputTips.containsEmoji(ShortcutRecorderSheet.cancelHintText),
+                   "静态与纯逻辑自检拦截 Emoji：ShortcutRecorderSheet 提示零 Emoji/Dingbat")
+            expect(EnvironmentCheck.bluetoothState(from: .allowedAlways) == .granted
+                   && EnvironmentCheck.bluetoothState(from: .denied) == .denied
+                   && EnvironmentCheck.bluetoothState(from: .restricted) == .denied
+                   && EnvironmentCheck.bluetoothState(from: .notDetermined) == .unknown
+                   && EnvironmentCheck.screenRecording().guideURL?.absoluteString.contains("Privacy_ScreenCapture") == true,
+                   "EnvironmentCheck 蓝牙与屏幕录制只读检测及系统设置深链")
 
             let rects = [mainBox.frame, leftBox.frame]
             let union = DisplayBounds.union(of: rects)
