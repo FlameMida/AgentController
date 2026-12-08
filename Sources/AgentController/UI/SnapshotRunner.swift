@@ -15,7 +15,10 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         "remote-3d-g9n9n-side-dark",
         "remote-fs3d-rc003-dark",
     ]
-    nonisolated static let voiceSnapshotNames: [String] = []
+    nonisolated static let voiceSnapshotNames: [String] = [
+        "voice-probed-light",
+        "voice-bh-missing-dark",
+    ]
     private let outDir: URL
     private var model: AppModel!
     private var nav: SettingsNav!
@@ -82,6 +85,71 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         nav.remoteViewMode = .threeD
         nav.remoteAnnotationLayer = .base
         permissions.setSnapshotMissing(nil)
+        seedVoiceSnapshotState()
+    }
+
+    /// 为语音页、首启第 2 步与体检页注入确定性探测与 BlackHole 状态，避免 CI 依赖宿主机环境。
+    private func seedVoiceSnapshotState(
+        toolID: VoiceToolID = .chatterfly,
+        blackHole: BlackHoleStatus = .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
+        upstream: BlackHoleUpstreamStatus = .upToDate(bundledVersion: "0.7.1"),
+        voiceMode: VoiceMode = .remoteMic,
+        gainDb: Double = 6.0
+    ) {
+        model.voiceProbes = [
+            .chatterfly: VoiceProbeResult(
+                toolID: .chatterfly,
+                installed: true,
+                status: .probed,
+                badgeText: "已从本机同步",
+                shortcut: VoiceShortcut(keyName: "right_option"),
+                mode: "hold",
+                globalVoiceEnabled: true,
+                sourcePath: "~/Library/Application Support/Chatterfly/ChatterflyPY.users/00000001/UserPreferences.plist",
+                detailText: "已开启「非中文状态下支持语音输入」，按住语音键直接发送热键无需切换输入法"
+            ),
+            .doubao: VoiceProbeResult(
+                toolID: .doubao,
+                installed: true,
+                status: .defaultFallback,
+                badgeText: "已安装 · 默认热键",
+                shortcut: VoiceShortcut(keyName: "right_option"),
+                mode: "hold",
+                globalVoiceEnabled: false,
+                sourcePath: nil,
+                detailText: "已检出豆包输入法，使用默认右侧 Option"
+            ),
+            .bageshuo: VoiceProbeResult(
+                toolID: .bageshuo,
+                installed: false,
+                status: .defaultFallback,
+                badgeText: "未安装 · 默认热键",
+                shortcut: VoiceShortcut(keyName: "right_ctrl"),
+                mode: "hold",
+                globalVoiceEnabled: true,
+                sourcePath: nil,
+                detailText: "未检出网易叭哥说本地配置，使用默认热键（可随时录制覆盖）"
+            ),
+            .custom: VoiceProbeResult(
+                toolID: .custom,
+                installed: true,
+                status: .systemDictation,
+                badgeText: "已读取系统听写",
+                shortcut: VoiceShortcut(keyName: "left_ctrl"),
+                mode: "double",
+                globalVoiceEnabled: true,
+                sourcePath: "~/Library/Preferences/com.apple.symbolichotkeys.plist (ID 164)",
+                detailText: "已从 macOS 系统听写快捷键配置读取修饰键双击触发"
+            ),
+        ]
+        model.blackHoleStatus = blackHole
+        model.blackHoleUpstream = upstream
+        model.blackHoleBusy = false
+        model.blackHoleActionMessage = nil
+        model.voiceMode = voiceMode
+        model.voiceGainDb = gainDb
+        model.levelBars = [0.14, 0.28, 0.46, 0.68, 0.54, 0.74, 0.48, 0.36, 0.52, 0.64, 0.42, 0.24]
+        model.selectVoiceTool(toolID, for: "global")
     }
 
     private func setTheme(dark: Bool) {
@@ -182,6 +250,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         }
         win("sheet-health-light", delay: 1.8) { [self] in
             setConnected(); permissions.setSnapshotMissing("输入监控"); nav.page = .general
+            model.blackHoleStatus = .updateAvailable(installedVersion: "0.6.1", bundledVersion: "0.7.1")
             nav.showHealthCheck = true
         }
         win("sheet-reauth-light", delay: 1.8) { [self] in
@@ -191,6 +260,9 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         for step in 0..<3 {
             win("onb-\(step + 1)-light", delay: 1.8) { [self] in
                 closeSheets(); setConnected(); nav.page = .mapping
+                if step == 1 {
+                    model.blackHoleStatus = .notInstalled(bundledVersion: "0.7.1")
+                }
                 if step == 2 { model.connected = false; model.batteryPercent = nil }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     self.nav.onboardingStep = step
@@ -338,6 +410,34 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             model.selectedKey = .ok
             openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
             nav.showFullscreen3D = true
+        }
+        // 语音工作台确定性快照（已探测 Chatterfly + BlackHole 缺失态，直接消费唯一清单）
+        let voiceSnaps = Self.voiceSnapshotNames
+        win(voiceSnaps[0], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected()
+            seedVoiceSnapshotState(
+                toolID: .chatterfly,
+                blackHole: .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
+                upstream: .upToDate(bundledVersion: "0.7.1"),
+                voiceMode: .remoteMic,
+                gainDb: 6.0
+            )
+            openSettings(size: CGSize(width: 1120, height: 700), page: .voice)
+        }
+        win(voiceSnaps[1], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected()
+            seedVoiceSnapshotState(
+                toolID: .bageshuo,
+                blackHole: .notInstalled(bundledVersion: "0.7.1"),
+                upstream: .upstreamNewer(
+                    latestVersion: "0.8.0",
+                    bundledVersion: "0.7.1",
+                    releaseURL: URL(string: "https://github.com/ExistentialAudio/BlackHole/releases/tag/v0.8.0")!
+                ),
+                voiceMode: .remoteMic,
+                gainDb: 3.0
+            )
+            openSettings(size: CGSize(width: 1120, height: 700), page: .voice)
         }
         return steps
     }

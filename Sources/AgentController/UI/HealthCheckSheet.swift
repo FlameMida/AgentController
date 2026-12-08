@@ -11,7 +11,16 @@ struct HealthCheckSheet: View {
 
     nonisolated static func blackHoleCheckPresentation(for status: BlackHoleStatus)
         -> (state: ItemState, detail: String, actionTitle: String?) {
-        (.warn, "", nil)
+        switch status {
+        case .ready(let installed, _):
+            return (.ok, "v\(installed) · \(CoreAudioDevices.blackHole2chUID) 双向流就绪", nil)
+        case .updateAvailable(let installed, let bundled):
+            return (.warn, "当前 v\(installed)，随包内置官方原签 v\(bundled) 可一键升级", "一键升级至内置 v\(bundled)")
+        case .needsReload(let installed, _):
+            return (.warn, "已安装 v\(installed)，但 \(CoreAudioDevices.blackHole2chUID) 尚未加载，需重载音频服务", "重载音频服务")
+        case .notInstalled(let bundled):
+            return (.warn, "未安装（随包内置官方原签 v\(bundled)，不用语音可忽略）", "一键安装 BlackHole 2ch")
+        }
     }
 
     struct Item: Identifiable {
@@ -56,8 +65,11 @@ struct HealthCheckSheet: View {
                             }
                         }
                         Spacer()
-                        if item.state != .ok, let title = item.actionTitle, let act = item.action {
-                            Button(title) { act() }.controlSize(.small)
+                        if item.state != .ok && item.state != .checking,
+                           let title = item.actionTitle, let act = item.action {
+                            Button(title) { act() }
+                                .controlSize(.small)
+                                .noWrap()
                         }
                     }
                     .padding(.horizontal, 14)
@@ -81,8 +93,11 @@ struct HealthCheckSheet: View {
                     runChecks()
                 }
         }
-        .frame(width: 480)
+        .frame(width: 510)
         .onAppear { runChecks() }
+        .onChange(of: model.blackHoleStatus) { _, _ in syncBlackHoleItem() }
+        .onChange(of: model.blackHoleBusy) { _, _ in syncBlackHoleItem() }
+        .onChange(of: model.blackHoleActionMessage) { _, _ in syncBlackHoleItem() }
     }
 
     @ViewBuilder
@@ -128,12 +143,12 @@ struct HealthCheckSheet: View {
                     : (.bad, "检查电量、靠近 Mac，或在蓝牙面板重连", "打开蓝牙设置",
                        { if let u = r.guideURL { NSWorkspace.shared.open(u) } })
             }),
-            ("blackhole", {
-                let r = EnvironmentCheck.blackHole()
-                return r.state == .granted
-                    ? (.ok, "", nil, nil)
-                    : (.warn, "遥控器麦克风模式不可用（不用语音可忽略）", "去下载",
-                       { if let u = r.guideURL { NSWorkspace.shared.open(u) } })
+            ("blackhole", { [weak model] in
+                guard let model else { return (.warn, "", nil, nil) }
+                if !PermissionStatus.snapshotMode && !model.blackHoleBusy {
+                    model.refreshBlackHoleStatus()
+                }
+                return makeBlackHoleRowTuple(for: model)
             }),
             ("tap", { [weak model] in
                 guard let model, let services = model.services, services.started else {
@@ -173,5 +188,39 @@ struct HealthCheckSheet: View {
                 if i == checks.count - 1 { checked = true }
             }
         }
+    }
+
+    private func makeBlackHoleRowTuple(for model: AppModel)
+        -> (ItemState, String, String?, (() -> Void)?) {
+        if model.blackHoleBusy {
+            return (.checking, model.blackHoleActionMessage ?? "正在校验并处理 BlackHole 2ch…", nil, nil)
+        }
+        let status = model.blackHoleStatus
+        let pres = Self.blackHoleCheckPresentation(for: status)
+        let detail: String
+        if !status.isReady, let msg = model.blackHoleActionMessage, !msg.isEmpty {
+            detail = "\(pres.detail)（\(msg)）"
+        } else {
+            detail = pres.detail
+        }
+        let action: (() -> Void)?
+        switch status {
+        case .ready:
+            action = nil
+        case .needsReload:
+            action = { model.reloadBlackHoleCoreAudio() }
+        case .notInstalled, .updateAvailable:
+            action = { model.installOrUpgradeBlackHole() }
+        }
+        return (pres.state, detail, pres.actionTitle, action)
+    }
+
+    private func syncBlackHoleItem() {
+        guard let idx = items.firstIndex(where: { $0.id == "blackhole" }) else { return }
+        let (state, detail, actionTitle, action) = makeBlackHoleRowTuple(for: model)
+        items[idx].state = state
+        items[idx].detail = detail
+        items[idx].actionTitle = actionTitle
+        items[idx].action = action
     }
 }

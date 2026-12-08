@@ -354,7 +354,7 @@
   - `HealthCheckSheet.blackHoleCheckPresentation(for: BlackHoleStatus) -> (state: ItemState, detail: String, actionTitle: String?)`
   - `SnapshotRunner.voiceSnapshotNames: [String]`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`ui` 套件）新增测试「首启第 2 步与体检支持一键安装并校验 BlackHole2ch_UID」：
   1. 验证 `OnboardingWizard.blackHoleActionTitle(for:)` 在 `.notInstalled` 返回「一键安装 BlackHole 2ch」、`.updateAvailable` 返回「一键升级至内置 v0.7.1」、`.needsReload` 返回「重载音频服务」；
@@ -362,17 +362,17 @@
   3. 验证 `HealthCheckSheet.blackHoleCheckPresentation(for:)` 对 4 种 `BlackHoleStatus` 返回准确状态、含版本号/UID 说明与一键动作标题；
   4. 验证 `SnapshotRunner.voiceSnapshotNames` 非空且包含目标语音快照名。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行 `./build.sh && .build/AgentController --self-test ui`，确认目标断言输出 `FAIL [ui]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 升级 `OnboardingWizard.swift` 第 2 步为内置 `v0.7.1` 一键安装/升级/重载 + 自动轮询 `BlackHole2ch_UID`，移除豆包硬编码；第 3 步提示改用 `pairingVoiceTip(for:)`。
   2. 升级 `HealthCheckSheet.swift` BlackHole 行走 `AppModel` 一键安装/重载与状态刷新。
   3. 更新 `SnapshotRunner.swift` 新增 `voice-probed-light`、`voice-bh-missing-dark` 等可控快照（隔离真实系统依赖确保 CI 确定性渲染）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行 `./build.sh && .build/AgentController --self-test ui && bash -n scripts/*.sh`，预期全绿。
 
@@ -384,7 +384,7 @@
 
   `git commit -m "feat(T07): 升级首启向导与一键体检 BlackHole 内置部署并完成语音页 CI 快照自查"`
 
-红转绿记录：[执行时填写]
+红转绿记录：首启第 2 步与体检支持一键安装并校验 BlackHole2ch_UID | `xcode-27` Run `47976311523` (`6d98ce6`) 唯一 `FAIL [ui]` (`act=false tips=false/true health=false snap=false`) | 见本次 T07 提交及随后的 `xcode-27` 全量 CI 与截图核验
 
 ---
 

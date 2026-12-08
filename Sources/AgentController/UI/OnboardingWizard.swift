@@ -74,11 +74,16 @@ struct OnboardingWizard: View {
     }
 
     nonisolated static func blackHoleActionTitle(for status: BlackHoleStatus) -> String {
-        ""
+        switch status {
+        case .ready:                     return "重新校验驱动状态"
+        case .needsReload:               return "重载音频服务"
+        case .updateAvailable(_, let b): return "一键升级至内置 v\(b)"
+        case .notInstalled:              return "一键安装 BlackHole 2ch"
+        }
     }
 
     nonisolated static func pairingVoiceTip(for descriptor: VoiceToolDescriptor) -> String {
-        ""
+        "使用遥控器麦克风模式前，请确认「\(descriptor.name)」内麦克风为「跟随系统默认输入」或 BlackHole 2ch。"
     }
 
     @EnvironmentObject var model: AppModel
@@ -95,15 +100,11 @@ struct OnboardingWizard: View {
     @State private var bt: EnvCheckState = .unknown
     /// 必须强持有到 CoreBluetooth 回调返回；瞬时创建后立即释放会让首次授权弹窗不可靠。
     @State private var bluetoothPermissionManager: CBCentralManager?
-    @State private var blackhole: EnvCheckState = .unknown
     @State private var remote: EnvCheckState = .unknown
     @State private var pollTimer: Timer?
     @State private var scanTooLong = false
     @State private var axRequestOpened = false
     @State private var imRequestOpened = false
-    // BlackHole 安装后重启音频服务
-    @State private var coreAudioBusy = false
-    @State private var coreAudioMsg: String?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -166,7 +167,7 @@ struct OnboardingWizard: View {
                         .disabled(!(ax == .granted && im == .granted && bt == .granted))
                         .help(ax == .granted && im == .granted && bt == .granted ? "" : "授权全部完成后继续")
                 } else if step == 1 {
-                    Button(blackhole == .granted ? "下一步" : "跳过") { step = 2 }
+                    Button(model.blackHoleStatus.isReady ? "下一步" : "跳过") { step = 2 }
                         .buttonStyle(.borderedProminent)
                         .noWrap()
                 } else {
@@ -180,7 +181,7 @@ struct OnboardingWizard: View {
             }
         }
         .padding(24)
-        .frame(width: 460, height: 470)
+        .frame(width: 500, height: 470)
         .glassSheetBackground()
         .onAppear { startPolling() }
         .onDisappear {
@@ -225,66 +226,157 @@ struct OnboardingWizard: View {
         }
     }
 
-    // 第 2 步 · BlackHole
+    // 第 2 步 · 内置 BlackHole 2ch 虚拟声卡与首选语音工具（对齐定稿 v16 onb-bh）
     private var blackHoleStep: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("第 2 步 · BlackHole 虚拟声卡").font(.title3.bold())
-            Text("语音输入（遥控器麦克风模式）需要它把音频接进豆包输入法。不用语音可跳过。")
+        let status = model.blackHoleStatus
+        let ready = status.isReady
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("第 2 步 · 内置虚拟声卡与语音工具").font(.title3.bold())
+            Text("AgentController 内置官方原签 BlackHole 2ch (v\(status.bundledVersion))，用于把遥控器语音安全送入你选择的语音输入工具。不用语音可跳过。")
                 .font(.caption).foregroundStyle(.secondary)
+
             PermissionGroup {
-            PermissionCheckRow(icon: "waveform", title: "BlackHole 2ch",
-                               explain: "/Library/Audio/Plug-Ins/HAL/",
-                               state: blackhole,
-                               actionTitle: "下载安装包") {
-                if let url = EnvironmentCheck.blackHole().guideURL { NSWorkspace.shared.open(url) }
-            }
-            }
-            if blackhole != .granted {
-                Text("① 点「下载安装包」到官方页面下载 .pkg 并双击安装（安装要输开机密码——用于注册虚拟声卡，安全）。\n② 装好后系统有时不会立刻识别，点下面的按钮重启音频服务（声音会中断约 1 秒，属正常）。\n③ 检测到驱动后本行自动亮绿灯并进入下一步。")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    Button {
-                        restartCoreAudio()
-                    } label: {
-                        if coreAudioBusy {
-                            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("重启音频服务中…") }
-                        } else {
-                            Text("我已安装，重启音频服务")
-                        }
+                // 行 1：内置 BlackHole 2ch 驱动状态与一键部署
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(LinearGradient(
+                                colors: ready ? [Color.green, Color.green.opacity(0.75)]
+                                              : [Color.orange, Color.orange.opacity(0.75)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ))
+                        Image(systemName: "waveform")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
                     }
-                    .disabled(coreAudioBusy)
-                    if let coreAudioMsg {
-                        Text(coreAudioMsg).font(.caption).foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("BlackHole 2ch").font(.callout.weight(.medium)).noWrap()
+                            Text("内置 v\(status.bundledVersion)")
+                                .font(.system(size: 10, weight: .medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Color.accentColor)
+                                .noWrap()
+                        }
+                        Text(onboardingBlackHoleSubtitle(for: status))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    if ready {
+                        Label("已就绪", systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                            .noWrap()
+                    } else if model.blackHoleBusy {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.small)
+                            Text("处理中…").font(.caption).foregroundStyle(.secondary).noWrap()
+                        }
+                    } else {
+                        Button(Self.blackHoleActionTitle(for: status)) {
+                            triggerOnboardingBlackHoleAction()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .noWrap()
                     }
                 }
-                Text("重启音频服务会弹管理员密码框（执行 killall coreaudiod，让系统重新加载声卡驱动）。")
-                    .font(.footnote).foregroundStyle(.tertiary)
+                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
+
+                PermissionDivider()
+
+                // 行 2：首选语音输入工具选择（零豆包硬编码）
+                HStack(spacing: 10) {
+                    VoiceBrandLogoView(toolID: model.activeVoiceToolID, size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("首选语音工具").font(.callout.weight(.medium)).noWrap()
+                        Text("支持 Chatterfly、豆包、叭哥说或自定义")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Picker("", selection: Binding(
+                        get: { model.activeVoiceToolID },
+                        set: { model.selectVoiceTool($0, for: "global") }
+                    )) {
+                        ForEach(VoiceToolID.allCases) { tool in
+                            let desc = VoiceToolRegistry.descriptor(for: tool)
+                            let installed = model.voiceProbe(for: tool)?.installed == true && tool != .custom
+                            Text(installed ? "\(desc.name)（已安装）" : desc.name)
+                                .tag(tool)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(maxWidth: 185)
+                }
+                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
+            }
+
+            if let msg = model.blackHoleActionMessage, !msg.isEmpty {
+                HStack(spacing: 6) {
+                    if model.blackHoleBusy {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: ready ? "checkmark.circle.fill" : "info.circle.fill")
+                            .foregroundStyle(ready ? .green : .orange)
+                    }
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(ready ? .green : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if ready {
+                Label("BlackHole 2ch（\(CoreAudioDevices.blackHole2chUID)）已就绪，可继续下一步",
+                      systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
             } else {
-                Label("已安装，可继续下一步", systemImage: "checkmark.circle.fill")
-                    .font(.caption).foregroundStyle(.green)
+                Text("单次管理员授权即可完成：先校验 SHA-256 与 Apple Developer ID 开发者原签，再静默安装 .pkg、重载 coreaudiod 并轮询校验 \(CoreAudioDevices.blackHole2chUID)。")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    /// 「我已安装，重启音频服务」：osascript 管理员执行 killall coreaudiod。
-    private func restartCoreAudio() {
-        coreAudioBusy = true
-        coreAudioMsg = nil
-        DispatchQueue.global().async {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            p.arguments = ["-e",
-                "do shell script \"killall coreaudiod\" with administrator privileges with prompt \"AgentController 需要重启音频服务以加载 BlackHole 驱动\""]
-            var ok = false
-            do {
-                try p.run()
-                p.waitUntilExit()
-                ok = p.terminationStatus == 0
-            } catch { ok = false }
-            DispatchQueue.main.async {
-                coreAudioBusy = false
-                coreAudioMsg = ok ? "已重启，正在重新检测…" : "未完成（可能取消了密码框），可重试"
-            }
+    private func onboardingBlackHoleSubtitle(for status: BlackHoleStatus) -> String {
+        switch status {
+        case .ready(let installed, _):
+            return "v\(installed) · \(CoreAudioDevices.blackHole2chUID) 双向流已就绪"
+        case .updateAvailable(let installed, let bundled):
+            return "当前 v\(installed)，可一键升级至内置 v\(bundled)"
+        case .needsReload(let installed, _):
+            return "已装 v\(installed)，需重载 coreaudiod 激活 \(CoreAudioDevices.blackHole2chUID)"
+        case .notInstalled:
+            return "单次管理员授权完成官方原签安装与 \(CoreAudioDevices.blackHole2chUID) 校验"
+        }
+    }
+
+    private func triggerOnboardingBlackHoleAction() {
+        switch model.blackHoleStatus {
+        case .needsReload:
+            model.reloadBlackHoleCoreAudio()
+        case .notInstalled, .updateAvailable:
+            model.installOrUpgradeBlackHole()
+        case .ready:
+            model.refreshBlackHoleStatus()
         }
     }
 
@@ -298,7 +390,7 @@ struct OnboardingWizard: View {
                 Text("完成后试试按遥控器上任意一个键——映射页的示意图会实时亮起。")
                     .font(.caption).foregroundStyle(.secondary)
                 if model.voiceMode == .remoteMic {
-                    Text("使用遥控器麦克风模式前，记得在豆包输入法设置里把麦克风选为 BlackHole 2ch。")
+                    Text(Self.pairingVoiceTip(for: model.activeVoiceToolDescriptor))
                         .font(.caption).foregroundStyle(.orange)
                 }
             } else {
@@ -345,6 +437,9 @@ struct OnboardingWizard: View {
     }
 
     private func startPolling() {
+        if !PermissionStatus.snapshotMode && model.voiceProbes.isEmpty {
+            model.reprobeVoiceTools(applyAutoProbed: false)
+        }
         refresh()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
             Task { @MainActor in refresh() }
@@ -357,14 +452,18 @@ struct OnboardingWizard: View {
         im = EnvironmentCheck.inputMonitoring().state
         bt = CBCentralManager.authorization == .allowedAlways ? .granted
             : (CBCentralManager.authorization == .notDetermined ? .unknown : .denied)
-        blackhole = EnvironmentCheck.blackHole().state
         remote = EnvironmentCheck.remoteConnected().state
+        // 快照模式保留 SnapshotRunner 注入的确定性 BlackHole 状态，且不自动跳步。
+        if PermissionStatus.snapshotMode { return }
+        if !model.blackHoleBusy {
+            model.refreshBlackHoleStatus()
+        }
         // 自动推进：当前步就绪 → 0.6s 后进下一步
         if step == 0, ax == .granted, im == .granted, bt == .granted {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 if step == 0 { step = 1 }
             }
-        } else if step == 1, blackhole == .granted {
+        } else if step == 1, model.blackHoleStatus.isReady, !model.blackHoleBusy {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 if step == 1 { step = 2 }
             }
