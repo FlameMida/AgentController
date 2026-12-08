@@ -366,4 +366,4 @@
 | R4-S1 老配置 v11 升级至 v12 补齐官方场景且保留用户自定义键位（含新装 13 场景层 0 保护） | `Contracts.swift`, `Presets.swift`, `AppServices.swift` | `SelfTest.swift` `config` 套件（全部 13 场景 tap+hold 保护，Run `47997394995` PASS） |
 | R5-S1 终端运行 Claude Code 进入层 2 时 HUD 与提示条展示 Claude Code 专属映射（含分类场景页零 Emoji） | `AppModel.swift`, `OverlayCenter.swift`, `MappingPage.swift`, `ProfilePage.swift`, `StatusItemController.swift` | `SelfTest.swift` `ui` 套件（HUD + HintBar 均含 `⌃O` 与 `⇧Tab`）+ `ui-snapshots`（Run `47997394995` PASS） |
 
-- **交付方式**：待询问门确认
+- **交付方式**：本地快进合并至 `main`（`9f2cb3d`），已清理隔离 worktree 与本地分支，并标记总路线图 `#4` 为 `done`（`xcode-27` CI Run `47997394995` 全绿）。
