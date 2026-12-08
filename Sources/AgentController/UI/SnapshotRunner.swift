@@ -15,6 +15,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         "remote-3d-g9n9n-side-dark",
         "remote-fs3d-rc003-dark",
     ]
+    nonisolated static let voiceSnapshotNames: [String] = []
     private let outDir: URL
     private var model: AppModel!
     private var nav: SettingsNav!

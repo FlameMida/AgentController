@@ -9,6 +9,11 @@ struct HealthCheckSheet: View {
 
     enum ItemState { case checking, ok, bad, warn }
 
+    nonisolated static func blackHoleCheckPresentation(for status: BlackHoleStatus)
+        -> (state: ItemState, detail: String, actionTitle: String?) {
+        (.warn, "", nil)
+    }
+
     struct Item: Identifiable {
         let id: String
         let name: String

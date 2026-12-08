@@ -73,6 +73,14 @@ struct OnboardingWizard: View {
         (model != .generic, false, [.home, .back])
     }
 
+    nonisolated static func blackHoleActionTitle(for status: BlackHoleStatus) -> String {
+        ""
+    }
+
+    nonisolated static func pairingVoiceTip(for descriptor: VoiceToolDescriptor) -> String {
+        ""
+    }
+
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 

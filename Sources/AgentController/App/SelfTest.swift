@@ -3529,5 +3529,69 @@ enum SelfTest {
                    "切换语音工具卡片联动信号链、键帽与对齐说明",
                    "linked=\(allLinkedOK) noDoubao=\(noDoubaoLeak) zeroEmoji=\(zeroEmoji) macSrc=\(macChain.source)")
         }
+
+        // ===== Subproject #3 T07: 首启第 2 步与体检支持一键安装并校验 BlackHole2ch_UID =====
+        do {
+            let sMissing = BlackHoleStatus.notInstalled(bundledVersion: "0.7.1")
+            let sUpgrade = BlackHoleStatus.updateAvailable(installedVersion: "0.6.1", bundledVersion: "0.7.1")
+            let sReload = BlackHoleStatus.needsReload(installedVersion: "0.7.1", bundledVersion: "0.7.1")
+            let sReady = BlackHoleStatus.ready(installedVersion: "0.7.1", bundledVersion: "0.7.1")
+
+            let actMissing = OnboardingWizard.blackHoleActionTitle(for: sMissing)
+            let actUpgrade = OnboardingWizard.blackHoleActionTitle(for: sUpgrade)
+            let actReload = OnboardingWizard.blackHoleActionTitle(for: sReload)
+            let actReady = OnboardingWizard.blackHoleActionTitle(for: sReady)
+            let actionsOK = actMissing == "一键安装 BlackHole 2ch"
+                && actUpgrade == "一键升级至内置 v0.7.1"
+                && actReload == "重载音频服务"
+                && !actReady.isEmpty
+
+            var tipsOK = true
+            var tipsNoDoubaoLeak = true
+            var allTexts: [String] = [actMissing, actUpgrade, actReload, actReady]
+            for tool in VoiceToolID.allCases {
+                let desc = VoiceToolRegistry.descriptor(for: tool)
+                let tip = OnboardingWizard.pairingVoiceTip(for: desc)
+                allTexts.append(tip)
+                if !tip.contains(desc.name) || !tip.contains("BlackHole 2ch") {
+                    tipsOK = false
+                }
+                if tool != .doubao && tip.contains("豆包") {
+                    tipsNoDoubaoLeak = false
+                }
+            }
+
+            let pReady = HealthCheckSheet.blackHoleCheckPresentation(for: sReady)
+            let pUpgrade = HealthCheckSheet.blackHoleCheckPresentation(for: sUpgrade)
+            let pReload = HealthCheckSheet.blackHoleCheckPresentation(for: sReload)
+            let pMissing = HealthCheckSheet.blackHoleCheckPresentation(for: sMissing)
+            allTexts.append(contentsOf: [
+                pReady.detail, pUpgrade.detail, pReload.detail, pMissing.detail,
+                pUpgrade.actionTitle ?? "", pReload.actionTitle ?? "", pMissing.actionTitle ?? "",
+            ])
+            let healthOK = pReady.state == .ok
+                && pReady.detail.contains("0.7.1")
+                && pReady.detail.contains(CoreAudioDevices.blackHole2chUID)
+                && pReady.actionTitle == nil
+                && pUpgrade.state == .warn
+                && pUpgrade.detail.contains("0.6.1")
+                && pUpgrade.detail.contains("0.7.1")
+                && pUpgrade.actionTitle == "一键升级至内置 v0.7.1"
+                && pReload.state == .warn
+                && pReload.detail.contains(CoreAudioDevices.blackHole2chUID)
+                && pReload.actionTitle == "重载音频服务"
+                && pMissing.state == .warn
+                && pMissing.detail.contains("0.7.1")
+                && pMissing.actionTitle == "一键安装 BlackHole 2ch"
+
+            let snapNames = SnapshotRunner.voiceSnapshotNames
+            let snapOK = snapNames.contains("voice-probed-light")
+                && snapNames.contains("voice-bh-missing-dark")
+            let zeroEmoji = allTexts.allSatisfy { !SecureInputTips.containsEmoji($0) }
+
+            expect(actionsOK && tipsOK && tipsNoDoubaoLeak && healthOK && snapOK && zeroEmoji,
+                   "首启第 2 步与体检支持一键安装并校验 BlackHole2ch_UID",
+                   "act=\(actionsOK) tips=\(tipsOK)/\(tipsNoDoubaoLeak) health=\(healthOK) snap=\(snapOK) zeroEmoji=\(zeroEmoji)")
+        }
     }
 }
