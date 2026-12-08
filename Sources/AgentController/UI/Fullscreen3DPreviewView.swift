@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 全屏 3D 交互预览叠层（深色玻璃背景 + 4 视角预设 + 标注过滤 + 4 槽底栏 + Esc 退出）。
+/// 全屏 3D 交互预览叠层（恒暗黑曜毛玻璃幕布 + 场景 Logo + 4 视角预设 + 标注过滤 + 自适应 4 槽底栏 + 空白短点/Esc 退出）。
 @MainActor
 struct Fullscreen3DPreviewView: View {
     struct SlotSummaryItem: Equatable, Sendable {
@@ -15,6 +15,11 @@ struct Fullscreen3DPreviewView: View {
     nonisolated static let cameraPresets: [Remote3DCameraPreset] = [
         .threeQuarter, .front, .side, .back,
     ]
+
+    /// 空白背景短点退出判定：拖拽距离严格小于 4pt 且射线未命中遥控器实体网格时关闭全屏预览。
+    nonisolated static func shouldDismissBackdrop(dragDistance: CGFloat, hitRemoteNode: Bool) -> Bool {
+        dragDistance < 4 && !hitRemoteNode
+    }
 
     /// 底部 4 槽摘要固定顺序：日常直按 / 长按动作 / TV 专属模式 / 按住 OK+方向。
     nonisolated static func slotSummary(config: MappingConfig,
@@ -44,12 +49,18 @@ struct Fullscreen3DPreviewView: View {
     @EnvironmentObject var model: AppModel
     @Binding var isPresented: Bool
     @Binding var layer: AnnotationLayer
+    var profile: String? = nil
+    var selectedKeyBinding: Binding<RemoteKey>? = nil
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var activePreset: Remote3DCameraPreset = .threeQuarter
     @State private var presetTrigger = 0
     @State private var showAllAnnotations = true
 
     private var activeModel: RemoteModel { model.displayRemoteModel }
+    private var effectiveProfile: String { profile ?? model.displayedProfileID }
+    private var activeSelectedBinding: Binding<RemoteKey> { selectedKeyBinding ?? $model.selectedKey }
+    private var activeSelectedKey: RemoteKey { activeSelectedBinding.wrappedValue }
 
     private var dimensionBadgeText: String? {
         guard let key = activeModel.manifestKey,
@@ -63,37 +74,31 @@ struct Fullscreen3DPreviewView: View {
     private var calloutItems: [CoplanarCalloutItem] {
         RemoteStageView.buildCalloutItems(model: activeModel,
                                           config: model.config,
-                                          profile: model.currentProfile,
+                                          profile: effectiveProfile,
                                           layer: layer)
     }
 
     var body: some View {
         ZStack {
-            // 深色玻璃全视口背景（#161923 + 棚拍径向微光）
-            RadialGradient(
-                colors: [
-                    Color(red: 0.133, green: 0.157, blue: 0.220),
-                    Color(red: 0.086, green: 0.098, blue: 0.137),
-                ],
-                center: .center,
-                startRadius: 40,
-                endRadius: 560
-            )
-            .ignoresSafeArea()
+            // 恒暗黑曜毛玻璃全视口幕布（降低透明度时切换纯实底 #161923）
+            backdropLayer
+                .ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar
                 Remote3DSceneView(
                     model: activeModel,
-                    selected: $model.selectedKey,
+                    selected: activeSelectedBinding,
                     flashing: model.lastPressedKey,
                     preset: activePreset,
                     presetTrigger: presetTrigger,
                     enableZoom: true,
                     coplanarAnnotations: true,
-                    darkSheet: true,
+                    isFullscreen: true,
+                    darkAppearance: true,
                     showAllAnnotations: showAllAnnotations,
-                    calloutItems: calloutItems
+                    calloutItems: calloutItems,
+                    onEmptyBackdropClick: { isPresented = false }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 bottomBar
@@ -101,6 +106,27 @@ struct Fullscreen3DPreviewView: View {
         }
         .preferredColorScheme(.dark)
         .onExitCommand { isPresented = false }
+    }
+
+    @ViewBuilder
+    private var backdropLayer: some View {
+        if reduceTransparency {
+            Palette.surfaceGlassDark
+        } else {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Palette.surfaceGlassDark.opacity(0.86)
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.22, green: 0.30, blue: 0.48, opacity: 0.20),
+                        Color.clear,
+                    ],
+                    center: .center,
+                    startRadius: 36,
+                    endRadius: 520
+                )
+            }
+        }
     }
 
     // MARK: - 顶栏（宽窗单行，中等/窄窗自动折为身份行 + 控件行防裁切）
@@ -131,31 +157,41 @@ struct Fullscreen3DPreviewView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(Color.black.opacity(0.28))
+        .background(Color.black.opacity(0.32))
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
         }
     }
 
     private var identityBadges: some View {
-        // 型号身份（严格零电池化学文案、无手动切型号下拉）
-        HStack(spacing: 8) {
-            Text(activeModel.displayName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .noWrap()
-            Text(activeModel.modelCode)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.75))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.white.opacity(0.10), in: Capsule())
-                .noWrap()
-            if let dims = dimensionBadgeText {
-                Text(dims)
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.60))
-                    .noWrap()
+        // 型号身份 + 当前场景官方 Logo（严格零电池化学文案、无手动切型号下拉）
+        HStack(spacing: 10) {
+            SceneBrandLogoView(profileID: effectiveProfile, size: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 7) {
+                    Text(activeModel.displayName)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .noWrap()
+                    Text(activeModel.modelCode)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.80))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.white.opacity(0.11), in: Capsule())
+                        .noWrap()
+                    if let dims = dimensionBadgeText {
+                        Text(dims)
+                            .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.62))
+                            .noWrap()
+                    }
+                }
+                Text("当前场景：\(profileDisplayName(effectiveProfile)) · 拖拽 360° 旋转 · 点击空白区域或按 Esc 退出")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.white.opacity(0.58))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
     }
@@ -200,7 +236,7 @@ struct Fullscreen3DPreviewView: View {
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSel ? Color(red: 0.0, green: 0.40, blue: 0.84) : Color.clear)
+                                .fill(isSel ? Palette.primary(.dark) : Color.clear)
                         )
                         .noWrap()
                 }
@@ -217,10 +253,14 @@ struct Fullscreen3DPreviewView: View {
         } label: {
             Text(showAllAnnotations ? "显示全部标注" : "仅显当前键")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.85))
+                .foregroundStyle(Color.white.opacity(0.88))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
+                )
                 .noWrap()
         }
         .buttonStyle(.plain)
@@ -231,94 +271,111 @@ struct Fullscreen3DPreviewView: View {
             isPresented = false
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 10, weight: .semibold))
                 Text("退出全屏 (Esc)")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11, weight: .semibold))
                     .noWrap()
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(Palette.primary(.dark), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 底栏（选中键信息 + 4 槽摘要胶囊）
+    // MARK: - 底栏（宽窗单行、窄窗自动折行，零截断）
 
     private var bottomBar: some View {
-        let key = model.selectedKey
-        let slots = Self.slotSummary(config: model.config, profile: model.currentProfile, key: key)
-        return HStack(spacing: 14) {
-            HStack(spacing: 10) {
-                Text(KeyDisplay.badge(key))
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 34, minHeight: 30)
-                    .padding(.horizontal, 6)
-                    .background(Color(red: 0.0, green: 0.40, blue: 0.84),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(KeyDisplay.name(key))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .noWrap()
-                    HStack(spacing: 6) {
-                        Text(KeyDisplay.usage(key))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Color.white.opacity(0.60))
-                            .noWrap()
-                        Text("Key_\(key.rawValue)")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 1.0))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                            .noWrap()
+        let key = activeSelectedKey
+        let slots = Self.slotSummary(config: model.config, profile: effectiveProfile, key: key)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                keySummaryHeader(key: key)
+                Spacer(minLength: 10)
+                HStack(spacing: 8) {
+                    ForEach(slots, id: \.title) { item in
+                        slotPill(item)
+                            .frame(minWidth: 112, maxWidth: 156, alignment: .leading)
                     }
                 }
             }
-
-            Spacer(minLength: 10)
-
-            HStack(spacing: 8) {
-                ForEach(slots, id: \.title) { item in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            if item.isOverride {
-                                Circle()
-                                    .fill(Color(red: 0.96, green: 0.62, blue: 0.04))
-                                    .frame(width: 6, height: 6)
-                            }
-                            Text(item.title)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.62))
-                                .noWrap()
-                        }
-                        Text(item.text)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(item.isUnset ? Color.white.opacity(0.45) : .white)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 8) {
+                keySummaryHeader(key: key)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(slots, id: \.title) { item in
+                        slotPill(item)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .frame(minWidth: 112, maxWidth: 156, alignment: .leading)
-                    .background(Color.white.opacity(0.08),
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(Color.white.opacity(0.10), lineWidth: 1)
-                    )
                 }
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
-        .background(Color.black.opacity(0.32))
+        .background(Color.black.opacity(0.36))
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
         }
+    }
+
+    private func keySummaryHeader(key: RemoteKey) -> some View {
+        HStack(spacing: 10) {
+            Text(KeyDisplay.badge(key))
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(minWidth: 34, minHeight: 30)
+                .padding(.horizontal, 6)
+                .background(Palette.primary(.dark),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(KeyDisplay.name(key))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .noWrap()
+                HStack(spacing: 6) {
+                    Text(KeyDisplay.usage(key))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.white.opacity(0.60))
+                        .noWrap()
+                    Text("Key_\(key.rawValue)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
+                        .noWrap()
+                }
+            }
+        }
+    }
+
+    private func slotPill(_ item: SlotSummaryItem) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                if item.isOverride {
+                    Circle()
+                        .fill(Palette.overrideAmber(.dark))
+                        .frame(width: 6, height: 6)
+                }
+                Text(item.title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .noWrap()
+            }
+            Text(item.text)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(item.isUnset ? Color.white.opacity(0.45) : .white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.white.opacity(0.11), lineWidth: 1)
+        )
     }
 }

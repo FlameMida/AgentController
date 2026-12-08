@@ -270,17 +270,13 @@ struct RemoteDiagram: View {
                     }
                 }
 
-                // 底部丝印
-                ctx.draw(Text("xiaomi").font(.system(size: 9)).foregroundStyle(Color(white: 0.6)),
+                // 通用 HID 遥控器标识（严禁为未知第三方设备绘制特定厂商标志）
+                ctx.draw(Text("GENERIC HID").font(.system(size: 8, weight: .medium, design: .monospaced)).foregroundStyle(Color(white: 0.55)),
                          at: CGPoint(x: 90, y: 430))
-                let nfc = Path(roundedRect: CGRect(x: 136, y: 421, width: 13, height: 13), cornerRadius: 3)
-                ctx.stroke(nfc, with: .color(Color(white: 0.6)), lineWidth: 1)
-                ctx.draw(Text("N").font(.system(size: 8)).foregroundStyle(Color(white: 0.6)),
-                         at: CGPoint(x: 142.5, y: 427.5))
 
-                // 连接状态
+                // 连接状态（成功态使用语义绿）
                 let dot = Path(ellipseIn: CGRect(x: 90 - 26 - 3, y: 463, width: 6, height: 6))
-                ctx.fill(dot, with: .color(connected ? Color.accentColor : Color(white: 0.6)))
+                ctx.fill(dot, with: .color(connected ? Palette.success(colorScheme) : Color(white: 0.6)))
                 ctx.draw(Text(connected ? "已连接" : "未连接").font(.system(size: 9)).foregroundStyle(.secondary),
                          at: CGPoint(x: 90 + 8, y: 466))
             }

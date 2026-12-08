@@ -54,6 +54,11 @@ enum CoplanarAnnotationLayout {
         let elbowPoint: CGPoint
     }
 
+    /// 按场景返回共面标注卡宽（全屏 178px / 内嵌 148px，独立于深浅色外观）。
+    static func cardWidth(isFullscreen: Bool) -> CGFloat {
+        isFullscreen ? 178 : 148
+    }
+
     /// 14 轮对称松弛排布，确保同侧卡片纵向间距不小于 minGap 且不出画布边界。
     static func relaxVertical(_ targets: [CGFloat], minY: CGFloat, maxY: CGFloat, minGap: CGFloat) -> [CGFloat] {
         guard !targets.isEmpty else { return [] }
@@ -467,7 +472,11 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         max(148, CGFloat(modelSize.y) + 16)
     }
 
-    func updateAnnotations(items: [CoplanarCalloutItem], selected: RemoteKey?, dark: Bool, showAll: Bool) {
+    func updateAnnotations(items: [CoplanarCalloutItem],
+                           selected: RemoteKey?,
+                           dark: Bool,
+                           isFullscreen: Bool = false,
+                           showAll: Bool) {
         guard let manifestEntry, !items.isEmpty else {
             let old: SCNNode? = {
                 renderStateLock.lock()
@@ -483,17 +492,17 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         }
 
         let pxPerMm: CGFloat = 3.2
-        let sheetWidthMm: CGFloat = dark ? 156 : 150
+        let sheetWidthMm: CGFloat = isFullscreen ? 176 : 150
         let sheetHeightMm: CGFloat = expectedSheetHeightMm
         let sheetW = round(sheetWidthMm * pxPerMm)
         let sheetH = round(sheetHeightMm * pxPerMm)
-        let cardW: CGFloat = dark ? 148 : 144
+        let cardW: CGFloat = CoplanarAnnotationLayout.cardWidth(isFullscreen: isFullscreen)
         let cardH: CGFloat = items.count > 13 ? 34 : 36
 
         let cx = sheetW * 0.5
         let cy = sheetH * 0.5
         let halfRemW = (CGFloat(modelSize.x) * 0.5) * pxPerMm
-        let gapPx: CGFloat = dark ? 26 : 18
+        let gapPx: CGFloat = isFullscreen ? 26 : 18
         let leftCardX = max(4, cx - halfRemW - gapPx - cardW)
         let rightCardX = min(sheetW - cardW - 4, cx + halfRemW + gapPx)
 
@@ -518,7 +527,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         }
 
         let maxPerSide = max(leftPending.count, rightPending.count, 6)
-        let minGap = max(cardH + 4, min(dark ? 54 : 46, (sheetH - 44) / CGFloat(maxPerSide)))
+        let minGap = max(cardH + 4, min(isFullscreen ? 54 : 46, (sheetH - 44) / CGFloat(maxPerSide)))
         let minCenterY: CGFloat = cardH * 0.5 + 10
         let maxCenterY: CGFloat = sheetH - cardH * 0.5 - 10
 
@@ -934,6 +943,28 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         return nil
     }
 
+    /// 射线检测是否命中 3D 遥控器实体网格（排除透明共面标注平面，用于全屏空白背景短点退出判定）。
+    func hitTestRemoteGeometry(in view: SCNView, at point: CGPoint) -> Bool {
+        let hits = view.hitTest(point, options: [
+            .searchMode: SCNHitTestSearchMode.all.rawValue,
+            .ignoreHiddenNodes: true,
+        ])
+        let annoNode: SCNNode? = {
+            renderStateLock.lock()
+            defer { renderStateLock.unlock() }
+            return annotationNode
+        }()
+        for hit in hits {
+            if let anno = annoNode, hit.node === anno { continue }
+            var cur: SCNNode? = hit.node
+            while let node = cur {
+                if node === modelContainer { return true }
+                cur = node.parent
+            }
+        }
+        return false
+    }
+
     // MARK: - 自测审计接口
 
     func geometryAudit() -> (keyCount: Int, zeroMaterialCount: Int) {
@@ -980,10 +1011,11 @@ final class Remote3DSCNView: SCNView {
     var enableScrollZoom: Bool = false
     weak var controller: Remote3DController?
     var onSelectKey: ((RemoteKey) -> Void)?
+    var onEmptyBackdropClick: (() -> Void)?
 
     private var dragStartPoint: CGPoint?
     private var lastDragPoint: CGPoint?
-    private var didDragBeyondThreshold = false
+    private var maxDragDistance: CGFloat = 0
     private var trackingArea: NSTrackingArea?
 
     static func shouldForwardScrollWheel(enableZoom: Bool) -> Bool {
@@ -1005,13 +1037,13 @@ final class Remote3DSCNView: SCNView {
         let pt = convert(event.locationInWindow, from: nil)
         dragStartPoint = pt
         lastDragPoint = pt
-        didDragBeyondThreshold = false
+        maxDragDistance = 0
     }
 
     override func mouseDragged(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
-        if let start = dragStartPoint, hypot(pt.x - start.x, pt.y - start.y) > 5 {
-            didDragBeyondThreshold = true
+        if let start = dragStartPoint {
+            maxDragDistance = max(maxDragDistance, hypot(pt.x - start.x, pt.y - start.y))
         }
         if let prev = lastDragPoint {
             controller?.orbitBy(deltaX: pt.x - prev.x, deltaY: pt.y - prev.y)
@@ -1021,14 +1053,22 @@ final class Remote3DSCNView: SCNView {
 
     override func mouseUp(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
+        let dragDist = max(maxDragDistance,
+                           dragStartPoint.map { hypot(pt.x - $0.x, pt.y - $0.y) } ?? 0)
         defer {
             dragStartPoint = nil
             lastDragPoint = nil
-            didDragBeyondThreshold = false
+            maxDragDistance = 0
         }
-        guard !didDragBeyondThreshold else { return }
-        if let key = controller?.hitTestKey(in: self, at: pt) {
+        if dragDist < 4, let key = controller?.hitTestKey(in: self, at: pt) {
             onSelectKey?(key)
+            return
+        }
+        if let onEmptyBackdropClick {
+            let hitRemote = controller?.hitTestRemoteGeometry(in: self, at: pt) ?? false
+            if Fullscreen3DPreviewView.shouldDismissBackdrop(dragDistance: dragDist, hitRemoteNode: hitRemote) {
+                onEmptyBackdropClick()
+            }
         }
     }
 
@@ -1069,9 +1109,11 @@ struct Remote3DSceneView: NSViewRepresentable {
     var presetTrigger: Int = 0
     var enableZoom: Bool = false
     var coplanarAnnotations: Bool = true
-    var darkSheet: Bool = false
+    var isFullscreen: Bool = false
+    var darkAppearance: Bool = false
     var showAllAnnotations: Bool = true
     var calloutItems: [CoplanarCalloutItem] = []
+    var onEmptyBackdropClick: (() -> Void)? = nil
 
     final class Coordinator {
         let controller = Remote3DController()
@@ -1080,7 +1122,8 @@ struct Remote3DSceneView: NSViewRepresentable {
         var lastPresetTrigger: Int = -1
         var lastItems: [CoplanarCalloutItem] = []
         var lastSelected: RemoteKey?
-        var lastDarkSheet: Bool?
+        var lastDarkAppearance: Bool?
+        var lastIsFullscreen: Bool?
         var lastShowAll: Bool?
         var lastCoplanar: Bool?
     }
@@ -1106,6 +1149,7 @@ struct Remote3DSceneView: NSViewRepresentable {
                 selected = key
             }
         }
+        view.onEmptyBackdropClick = onEmptyBackdropClick
         sync(view: view, coordinator: context.coordinator, initial: true)
         return view
     }
@@ -1117,6 +1161,7 @@ struct Remote3DSceneView: NSViewRepresentable {
                 selected = key
             }
         }
+        nsView.onEmptyBackdropClick = onEmptyBackdropClick
         sync(view: nsView, coordinator: context.coordinator, initial: false)
     }
 
@@ -1126,6 +1171,7 @@ struct Remote3DSceneView: NSViewRepresentable {
         nsView.delegate = nil
         nsView.controller = nil
         nsView.onSelectKey = nil
+        nsView.onEmptyBackdropClick = nil
         nsView.scene = nil
     }
 
@@ -1153,21 +1199,29 @@ struct Remote3DSceneView: NSViewRepresentable {
 
         let annotationsChanged = coordinator.lastItems != calloutItems
             || coordinator.lastSelected != selected
-            || coordinator.lastDarkSheet != darkSheet
+            || coordinator.lastDarkAppearance != darkAppearance
+            || coordinator.lastIsFullscreen != isFullscreen
             || coordinator.lastShowAll != showAllAnnotations
             || coordinator.lastCoplanar != coplanarAnnotations
         if annotationsChanged {
             coordinator.lastItems = calloutItems
             coordinator.lastSelected = selected
-            coordinator.lastDarkSheet = darkSheet
+            coordinator.lastDarkAppearance = darkAppearance
+            coordinator.lastIsFullscreen = isFullscreen
             coordinator.lastShowAll = showAllAnnotations
             coordinator.lastCoplanar = coplanarAnnotations
             if coplanarAnnotations {
-                ctrl.updateAnnotations(items: calloutItems, selected: selected,
-                                       dark: darkSheet, showAll: showAllAnnotations)
+                ctrl.updateAnnotations(items: calloutItems,
+                                       selected: selected,
+                                       dark: darkAppearance,
+                                       isFullscreen: isFullscreen,
+                                       showAll: showAllAnnotations)
             } else {
-                ctrl.updateAnnotations(items: [], selected: selected,
-                                       dark: darkSheet, showAll: false)
+                ctrl.updateAnnotations(items: [],
+                                       selected: selected,
+                                       dark: darkAppearance,
+                                       isFullscreen: isFullscreen,
+                                       showAll: false)
             }
         }
     }

@@ -52,7 +52,7 @@ struct RowDivider: View {
     }
 }
 
-// MARK: - 映射页
+// MARK: - 映射页（宽窗两栏 + 窄窗 < 960px 独立垂直堆叠 + 两行场景模式横幅）
 
 @MainActor
 struct MappingPage: View {
@@ -62,41 +62,61 @@ struct MappingPage: View {
     @State private var showKeyLearn = false
     @State private var showSaved = false
     let onOpenProfiles: () -> Void
+    let onOpenVoice: () -> Void
 
-    init(onOpenProfiles: @escaping () -> Void) {
+    init(onOpenProfiles: @escaping () -> Void, onOpenVoice: @escaping () -> Void = {}) {
         self.onOpenProfiles = onOpenProfiles
+        self.onOpenVoice = onOpenVoice
     }
 
     var body: some View {
-        // 直接按详情栏实宽排版（减页边距与可能出现的常驻滚动条），不走 preference 回传，避免首帧停在窄态
         GeometryReader { geo in
-            content(contentWidth: geo.size.width - Spacing.page * 2 - 16)
+            content(viewportWidth: geo.size.width)
         }
     }
 
-    private func content(contentWidth: CGFloat) -> some View {
-        let pl = RemoteAnnotationLayout.panelLayout(contentWidth: contentWidth)
+    private func content(viewportWidth: CGFloat) -> some View {
+        let isNarrow = nav.narrowWindow || viewportWidth < 740
+        let hPad: CGFloat = isNarrow ? 16 : Spacing.page
+        let contentWidth = max(320, viewportWidth - hPad * 2 - 12)
         return ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
                 header
                 PageStatusBanner(page: .mapping)
-                SceneChip(profile: model.currentProfile,
-                          overrideCount: model.config.profiles[model.currentProfile]?.count ?? 0,
-                          onOpen: onOpenProfiles)
+                SceneModeBanner(onOpenProfiles: onOpenProfiles)
+
                 if model.activeLayer != 0 {
-                    Label("已开启：\(modeDisplayName(model.activeLayer))（同一按键现在使用第二功能）", systemImage: "switch.2")
+                    Label("已开启：\(modeDisplayName(model.activeLayer))（同一按键当前执行第二功能）", systemImage: "switch.2")
                         .font(.caption)
                         .foregroundStyle(Color.accentColor)
                 }
-                HStack(alignment: .top, spacing: RemoteAnnotationLayout.columnGap) {
-                    remotePanel(pl)
-                    // 检查器顶对齐、只向下增长；遥控器面板宽高与检查器高度无关
-                    keyEditor
+
+                if isNarrow {
+                    VStack(alignment: .leading, spacing: Spacing.section) {
+                        narrowShowcaseCard
+                        KeyInspectorView(
+                            profile: model.displayedProfileID,
+                            selectedKey: $model.selectedKey,
+                            showsAdvanced: $nav.mappingLayerExpanded,
+                            onOpenVoicePage: onOpenVoice
+                        )
+                    }
+                } else {
+                    let stageCardWidth = wideStageCardWidth(for: contentWidth)
+                    let stageScale = max(0.74, min(1.0, (stageCardWidth - 20) / RemoteStageView.wideStageWidth))
+                    HStack(alignment: .top, spacing: RemoteAnnotationLayout.columnGap) {
+                        wideRemotePanel(cardWidth: stageCardWidth, scale: stageScale)
+                        KeyInspectorView(
+                            profile: model.displayedProfileID,
+                            selectedKey: $model.selectedKey,
+                            showsAdvanced: $nav.mappingLayerExpanded,
+                            onOpenVoicePage: onOpenVoice
+                        )
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                    }
                 }
             }
-            // 原型 .win.narrow .main padding 16（宽态 24）
-            .padding(.horizontal, pl.annotated ? Spacing.page : 16)
+            .padding(.horizontal, hPad)
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -109,11 +129,17 @@ struct MappingPage: View {
         }
     }
 
+    private func wideStageCardWidth(for contentWidth: CGFloat) -> CGFloat {
+        let minInspectorWidth: CGFloat = 330
+        let avail = contentWidth - RemoteAnnotationLayout.columnGap - minInspectorWidth
+        return max(380, min(500, avail))
+    }
+
     private var header: some View {
-        PageHeader(title: "按键映射",
-                   subtitle: model.currentProfile == "global"
-                   ? "点击左侧遥控器上的按键，编辑它的触发动作。改动即时保存并生效。"
-                   : "正在编辑场景「\(profileDisplayName(model.currentProfile))」的覆盖绑定。") {
+        PageHeader(
+            title: "按键映射",
+            subtitle: "前台切换 App 时自动套用适配场景并在切离后自动切回；非当前生效场景在「场景配置」中以独立弹窗编辑。"
+        ) {
             if showSaved {
                 Label("已保存", systemImage: "checkmark.circle.fill")
                     .font(.caption)
@@ -127,248 +153,344 @@ struct MappingPage: View {
             } label: {
                 Label("识别按键", systemImage: "dot.radiowaves.left.and.right").noWrap()
             }
-            .help("按一下遥控器上的键，识别它是哪个键")
+            .help("按一下遥控器上的键，舞台将高亮定位到对应检查器")
             .glassButton()
         }
     }
 
-    /// 宽态遥控器面板 520（3D 共面标注 / 静态正交 2D 标注 / 通用矢量）为主栏，检查器取剩余宽；
-    /// 面板不够 520 时等比缩小标注舞台，再窄才退回 240 窄态。
-    private func remotePanel(_ pl: RemoteAnnotationLayout.PanelLayout) -> some View {
-        let annotated = pl.annotated
-        return RemoteStageView(
+    /// 宽窗左侧遥控器舞台卡（标准 500px 宽，内舞台 480×448 等高无跳动）。
+    private func wideRemotePanel(cardWidth: CGFloat, scale: CGFloat) -> some View {
+        RemoteStageView(
             layer: $nav.remoteAnnotationLayer,
             viewMode: $nav.remoteViewMode,
-            showsAnnotations: annotated,
-            scale: pl.scale,
+            showsAnnotations: true,
+            scale: scale,
+            profile: model.displayedProfileID,
+            selectedKeyBinding: $model.selectedKey,
             onOpenFullscreen3D: { nav.showFullscreen3D = true }
         )
-        .padding(.horizontal, RemoteAnnotationLayout.panelPadding)
-        .padding(.top, RemoteAnnotationLayout.panelPadding)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
         .padding(.bottom, 8)
-        .frame(width: pl.panelWidth)
-        .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud))
-        .overlay(RoundedRectangle(cornerRadius: Radius.hud)
-            .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1))
+        .frame(width: cardWidth)
+        .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+        )
     }
 
-    // MARK: KeyEditor
-
-    private var keyEditor: some View {
-        let key = model.selectedKey
-        let binding = model.binding(for: key)
-        return VStack(alignment: .leading, spacing: Spacing.section) {
-            // 头部
-            HStack(spacing: Spacing.intra) {
-                Text(KeyDisplay.badge(key))
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(Color.accentColor)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.badge))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(KeyDisplay.name(key)).font(.title3.weight(.semibold))
-                    Text(KeyDisplay.usage(key)).font(.subheadline).foregroundStyle(.secondary)
-                }
+    /// 窄窗（< 960px）上方全键展示卡：共享顶栏 + 左 172px 底座 + 右 2 列全 13–15 键零滚动矩阵。
+    private var narrowShowcaseCard: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            RemoteStageToolbar(
+                remoteModel: model.displayRemoteModel,
+                layer: $nav.remoteAnnotationLayer,
+                viewMode: $nav.remoteViewMode,
+                compactFullscreenLabel: true,
+                onOpenFullscreen3D: { nav.showFullscreen3D = true }
+            )
+            HStack(alignment: .top, spacing: 12) {
+                RemoteStageView(
+                    layer: $nav.remoteAnnotationLayer,
+                    viewMode: $nav.remoteViewMode,
+                    showsAnnotations: false,
+                    scale: 1.0,
+                    profile: model.displayedProfileID,
+                    selectedKeyBinding: $model.selectedKey,
+                    compactPedestal: true,
+                    onOpenFullscreen3D: nil
+                )
+                NarrowRemoteKeyMatrix(
+                    remoteModel: model.displayRemoteModel,
+                    config: model.config,
+                    profile: model.displayedProfileID,
+                    layer: nav.remoteAnnotationLayer,
+                    selectedKey: $model.selectedKey
+                )
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .animation(Motion.select, value: key)
-
-            // 分组 A：触发方式
-            SettingsGroup(title: "触发方式") {
-                SlotRow(key: key, slot: .tap, icon: "checkmark", iconColor: .blue,
-                        title: "短按", subtitle: "松开时立即触发",
-                        note: BaseTapNote.text(key: key, profile: model.currentProfile, ownTap: binding.tap)) { new in
-                    model.updateBinding(for: key) { $0.tap = new }
-                }
-                RowDivider()
-                SlotRow(key: key, slot: .hold, icon: "clock", iconColor: .orange, title: "长按",
-                        subtitle: "超过 \(model.config.settings.holdMs) ms 触发", note: nil) { new in
-                    model.updateBinding(for: key) { $0.hold = new }
-                }
-                RowDivider()
-                SlotRow(key: key, slot: .double, icon: "ellipsis", iconColor: .purple, title: "双击",
-                        subtitle: model.config.settings.doubleMs > 0
-                            ? "\(model.config.settings.doubleMs)ms 窗口内连按两次；配了双击后此键短按需等窗口确认"
-                            : "已关闭（在通用页开启）", note: nil) { new in
-                    model.updateBinding(for: key) { $0.double = new }
-                }
-            }
-
-            // 分组 B：手势（仅 OK；零同按原则——默认配置无同按手势时不展示此组，
-            // 配置里有绑定才显示，高级用户可经 config.json 自配后在此编辑）
-            if key == .ok, binding.gesture?.isEmpty == false {
-                SettingsGroup(title: "手势（按住 OK + 方向键）") {
-                    ForEach(Array(zip(["up", "down", "left", "right"],
-                                      ["arrow.up", "arrow.down", "arrow.left", "arrow.right"])), id: \.0) { dir, sym in
-                        if dir != "up" { RowDivider() }
-                        SlotRow(key: key, slot: .gesture(dir), icon: sym, iconColor: .teal,
-                                title: gestureTitle(dir), subtitle: nil, note: nil) { new in
-                            model.updateBinding(for: key) { b in
-                                var g = b.gesture ?? [:]
-                                if let new { g[dir] = new } else { g.removeValue(forKey: dir) }
-                                b.gesture = g.isEmpty ? nil : g
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 分组 C：第二功能模式（底层仍沿用 layer 配置格式，UI 不暴露术语）
-            PrototypeDisclosure(isExpanded: $nav.mappingLayerExpanded) {
-                Text("功能模式类似遥控器的 Fn：按住 OK 使用快捷控制（切 App、桌面空间等）；单击 TV 进出 App 控制模式（批准、拒绝、切换 agent，屏幕角落有键位提示）。")
-                    .font(.caption).foregroundStyle(.secondary).padding(.bottom, 4)
-                SettingsGroup(title: "模式开启时，这个键执行") {
-                    ForEach(1...3, id: \.self) { layer in
-                        if layer != 1 { RowDivider() }
-                        SlotRow(key: key, slot: .layer(layer), icon: "switch.2", iconColor: .blue,
-                                title: modeDisplayName(layer), subtitle: nil, note: nil) { new in
-                            model.updateBinding(for: key) { b in
-                                var l = b.layers ?? [:]
-                                if let new { l["\(layer)"] = new } else { l.removeValue(forKey: "\(layer)") }
-                                b.layers = l.isEmpty ? nil : l
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 6)
-            } label: {
-                Text("第二功能模式（高级）").font(.callout)
-            }
-
-            Text("绑定组合键可点击「录制快捷键」。如果不确定当前状态，可再按一下 TV 键退出 App 控制模式。")
-                .font(.footnote)
-                .foregroundStyle(.tertiary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func gestureTitle(_ dir: String) -> String {
-        ["up": "上", "down": "下", "left": "左", "right": "右"][dir].map { "OK + \($0)" } ?? dir
+        .padding(12)
+        .cardBackground(in: shape)
+        .overlay(shape.stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1))
     }
 }
 
-// MARK: - 检查器槽位行（来源标签 / 恢复继承 / 基础状态说明）
+// MARK: - 两行场景模式横幅（自动跟随当前生效场景 + 当前生效 | 全局默认去重切换）
 
 @MainActor
-private struct SlotRow: View {
+struct SceneModeBanner: View {
     @EnvironmentObject var model: AppModel
-    let key: RemoteKey
-    let slot: MappingSlot
-    let icon: String
-    let iconColor: Color
-    let title: String
-    let subtitle: String?
-    let note: String?
-    let onChange: (Action?) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    let onOpenProfiles: () -> Void
 
-    /// 原型 slot(nm, hint, sl, w) 的 w
-    private var titleWidth: CGFloat? {
-        switch slot {
-        case .tap, .hold, .gesture: return 104
-        case .double: return 150
-        default: return nil
+    private var displayedID: String { model.displayedProfileID }
+    private var activeID: String { model.activeSceneID }
+    private var displayedDescriptor: SceneDescriptor? { SceneCatalog.descriptor(for: displayedID) }
+
+    private var matchDescription: String {
+        if displayedID == "global" {
+            return "全局默认基线 · 适用于所有未单独配置专属映射的应用"
         }
+        if let desc = displayedDescriptor {
+            return desc.matchSummary
+        }
+        return "Bundle ID: \(displayedID)"
     }
 
-    init(key: RemoteKey, slot: MappingSlot, icon: String, iconColor: Color, title: String,
-         subtitle: String?, note: String?, onChange: @escaping (Action?) -> Void) {
-        self.key = key
-        self.slot = slot
-        self.icon = icon
-        self.iconColor = iconColor
-        self.title = title
-        self.subtitle = subtitle
-        self.note = note
-        self.onChange = onChange
+    private var overrideKeyCount: Int {
+        model.config.profiles[displayedID]?.count ?? 0
     }
 
     var body: some View {
-        let r = SlotResolver.resolve(config: model.config, profile: model.currentProfile, key: key, slot: slot)
-        VStack(alignment: .leading, spacing: 0) {
-            // 与 SettingsRow 同布局，标题列下方加来源标签
-            HStack(spacing: Spacing.intra) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.body).noWrap()
-                    if let subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if model.currentProfile != "global", r.source != .unset {
-                        SourceTag(source: r.source, profile: model.currentProfile)
-                            .padding(.top, 2)
-                    }
-                }
-                // 原型 .slot .nm 定宽：短按 / 长按 / 手势 104、双击 150（副标题在列内换行）；
-                // 模式行无定宽，按标题自然宽度，不让位给选择器
-                .frame(minWidth: titleWidth ?? 96, maxWidth: titleWidth, alignment: .leading)
-                .layoutPriority(1)
-                Spacer(minLength: 4)
-                HStack(spacing: 8) {
-                    // 原型 .slot .act .picker：flex 0 1 auto、靠右，放不下时截断（…）
-                    ShrinkToFitLayout {
-                        ActionPicker(action: r.action, compact: true, onChange: onChange)
-                    }
-                        .foregroundStyle(r.source == .inherited ? .secondary : .primary)
-                    if r.source == .appOverride && model.currentProfile != "global" {
-                        Button("↺ 恢复") { model.restoreInherited(key, slot: slot) }
-                            .buttonStyle(.link)
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        let isFollowingActive = model.mappingViewScope == .activeScene
+        return VStack(spacing: 0) {
+            // Row 1：当前检视场景身份 + 跟随状态胶囊 + 管理全部场景入口
+            HStack(spacing: 10) {
+                SceneBrandLogoView(profileID: displayedID, size: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(profileDisplayName(displayedID))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Palette.onSurface(colorScheme))
+                            .lineLimit(1)
+                        Text(isFollowingActive ? "自动跟随生效" : "基线检视")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isFollowingActive ? Palette.success(colorScheme) : Palette.onSurfaceMuted(colorScheme))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                (isFollowingActive ? Palette.success(colorScheme) : Color.secondary).opacity(0.14),
+                                in: Capsule()
+                            )
                             .noWrap()
-                            .help("恢复继承（删除本 App 的覆盖）")
+                        if let badge = displayedDescriptor?.badge {
+                            Text(badge)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.10), in: Capsule())
+                                .noWrap()
+                        }
                     }
+                    Text(matchDescription)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button(action: onOpenProfiles) {
+                    HStack(spacing: 3) {
+                        Text("管理全部场景")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .noWrap()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            // Row 2：检视范围切换（activeSceneID == global 时合并去重）+ 暖琥珀覆盖统计
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    scopeControl
+                    Spacer(minLength: 8)
+                    overrideSummary
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    scopeControl
+                    overrideSummary
                 }
             }
-            .padding(.horizontal, Spacing.rowH)
-            .padding(.vertical, Spacing.rowV)
-            .frame(minHeight: Spacing.rowMinHeight)
-            if let note {
-                Text(note)
-                    .font(.caption)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02))
+        }
+        .cardBackground(in: shape)
+        .clipShape(shape)
+        .overlay(shape.stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1))
+    }
+
+    private var scopeControl: some View {
+        HStack(spacing: 8) {
+            Text("检视范围")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .noWrap()
+
+            if activeID == "global" {
+                Text("当前生效 · 全局默认")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.onSurface(colorScheme))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(Color(nsColor: .controlBackgroundColor),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.75)
+                    )
+                    .noWrap()
+            } else {
+                HStack(spacing: 2) {
+                    scopeButton(title: "当前生效 · \(profileDisplayName(activeID))",
+                                active: model.mappingViewScope == .activeScene) {
+                        model.mappingViewScope = .activeScene
+                    }
+                    scopeButton(title: "全局默认",
+                                active: model.mappingViewScope == .global) {
+                        model.mappingViewScope = .global
+                    }
+                }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055))
+                )
+            }
+        }
+    }
+
+    private func scopeButton(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? Palette.onSurface(colorScheme) : .secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(active ? Color(nsColor: .controlBackgroundColor) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var overrideSummary: some View {
+        HStack(spacing: 5) {
+            if displayedID != "global" {
+                Circle()
+                    .fill(Palette.overrideAmber(colorScheme))
+                    .frame(width: 6, height: 6)
+                Text("已专属定制 \(overrideKeyCount) 键 · 切 App 自动跟随")
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, Spacing.rowH)
-                    .padding(.trailing, Spacing.rowH)
-                    .padding(.bottom, Spacing.rowV)
+                    .lineLimit(1)
+            } else {
+                Text("基线全键位 · 切 App 自动切回对应生效场景")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
     }
 }
 
-// MARK: - 场景标签（只读；点击只跳到场景配置页，不切换场景）
+// MARK: - 窄窗 2 列全键矩阵（同时展示全部 13–15 键，零内部滚动）
 
-struct SceneChip: View {
+@MainActor
+struct NarrowRemoteKeyMatrix: View {
+    let remoteModel: RemoteModel
+    let config: MappingConfig
     let profile: String
-    let overrideCount: Int
-    let onOpen: () -> Void
+    let layer: AnnotationLayer
+    @Binding var selectedKey: RemoteKey
 
-    init(profile: String, overrideCount: Int, onOpen: @escaping () -> Void) {
-        self.profile = profile
-        self.overrideCount = overrideCount
-        self.onOpen = onOpen
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 将遥控器全部支持键排布为 2 列行组，确保 13–15 键无遗漏、零内部滚动一次呈现。
+    nonisolated static func rows(for model: RemoteModel) -> [[RemoteKey]] {
+        let keys = model.supportedKeys
+        var result: [[RemoteKey]] = []
+        var idx = 0
+        while idx < keys.count {
+            let end = min(idx + 2, keys.count)
+            result.append(Array(keys[idx..<end]))
+            idx = end
+        }
+        return result
     }
 
     var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 8) {
-                Text(profile == "global" ? "全局默认" : profileDisplayName(profile))
-                    .font(.callout.weight(.semibold))
-                    .noWrap()
-                Text(profile == "global" ? "适用于所有未单独配置的 App"
-                                         : "已覆盖 \(overrideCount) 个键 · 其余继承全局")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .noWrap()
-                Text("在场景配置中切换 ›")
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-                    .noWrap()
+        let keyRows = Self.rows(for: remoteModel)
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(keyRows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 5) {
+                    ForEach(row, id: \.self) { key in
+                        keyTile(key)
+                    }
+                    if row.count == 1 {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                    }
+                }
             }
-            .padding(.horizontal, 12)
+        }
+    }
+
+    private func keyTile(_ key: RemoteKey) -> some View {
+        let res = SlotResolver.resolve(config: config, profile: profile, key: key, slot: layer.slot)
+        let isSel = key == selectedKey
+        let isUnset = res.source == .unset || res.action == nil || res.action == Action.none
+        let isOverride = profile != "global" && res.source == .appOverride
+        let accent = Palette.primary(colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+        return Button {
+            if reduceMotion { selectedKey = key }
+            else { withAnimation(Motion.select) { selectedKey = key } }
+        } label: {
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 4) {
+                    Text(KeyDisplay.name(key))
+                        .font(.system(size: 10, weight: isSel ? .semibold : .medium))
+                        .foregroundStyle(isSel ? accent : Palette.onSurfaceMuted(colorScheme))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if isOverride {
+                        Circle()
+                            .fill(Palette.overrideAmber(colorScheme))
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                Text(isUnset ? "未设置" : ActionSummary.describe(res.action))
+                    .font(.system(size: 11.2, weight: isSel ? .semibold : .medium))
+                    .foregroundStyle(isUnset ? Palette.unsetInk(colorScheme) : Palette.onSurface(colorScheme))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .glassSurface(.overlay, in: Capsule())
-            .contentShape(Capsule())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                shape.fill(isSel
+                           ? accent.opacity(colorScheme == .dark ? 0.20 : 0.10)
+                           : Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.025))
+            )
+            .overlay(
+                shape.stroke(isSel ? accent : Color(nsColor: .separatorColor).opacity(0.65),
+                             lineWidth: isSel ? 1.4 : 0.75)
+            )
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .help("场景在「场景配置」页选择；本页只显示当前场景")
     }
 }
 

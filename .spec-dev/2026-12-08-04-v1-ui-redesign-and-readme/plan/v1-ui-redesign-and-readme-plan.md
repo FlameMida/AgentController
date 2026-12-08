@@ -177,7 +177,7 @@
   - `Remote3DSceneView`（新增 `isFullscreen: Bool` 与 `darkAppearance: Bool`）
   - `Fullscreen3DPreviewView.shouldDismissBackdrop(dragDistance: CGFloat, hitRemoteNode: Bool) -> Bool`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `BaseTapNote.swift`、`KeyInspectorView.swift`、`Fullscreen3DPreviewView.swift`、`SourceTag.swift` 与 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「保护键与自由映射键连续切换检查器零垂直位移」：断言 `KeyInspectorLayout.primarySlots == [.tap, .hold, .layer(2), .layer(1)]`、`contextHintHeight == 60`；断言 `BaseTapNote.inspectorGuidance` 对 `.up`（任意 profile）与 `.ok`（`global`）返回 `isProtected == true`，对非全局 `.ok`（`ownTap == nil`）返回 `isProtected == false` 且说明默认原生回车可覆盖，对 `.home` 返回 `isProtected == false`。
@@ -185,11 +185,11 @@
   3. 「切换 3D 与静态平面无高度跳动，全屏拖拽旋转不误关闭而点空白背景立即退出」：断言 `Fullscreen3DPreviewView.shouldDismissBackdrop(dragDistance: 80, hitRemoteNode: false) == false`、`shouldDismissBackdrop(dragDistance: 1.5, hitRemoteNode: true) == false`、`shouldDismissBackdrop(dragDistance: 1.5, hitRemoteNode: false) == true`。
   4. 「窄窗全键矩阵无遗漏覆盖 13–15 键」：断言 `NarrowRemoteKeyMatrix.rows(for: model)` 覆盖 4 款遥控器全部 `supportedKeys`（13/13/15/15 键），每行 2 列无遗漏。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检验证新契约测试精准指向未实现符号/数值差异。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `BaseTapNote.swift` 保留全部既有 `baseAction` / `text` / `selfCheck`，新增 `inspectorGuidance(key:profile:ownTap:)`。
   2. 新建 `KeyInspectorView.swift`：固定键头（无闪动容器动画）、固定 4 槽（全部 `ActionPicker` 可编辑，受保护键带中性 `原生保护` 胶囊，覆盖槽带 6px 暖琥珀点 + `专属` + SF Symbol `arrow.counterclockwise` 恢复继承，已映射动作全用主文字色，未设置用 `Palette.unsetInk`）、固定 `60px` 上下文说明槽、`本场景语音策略` 行（`global` 展示当前全局工具 + `前往语音页 ›`，非全局下拉支持 `跟随全局` 与 4 工具切换）、底部默认折叠 `PrototypeDisclosure("更多触发（双击 / 导航层 / OK 手势）")`（含 `.double`、`.layer(3)` 与 `.ok` 四向手势）。
@@ -197,7 +197,7 @@
   4. 升级 `RemoteStageView.swift`、`Remote3DSceneView.swift`、`RemoteArtwork2DView.swift`、`RemoteAnnotations.swift`、`RemoteDiagram.swift`、`Fullscreen3DPreviewView.swift`：参数化 `profile`/`selectedKey`，统一 3D/2D 内舞台高为 `448 * scale`（宽窗外卡 `500px`），2D 未选中标注补齐圆角卡片底与细边，`Remote3DSceneView` 拆分 `isFullscreen` 与 `darkAppearance`（全屏标注宽 `178px`、内嵌 `148px`），`Fullscreen3DPreviewView` 接入 `.darkOverlay` 毛玻璃幕布、顶栏场景 Logo、窄窗可折行底栏及短点空白关闭（拖拽位移 `< 4pt` 且射线未命中遥控器 `SCNNode`）；清除 `RemoteDiagram` 对 `.generic` 硬编码 `"xiaomi"` / `"N"` 并把连接点改 `Palette.success`。
   5. 配色与旧文案清理：`SourceTag.swift` 覆盖改暖琥珀；`RemoteAnnotations.swift` 通用矢量回退动作名改主文字色 + 暖琥珀点；`MappingDetailView.swift` 键徽改中性底、覆盖改暖琥珀；`VoicePage.swift` / `OnboardingWizard.swift` 静态 dB/箭头/版本胶囊改中性色，修正 `OnboardingWizard` 充电款配对提示与 `ReauthSheet` 旧文案；`HealthCheckSheet.swift` 列表改 `.cardBackground(in:)`、`.warn` 改 `Palette.warning`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
@@ -205,11 +205,11 @@
 
   在 T08 `xcode-27` `--snapshot` 产出的宽/窄映射页、全屏 3D 与静态 2D 截图中逐屏对照 `v1-design-v16` 核验零跳动检查器、两行场景卡、2 列全键矩阵零滚动及统一配色。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T03): 落地零跳动检查器、两行场景卡、窄窗全键矩阵与统一舞台配色"`
 
-红转绿记录：
+红转绿记录：KeyInspectorView 固定 4 槽 + 60px 说明槽 + 两行 SceneModeBanner + NarrowRemoteKeyMatrix + 3D/2D 448pt 等高舞台 + Fullscreen3D 空白点击退出 + 全页配色清理 | 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）+ `ZERO_EMOJI_OK`（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T03)`
 
 ---
 

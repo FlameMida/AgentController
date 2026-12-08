@@ -6,6 +6,7 @@ import SwiftUI
 struct HealthCheckSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     enum ItemState { case checking, ok, bad, warn }
 
@@ -46,10 +47,10 @@ struct HealthCheckSheet: View {
             if checked {
                 if problems == 0 {
                     Label("全部正常", systemImage: "checkmark.seal.fill")
-                        .font(.callout).foregroundStyle(.green)
+                        .font(.callout).foregroundStyle(Palette.success(colorScheme))
                 } else {
                     Label("发现 \(problems) 个问题，按右侧按钮逐项处理", systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout).foregroundStyle(.orange)
+                        .font(.callout).foregroundStyle(Palette.warning(colorScheme))
                 }
             }
 
@@ -76,7 +77,7 @@ struct HealthCheckSheet: View {
                     .padding(.vertical, 8)
                 }
             }
-            .background(Color(nsColor: .controlBackgroundColor))
+            .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card))
             .clipShape(RoundedRectangle(cornerRadius: Radius.card))
             .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
         } footer: {
@@ -106,7 +107,7 @@ struct HealthCheckSheet: View {
         case .checking: ProgressView().controlSize(.small).frame(width: 20)
         case .ok:   Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).frame(width: 20)
         case .bad:  Image(systemName: "xmark.circle.fill").foregroundStyle(.red).frame(width: 20)
-        case .warn: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).frame(width: 20)
+        case .warn: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning(colorScheme)).frame(width: 20)
         }
     }
 

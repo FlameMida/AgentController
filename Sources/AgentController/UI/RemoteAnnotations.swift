@@ -235,25 +235,39 @@ struct RemoteAnnotationStage: View {
     let showsAnnotations: Bool
     /// 宽态舞台缩放（面板不足 520 时等比缩小，原型标准窗为 1）
     let scale: CGFloat
+    var profile: String? = nil
+    var selectedKeyBinding: Binding<RemoteKey>? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias L = RemoteAnnotationLayout
 
-    init(layer: Binding<AnnotationLayer>, showsAnnotations: Bool, scale: CGFloat = 1) {
+    init(layer: Binding<AnnotationLayer>,
+         showsAnnotations: Bool,
+         scale: CGFloat = 1,
+         profile: String? = nil,
+         selectedKeyBinding: Binding<RemoteKey>? = nil) {
         self._layer = layer
         self.showsAnnotations = showsAnnotations
         self.scale = scale
+        self.profile = profile
+        self.selectedKeyBinding = selectedKeyBinding
     }
 
+    private var effectiveProfile: String { profile ?? model.displayedProfileID }
+    private var activeSelectedBinding: Binding<RemoteKey> { selectedKeyBinding ?? $model.selectedKey }
+    private var activeSelectedKey: RemoteKey { activeSelectedBinding.wrappedValue }
+
     private var diagram: RemoteDiagram {
-        RemoteDiagram(selected: $model.selectedKey,
+        RemoteDiagram(selected: activeSelectedBinding,
                       flashing: model.lastPressedKey,
                       connected: model.connected,
                       model: model.remoteModel)
     }
 
     private func resolution(_ key: RemoteKey) -> SlotResolution {
-        SlotResolver.resolve(config: model.config, profile: model.currentProfile, key: key, slot: layer.slot)
+        SlotResolver.resolve(config: model.config, profile: effectiveProfile, key: key, slot: layer.slot)
     }
 
     var body: some View {
@@ -261,11 +275,11 @@ struct RemoteAnnotationStage: View {
             .focusable()
             .focusEffectDisabled()   // 键盘方向键选键保留；不画系统蓝色焦点框（验收问题 3）
             .onMoveCommand { dir in
-                let next = L.next(after: model.selectedKey, direction: dir)
+                let next = L.next(after: activeSelectedKey, direction: dir)
                 if reduceMotion {
-                    model.selectedKey = next
+                    activeSelectedBinding.wrappedValue = next
                 } else {
-                    withAnimation(Motion.select) { model.selectedKey = next }
+                    withAnimation(Motion.select) { activeSelectedBinding.wrappedValue = next }
                 }
             }
             .accessibilityLabel("遥控器示意图")
@@ -275,7 +289,7 @@ struct RemoteAnnotationStage: View {
     private var content: some View {
         if showsAnnotations {
             let labels = L.labels(model: model.remoteModel)
-            let selected = model.selectedKey
+            let selected = activeSelectedKey
             let sources = Dictionary(uniqueKeysWithValues: labels.map { ($0.key, resolution($0.key)) })
             ZStack(alignment: .topLeading) {
                 Canvas { ctx, _ in
@@ -287,7 +301,7 @@ struct RemoteAnnotationStage: View {
                         let isSel = l.key == selected
                         let src = sources[l.key]?.source ?? .unset
                         let dashed = src == .inherited || src == .unset
-                        ctx.stroke(p, with: .color(isSel ? Color.accentColor : Color(nsColor: .tertiaryLabelColor)),
+                        ctx.stroke(p, with: .color(isSel ? Palette.accent(colorScheme) : Color(nsColor: .tertiaryLabelColor)),
                                    style: StrokeStyle(lineWidth: isSel ? 1.4 : 0.8, dash: dashed ? [3, 3] : []))
                     }
                 }
@@ -314,46 +328,58 @@ struct RemoteAnnotationStage: View {
 
     private func labelView(_ l: L.Label, resolution r: SlotResolution, selected: Bool) -> some View {
         let alignment: HorizontalAlignment = l.side == .left ? .trailing : .leading
-        let action = Text(ActionSummary.describe(r.action))
-            .font(.system(size: 12, weight: r.source == .appOverride ? .semibold : .regular))
-            .italic(r.source == .unset)
-            .foregroundStyle(actionStyle(r.source))
-        return VStack(alignment: alignment, spacing: 0) {
-            Text(KeyDisplay.name(l.key))
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+        let isOverride = effectiveProfile != "global" && r.source == .appOverride
+        let isUnset = r.source == .unset || r.action == nil || r.action == Action.none
+        let accent = Palette.accent(colorScheme)
+        let amber = Palette.overrideAmber(colorScheme)
+        let action = Text(isUnset ? "未设置" : ActionSummary.describe(r.action))
+            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+            .foregroundStyle(isUnset ? Palette.unsetInk(colorScheme) : Palette.onSurface(colorScheme))
+        return VStack(alignment: alignment, spacing: 1) {
+            HStack(spacing: 4) {
+                if l.side == .left && isOverride {
+                    Circle().fill(amber).frame(width: 6, height: 6)
+                }
+                Text(KeyDisplay.name(l.key))
+                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? accent : Palette.onSurfaceMuted(colorScheme))
+                    .lineLimit(1)
+                if l.side == .right && isOverride {
+                    Circle().fill(amber).frame(width: 6, height: 6)
+                }
+            }
             action
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .frame(width: 150, alignment: l.side == .left ? .trailing : .leading)
-        .background(RoundedRectangle(cornerRadius: 6)
-            .fill(selected ? Color.accentColor.opacity(0.14) : Color.clear))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .frame(width: 146, alignment: l.side == .left ? .trailing : .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(selected
+                      ? accent.opacity(colorScheme == .dark ? 0.22 : 0.11)
+                      : (colorScheme == .dark ? Color.white.opacity(0.06) : Color.white.opacity(0.90)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(selected ? accent : Color(nsColor: .separatorColor).opacity(0.75),
+                        lineWidth: selected ? 1.35 : 0.85)
+        )
         .contentShape(Rectangle())
         .onTapGesture {
-            if reduceMotion { model.selectedKey = l.key } else {
-                withAnimation(Motion.select) { model.selectedKey = l.key }
+            if reduceMotion { activeSelectedBinding.wrappedValue = l.key } else {
+                withAnimation(Motion.select) { activeSelectedBinding.wrappedValue = l.key }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.accessibilityText(key: l.key, layer: layer, resolution: r,
-                                                profile: model.currentProfile))
+                                                profile: effectiveProfile))
         .accessibilityAddTraits(.isButton)
         .fixedSize(horizontal: false, vertical: true)
         .alignmentGuide(.top) { d in d[VerticalAlignment.center] - l.labelY }
         .alignmentGuide(.leading) { d in
             l.side == .left ? d[.trailing] - l.labelX : -l.labelX
-        }
-    }
-
-    private func actionStyle(_ source: SlotSource) -> AnyShapeStyle {
-        switch source {
-        case .appOverride: return AnyShapeStyle(Color.accentColor)
-        case .inherited:   return AnyShapeStyle(.secondary)
-        case .unset:       return AnyShapeStyle(.tertiary)
         }
     }
 }

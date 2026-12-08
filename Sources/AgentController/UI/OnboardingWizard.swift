@@ -265,8 +265,8 @@ struct OnboardingWizard: View {
                                 .font(.system(size: 10, weight: .medium))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Palette.accent(colorScheme).opacity(0.14), in: Capsule())
-                                .foregroundStyle(Palette.accent(colorScheme))
+                                .background(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.07), in: Capsule())
+                                .foregroundStyle(.secondary)
                                 .noWrap()
                         }
                         Text(onboardingBlackHoleSubtitle(for: status))
@@ -402,7 +402,7 @@ struct OnboardingWizard: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("同时长按左侧高亮的两个键——「主页 ⌂」和「返回 ←」——约 3 秒")
                             .font(.callout)
-                        Text("指示灯在遥控器顶部电源键旁：快速闪烁 = 进入配对模式；不闪说明没按够 3 秒或电量不足。")
+                        Text("遥控器指示灯快速闪烁即进入配对模式；若未闪烁请确认同时长按满 3 秒并检查遥控器电量。")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("① 长按进入配对 → ② 点下方按钮到系统蓝牙里点「连接」→ ③ 回到这里，连上会自动打勾。")
                             .font(.caption).foregroundStyle(.secondary)
@@ -419,7 +419,7 @@ struct OnboardingWizard: View {
                 if scanTooLong {
                     DisclosureGroup("没反应？") {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("· 检查遥控器电量（换电池试试）")
+                            Text("· 检查遥控器电量（充电或更换电池后重试）")
                             Text("· 靠近 Mac 半米内重试")
                             Text("· 遥控器可能已连着电视/盒子——先在那边断开")
                         }
@@ -539,8 +539,8 @@ struct ReauthSheet: View {
     private var allGranted: Bool { ax == .granted && im == .granted }
 
     var body: some View {
-        SheetScaffold(title: "检测到你更新了版本，需要重新授权一次",
-                      subtitle: "这是 macOS 的安全机制：测试版每次更新都要重新点一下授权，30 秒搞定。你的所有按键设置都还在（配置文件不受升级影响）。",
+        SheetScaffold(title: "检测到应用签名或权限状态变化，需要重新授权一次",
+                      subtitle: "请在下方重新勾选授权，30 秒内即可恢复。你的所有场景与按键映射配置不受任何影响。",
                       onClose: nil) {
 
             PermissionGroup {

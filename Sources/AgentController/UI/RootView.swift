@@ -34,7 +34,8 @@ struct RootView: View {
     var body: some View {
         Group {
             switch nav.page {
-            case .mapping: MappingPage(onOpenProfiles: { nav.page = .profile })
+            case .mapping: MappingPage(onOpenProfiles: { nav.page = .profile },
+                                       onOpenVoice: { nav.page = .voice })
             case .profile: ProfilePage(selection: $nav.page)
             case .voice:   VoicePage()
             case .general: GeneralPage(onShowOnboarding: { nav.onboardingStep = 0; nav.showOnboarding = true },

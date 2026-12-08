@@ -217,10 +217,10 @@ struct VoicePage: View {
             Text(String(format: "%+.0f dB", model.voiceGainDb))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(Palette.accent(colorScheme))
+                .foregroundStyle(Palette.onSurface(colorScheme))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Palette.accent(colorScheme).opacity(0.12),
+                .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .frame(minWidth: 54)
         }
@@ -235,7 +235,9 @@ struct VoicePage: View {
         }
         return HStack(spacing: 10) {
             if model.voiceMode == .macMic {
-                medallion(symbol: "mic.fill", colors: [Color.blue, Color.blue.opacity(0.72)], size: 30)
+                medallion(symbol: "mic.fill",
+                          colors: [Color(nsColor: .secondaryLabelColor), Color(nsColor: .tertiaryLabelColor)],
+                          size: 30)
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -317,7 +319,9 @@ struct VoicePage: View {
     private func signalArrow(active: Bool, vertical: Bool = false) -> some View {
         Image(systemName: vertical ? "arrow.down" : "arrow.right")
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(active ? Palette.accent(colorScheme) : Color.secondary.opacity(0.35))
+            .foregroundStyle(model.voiceActive && active
+                             ? Palette.success(colorScheme)
+                             : Color.secondary.opacity(active ? 0.68 : 0.30))
             .accessibilityHidden(true)
     }
 
@@ -499,11 +503,11 @@ struct VoicePage: View {
             return "默认热键"
         }()
         let probeTint: Color = {
-            if activeRule.autoProbed == false { return Palette.accent(colorScheme) }
+            if activeRule.autoProbed == false { return Palette.onSurfaceMuted(colorScheme) }
             switch activeProbe?.status {
-            case .probed:          return .green
-            case .systemDictation: return Palette.accent(colorScheme)
-            default:               return .orange
+            case .probed:          return Palette.success(colorScheme)
+            case .systemDictation: return Palette.onSurfaceMuted(colorScheme)
+            default:               return Palette.warning(colorScheme)
             }
         }()
         let currentMinHold = activeRule.minHoldMs ?? activeDescriptor.defaultMinHoldMs

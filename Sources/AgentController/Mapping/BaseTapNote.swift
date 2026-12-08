@@ -57,6 +57,58 @@ enum BaseTapNote {
         }
     }
 
+    /// 零跳动检查器固定 60px 上下文说明槽的数据模型（与 baseAction 规则同源）。
+    struct InspectorGuidance: Equatable, Sendable {
+        let isProtected: Bool
+        let title: String
+        let detail: String
+    }
+
+    /// 生成检查器固定高度说明文案：受保护键（方向/返回/全局 OK）标为「原生输入保护」，
+    /// 非全局 OK 说明默认回车且支持本场景覆盖，其余键标为「自由映射键位」。
+    static func inspectorGuidance(key: RemoteKey, profile: String, ownTap: Action?) -> InspectorGuidance {
+        if let glyph = arrowGlyph[key] {
+            return InspectorGuidance(
+                isProtected: true,
+                title: "原生输入保护",
+                detail: "日常直按锁定原生光标（\(glyph)），仅功能模式未单设时回退此处；专属动作请配在「TV 专属模式」。"
+            )
+        }
+        if key == .back {
+            return InspectorGuidance(
+                isProtected: true,
+                title: "原生输入保护",
+                detail: "日常直按锁定原生退格删除（Delete），仅功能模式未单设时回退此处；专属动作请配在「TV 专属模式」。"
+            )
+        }
+        if key == .ok {
+            if profile == "global" {
+                return InspectorGuidance(
+                    isProtected: true,
+                    title: "原生输入保护",
+                    detail: "全局默认下日常直按锁定原生回车（Return）；请在具体场景中覆盖发送键，或配在「TV 专属模式」。"
+                )
+            }
+            if ownTap != nil {
+                return InspectorGuidance(
+                    isProtected: false,
+                    title: "本场景已覆盖确认键",
+                    detail: "日常直按已生效为当前场景专属确认动作；点右侧恢复图标即可回到原生回车。"
+                )
+            }
+            return InspectorGuidance(
+                isProtected: false,
+                title: "自由映射键位（默认原生回车）",
+                detail: "日常直按默认保持原生回车（Return），也可直接为当前场景单独覆盖发送快捷键。"
+            )
+        }
+        return InspectorGuidance(
+            isProtected: false,
+            title: "自由映射键位",
+            detail: "日常直按、长按动作、TV 专属模式与按住 OK+方向均支持独立覆盖，未设置槽位自动继承全局默认。"
+        )
+    }
+
     static func selfCheck() -> Bool {
         let ctx = TestContext(suite: "mapping")
         selfCheck(into: ctx)

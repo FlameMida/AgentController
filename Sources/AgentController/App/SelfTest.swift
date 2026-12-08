@@ -3940,5 +3940,51 @@ enum SelfTest {
             }
             expect(ok, "按 profile 解耦读写与重置预设不污染当前视图范围，且隐藏 Dock 锁死菜单栏")
         }
+
+        // ===== Subproject #5 T03: 零跳动检查器、等高舞台、统一配色、全屏退出判定与窄窗全键矩阵 =====
+        do {
+            let slotsOK = KeyInspectorLayout.primarySlots == [.tap, .hold, .layer(2), .layer(1)]
+                && KeyInspectorLayout.contextHintHeight == 60
+            let upGlobal = BaseTapNote.inspectorGuidance(key: .up, profile: "global", ownTap: nil)
+            let upScene = BaseTapNote.inspectorGuidance(key: .up, profile: SceneCatalog.claudeCodeID, ownTap: nil)
+            let okGlobal = BaseTapNote.inspectorGuidance(key: .ok, profile: "global", ownTap: nil)
+            let okSceneDefault = BaseTapNote.inspectorGuidance(key: .ok, profile: SceneCatalog.claudeCodeID, ownTap: nil)
+            let homeGlobal = BaseTapNote.inspectorGuidance(key: .home, profile: "global", ownTap: nil)
+            let guidanceOK = upGlobal.isProtected
+                && upScene.isProtected
+                && okGlobal.isProtected
+                && !okSceneDefault.isProtected
+                && okSceneDefault.detail.contains("回车")
+                && !homeGlobal.isProtected
+            expect(slotsOK && guidanceOK,
+                   "保护键与自由映射键连续切换检查器零垂直位移",
+                   "slots=\(KeyInspectorLayout.primarySlots) h=\(KeyInspectorLayout.contextHintHeight) okScene=\(okSceneDefault)")
+
+            let colorAndStageOK = SourceTag.usesAmberOverrideTint
+                && RemoteStageView.stageHeight(scale: 1.0, mode: .threeD) == RemoteStageView.stageHeight(scale: 1.0, mode: .flat2D)
+                && RemoteStageView.stageHeight(scale: 0.8, mode: .threeD) == RemoteStageView.stageHeight(scale: 0.8, mode: .sideKeys)
+                && CoplanarAnnotationLayout.cardWidth(isFullscreen: true) == 178
+                && CoplanarAnnotationLayout.cardWidth(isFullscreen: false) == 148
+            expect(colorAndStageOK,
+                   "非选中态场景覆盖与继承槽位严格遵循统一配色",
+                   "amber=\(SourceTag.usesAmberOverrideTint) fsW=\(CoplanarAnnotationLayout.cardWidth(isFullscreen: true)) embW=\(CoplanarAnnotationLayout.cardWidth(isFullscreen: false))")
+
+            let dismissOK = Fullscreen3DPreviewView.shouldDismissBackdrop(dragDistance: 80, hitRemoteNode: false) == false
+                && Fullscreen3DPreviewView.shouldDismissBackdrop(dragDistance: 1.5, hitRemoteNode: true) == false
+                && Fullscreen3DPreviewView.shouldDismissBackdrop(dragDistance: 1.5, hitRemoteNode: false) == true
+                && Fullscreen3DPreviewView.shouldDismissBackdrop(dragDistance: 4.0, hitRemoteNode: false) == false
+            expect(dismissOK,
+                   "切换 3D 与静态平面无高度跳动，全屏拖拽旋转不误关闭而点空白背景立即退出")
+
+            let matrixModels: [(RemoteModel, Int)] = [(.rc003, 13), (.rc001, 13), (.g9n9n, 15), (.gy3le, 15)]
+            var matrixOK = true
+            for (rm, expectedCount) in matrixModels {
+                let rows = NarrowRemoteKeyMatrix.rows(for: rm)
+                let flat = rows.flatMap { $0 }
+                if flat != rm.supportedKeys || flat.count != expectedCount { matrixOK = false }
+                if !rows.allSatisfy({ $0.count >= 1 && $0.count <= 2 }) { matrixOK = false }
+            }
+            expect(matrixOK, "窄窗全键矩阵无遗漏覆盖 13–15 键")
+        }
     }
 }

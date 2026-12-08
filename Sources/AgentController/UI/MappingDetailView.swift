@@ -29,6 +29,7 @@ struct MappingDetailView: View {
     private var keys: [RemoteKey] { Self.displayKeys(for: model) }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     private static let footnote = "长按主页键可随时打开这张表；浮层打开期间遥控键不会触发原动作。"
 
@@ -140,13 +141,19 @@ struct MappingDetailView: View {
             HStack(spacing: 7) {
                 Text(KeyDisplay.badge(key)).font(.caption2.weight(.bold))
                     .frame(width: 27, height: 24)
-                    .background(Color.accentColor.opacity(0.12))
+                    .background(Color.primary.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: Radius.small))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(KeyDisplay.name(key)).font(.caption)
                     if profile != "global" {
-                        Text(overlay == nil ? "全部继承" : "含 App 覆盖")
-                            .font(.caption2).foregroundStyle(overlay == nil ? .secondary : Color.accentColor)
+                        HStack(spacing: 4) {
+                            if overlay != nil {
+                                Circle().fill(Palette.overrideAmber(colorScheme)).frame(width: 5, height: 5)
+                            }
+                            Text(overlay == nil ? "全部继承" : "场景专属")
+                                .font(.caption2)
+                                .foregroundStyle(overlay == nil ? .secondary : Palette.overrideAmber(colorScheme))
+                        }
                     }
                 }
             }

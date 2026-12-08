@@ -45,7 +45,7 @@ private enum RemoteArtworkCache {
 struct RemoteArtwork2DView: View {
     nonisolated static let allowsDrag: Bool = false
     nonisolated static let logicalCanvas = CGSize(width: 180, height: 480)
-    nonisolated static let annotatedStage = CGSize(width: 500, height: 490)
+    nonisolated static let annotatedStage = CGSize(width: 480, height: 448)
 
     let model: RemoteModel
     @Binding var selected: RemoteKey
@@ -206,11 +206,16 @@ struct RemoteArtwork2DView: View {
     private func annotatedStageView(image: NSImage, hotspots: RemoteArtworkHotspots) -> some View {
         let stageW = Self.annotatedStage.width
         let stageH = Self.annotatedStage.height
-        let diagramW: CGFloat = 180
-        let diagramH: CGFloat = 480
+        let diagramScale: CGFloat = 0.90
+        let diagramW: CGFloat = 180 * diagramScale
+        let diagramH: CGFloat = 480 * diagramScale
         let originX: CGFloat = (stageW - diagramW) * 0.5
         let originY: CGFloat = (stageH - diagramH) * 0.5
-        let labels = compute2DLabels(hotspots: hotspots, originX: originX, originY: originY, stageH: stageH)
+        let labels = compute2DLabels(hotspots: hotspots,
+                                     originX: originX,
+                                     originY: originY,
+                                     diagramScale: diagramScale,
+                                     stageH: stageH)
         let accent = Palette.accent(colorScheme)
         let normalLine = Color(nsColor: .tertiaryLabelColor)
 
@@ -239,7 +244,7 @@ struct RemoteArtwork2DView: View {
             .frame(width: stageW, height: stageH)
             .allowsHitTesting(false)
 
-            // 3. 左右标注卡（统一配色：仅选中蓝、覆盖仅 6px 暖琥珀点、动作统一主文字色）
+            // 3. 左右标注卡（统一配色：仅选中蓝、覆盖仅 6px 暖琥珀点、动作统一主文字色，带圆角卡片底与细边）
             ForEach(labels) { l in
                 labelCardView(l)
             }
@@ -253,6 +258,7 @@ struct RemoteArtwork2DView: View {
         hotspots: RemoteArtworkHotspots,
         originX: CGFloat,
         originY: CGFloat,
+        diagramScale: CGFloat,
         stageH: CGFloat
     ) -> [Placed2DLabel] {
         struct RawItem {
@@ -269,7 +275,10 @@ struct RemoteArtwork2DView: View {
             let side = CoplanarAnnotationLayout.defaultSide(for: key, model: model)
             let rawAnchor = side == .left ? spec.leaderAnchors.left : spec.leaderAnchors.right
             guard rawAnchor.count >= 2 else { continue }
-            let anchor = CGPoint(x: originX + CGFloat(rawAnchor[0]), y: originY + CGFloat(rawAnchor[1]))
+            let anchor = CGPoint(
+                x: originX + CGFloat(rawAnchor[0]) * diagramScale,
+                y: originY + CGFloat(rawAnchor[1]) * diagramScale
+            )
             let res = resolveSlot?(key, layer.slot) ?? SlotResolution(action: nil, source: .unset)
             let entry = RawItem(key: key, side: side, anchor: anchor, resolution: res)
             if side == .left { leftItems.append(entry) }
@@ -277,20 +286,20 @@ struct RemoteArtwork2DView: View {
         }
 
         let maxCount = max(leftItems.count, rightItems.count, 6)
-        let minGap = max(32, min(46, (stageH - 36) / CGFloat(maxCount)))
+        let minGap = max(32, min(44, (stageH - 36) / CGFloat(maxCount)))
         let leftYs = CoplanarAnnotationLayout.relaxVertical(leftItems.map { $0.anchor.y },
-                                                            minY: 20, maxY: stageH - 20, minGap: minGap)
+                                                            minY: 22, maxY: stageH - 22, minGap: minGap)
         let rightYs = CoplanarAnnotationLayout.relaxVertical(rightItems.map { $0.anchor.y },
-                                                             minY: 20, maxY: stageH - 20, minGap: minGap)
+                                                             minY: 22, maxY: stageH - 22, minGap: minGap)
 
         var out: [Placed2DLabel] = []
         for (i, it) in leftItems.enumerated() {
             out.append(Placed2DLabel(key: it.key, side: .left, labelY: leftYs[i],
-                                     labelX: 152, elbowX: 162, anchor: it.anchor, resolution: it.resolution))
+                                     labelX: 146, elbowX: 154, anchor: it.anchor, resolution: it.resolution))
         }
         for (i, it) in rightItems.enumerated() {
             out.append(Placed2DLabel(key: it.key, side: .right, labelY: rightYs[i],
-                                     labelX: 348, elbowX: 338, anchor: it.anchor, resolution: it.resolution))
+                                     labelX: 334, elbowX: 326, anchor: it.anchor, resolution: it.resolution))
         }
         return out
     }
@@ -300,9 +309,8 @@ struct RemoteArtwork2DView: View {
         let isOverride = isNonGlobal && l.resolution.source == .appOverride
         let isUnset = l.resolution.source == .unset || l.resolution.action == nil || l.resolution.action == Action.none
         let accent = Palette.accent(colorScheme)
-        let amber = colorScheme == .dark
-            ? Color(.sRGB, red: 0.96, green: 0.62, blue: 0.04, opacity: 1)
-            : Color(.sRGB, red: 0.71, green: 0.33, blue: 0.04, opacity: 1)
+        let amber = Palette.overrideAmber(colorScheme)
+        let cardW: CGFloat = 142
 
         return VStack(alignment: l.side == .left ? .trailing : .leading, spacing: 1) {
             HStack(spacing: 4) {
@@ -310,29 +318,34 @@ struct RemoteArtwork2DView: View {
                     Circle().fill(amber).frame(width: 6, height: 6)
                 }
                 Text(KeyDisplay.name(l.key))
-                    .font(.system(size: 10, weight: isSel ? .semibold : .regular))
-                    .foregroundStyle(isSel ? accent : .secondary)
+                    .font(.system(size: 10, weight: isSel ? .semibold : .medium))
+                    .foregroundStyle(isSel ? accent : Palette.onSurfaceMuted(colorScheme))
                     .lineLimit(1)
                 if l.side == .right && isOverride {
                     Circle().fill(amber).frame(width: 6, height: 6)
                 }
             }
             Text(isUnset ? "未设置" : ActionSummary.describe(l.resolution.action))
-                .font(.system(size: 11.5, weight: isSel ? .semibold : .medium))
-                .foregroundStyle(isUnset ? .secondary : .primary)
+                .font(.system(size: 11.3, weight: isSel ? .semibold : .medium))
+                .foregroundStyle(isUnset ? Palette.unsetInk(colorScheme) : Palette.onSurface(colorScheme))
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .frame(width: 146, alignment: l.side == .left ? .trailing : .leading)
+        .padding(.vertical, 3.5)
+        .frame(width: cardW, alignment: l.side == .left ? .trailing : .leading)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSel ? accent.opacity(colorScheme == .dark ? 0.22 : 0.11) : Color.clear)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSel
+                      ? accent.opacity(colorScheme == .dark ? 0.24 : 0.11)
+                      : (colorScheme == .dark ? Color.white.opacity(0.06) : Color.white.opacity(0.90)))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(isSel ? accent : Color.clear, lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(isSel
+                        ? accent
+                        : Color(nsColor: .separatorColor).opacity(colorScheme == .dark ? 0.55 : 0.85),
+                        lineWidth: isSel ? 1.4 : 0.9)
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -340,6 +353,6 @@ struct RemoteArtwork2DView: View {
             if reduceMotion { selected = l.key }
             else { withAnimation(Motion.select) { selected = l.key } }
         }
-        .position(x: l.side == .left ? (l.labelX - 73) : (l.labelX + 73), y: l.labelY)
+        .position(x: l.side == .left ? (l.labelX - cardW * 0.5) : (l.labelX + cardW * 0.5), y: l.labelY)
     }
 }
