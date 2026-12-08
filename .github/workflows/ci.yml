@@ -139,10 +139,19 @@ jobs:
             rm -rf "$TMP_RES"
             exit 1
           fi
-          # 负例自检：缺失或篡改 BlackHole2ch.pkg 时音频资产门禁必须硬失败退出
+          # 负例自检：缺失或篡改 BlackHole2ch.pkg（含同步改写假哈希绕过企图）时门禁必须硬失败退出
           printf 'tampered' >> "$TMP_RES/AudioDrivers/BlackHole2ch.pkg"
           if bash scripts/check-audio-assets.sh "$TMP_RES" >/dev/null 2>&1; then
             echo "::error::篡改 BlackHole2ch.pkg 时门禁未返回非零退出码"
+            rm -rf "$TMP_RES"
+            exit 1
+          fi
+          # 篡改 .pkg 内部负载字节并同步伪造 blackhole.json 哈希，门禁必须仍被 Apple Developer ID 签名/校验和拦截
+          python3 -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); b[len(b)//2] ^= 0xFF; open(p,"wb").write(b)' "$TMP_RES/AudioDrivers/BlackHole2ch.pkg"
+          TAMPER_SHA="$(shasum -a 256 "$TMP_RES/AudioDrivers/BlackHole2ch.pkg" | awk '{print $1}')"
+          python3 -c 'import json,sys; p,s=sys.argv[1],sys.argv[2]; d=json.load(open(p,encoding="utf-8")); d["sha256"]=s; json.dump(d,open(p,"w",encoding="utf-8"),indent=2)' "$TMP_RES/AudioDrivers/blackhole.json" "$TAMPER_SHA"
+          if bash scripts/check-audio-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::伪造哈希与失效签名的 BlackHole2ch.pkg 未被 Apple 签名门禁拦截"
             rm -rf "$TMP_RES"
             exit 1
           fi

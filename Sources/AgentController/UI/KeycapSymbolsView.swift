@@ -8,6 +8,9 @@ struct VoiceBrandLogoView: View {
     let toolID: VoiceToolID
     var size: CGFloat = 30
 
+    /// 进程级解码缓存：避免拾音电平高频刷新时在主线程重复读盘与解码 PNG。
+    private static var imageCache: [String: NSImage] = [:]
+
     var body: some View {
         let radius = size * 0.22
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -32,11 +35,18 @@ struct VoiceBrandLogoView: View {
     }
 
     private func loadBrandImage() -> NSImage? {
-        guard let fileName = VoiceToolRegistry.descriptor(for: toolID).logoFileName,
-              let url = RemoteAssetBundle.brandLogoURL(fileName: fileName) else {
+        guard let fileName = VoiceToolRegistry.descriptor(for: toolID).logoFileName else {
             return nil
         }
-        return NSImage(contentsOf: url)
+        if let cached = Self.imageCache[fileName] {
+            return cached
+        }
+        guard let url = RemoteAssetBundle.brandLogoURL(fileName: fileName),
+              let img = NSImage(contentsOf: url) else {
+            return nil
+        }
+        Self.imageCache[fileName] = img
+        return img
     }
 
     private func internalPadding(for tool: VoiceToolID) -> CGFloat {
@@ -87,6 +97,7 @@ struct KeycapSymbolsView: View {
         Group {
             if compact {
                 glyphRow
+                    .accessibilityElement(children: .ignore)
             } else {
                 Button {
                     showPopover.toggle()
@@ -128,8 +139,8 @@ struct KeycapSymbolsView: View {
     }
 
     private func keycapChip(_ glyph: KeycapGlyph) -> some View {
-        let height: CGFloat = compact ? 22 : 30
-        let minWidth: CGFloat = compact ? 24 : 32
+        let height: CGFloat = compact ? 24 : 30
+        let minWidth: CGFloat = compact ? 26 : 34
         let corner: CGFloat = compact ? 5 : 7
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         return ZStack {
@@ -140,10 +151,11 @@ struct KeycapSymbolsView: View {
             Text(glyph.symbol)
                 .font(glyph.isMonospace
                       ? .system(size: compact ? 10 : 12, weight: .semibold, design: .monospaced)
-                      : .system(size: compact ? 12 : 15, weight: .semibold))
+                      : .system(size: compact ? 12 : 14.5, weight: .semibold))
                 .foregroundStyle(.primary)
+                .offset(y: glyph.side != nil ? -1 : 0)
                 .padding(.horizontal, glyph.isMonospace ? (compact ? 5 : 8) : (compact ? 4 : 6))
-                .padding(.trailing, glyph.side != nil ? (compact ? 4 : 5) : 0)
+                .padding(.trailing, glyph.side != nil ? (compact ? 5 : 6) : 0)
             if let side = glyph.side {
                 VStack {
                     Spacer(minLength: 0)
@@ -152,8 +164,8 @@ struct KeycapSymbolsView: View {
                         Text(side)
                             .font(.system(size: compact ? 7.5 : 8.5, weight: .bold))
                             .foregroundStyle(.secondary)
-                            .padding(.trailing, compact ? 2.5 : 3.5)
-                            .padding(.bottom, compact ? 1 : 2)
+                            .padding(.trailing, compact ? 3 : 4)
+                            .padding(.bottom, compact ? 1.5 : 2)
                     }
                 }
             }
@@ -203,6 +215,114 @@ struct VoiceShortcutRecorderButton: View {
     }
 }
 
+// MARK: - 快捷键录制纯状态机（支持裸 Esc 取消、左右单修饰键精确区分与多修饰键防误录）
+
+enum VoiceShortcutRecorderOutcome: Equatable, Sendable {
+    case pending
+    case cancelled
+    case captured(VoiceShortcut)
+}
+
+struct VoiceShortcutRecorderStateMachine: Sendable {
+    private var activeModifiers: Set<String> = []
+    private var pendingSoloModifier: String?
+    private var taintedByMultiOrKey = false
+
+    mutating func reset() {
+        activeModifiers.removeAll()
+        pendingSoloModifier = nil
+        taintedByMultiOrKey = false
+    }
+
+    mutating func handleFlagsChanged(keyCode: CGKeyCode, rawFlags: UInt64) -> VoiceShortcutRecorderOutcome {
+        guard let modName = VoiceShortcut.keyName(forVirtualKeyCode: keyCode),
+              VoiceShortcut.isModifierKey(modName) else {
+            return .pending
+        }
+        let pressed = Self.isModifierPressed(modName, rawFlags: rawFlags)
+        if pressed {
+            activeModifiers.insert(modName)
+            if activeModifiers.count == 1 && !taintedByMultiOrKey {
+                pendingSoloModifier = modName
+            } else {
+                pendingSoloModifier = nil
+                taintedByMultiOrKey = true
+            }
+            return .pending
+        } else {
+            activeModifiers.remove(modName)
+            if activeModifiers.isEmpty {
+                defer { reset() }
+                if !taintedByMultiOrKey, let solo = pendingSoloModifier, solo == modName {
+                    return .captured(VoiceShortcut(keyName: solo, modifiers: []))
+                }
+            } else {
+                pendingSoloModifier = nil
+                taintedByMultiOrKey = true
+            }
+            return .pending
+        }
+    }
+
+    mutating func handleKeyDown(keyCode: CGKeyCode, rawFlags: UInt64) -> VoiceShortcutRecorderOutcome {
+        let mods = Self.modifierNames(fromRawFlags: rawFlags)
+        // 裸按 Esc (keyCode 53) 取消录制并关闭弹窗，不把 Esc 录成快捷键。
+        if keyCode == 53 && mods.isEmpty {
+            reset()
+            return .cancelled
+        }
+        pendingSoloModifier = nil
+        taintedByMultiOrKey = true
+        guard let name = VoiceShortcut.keyName(forVirtualKeyCode: keyCode) else {
+            return .pending
+        }
+        reset()
+        return .captured(VoiceShortcut(keyName: name, modifiers: mods))
+    }
+
+    /// 精确区分左右修饰键的 device-dependent 位，避免按住左 Option 再按右 Option 时判断错位。
+    static func isModifierPressed(_ modName: String, rawFlags raw: UInt64) -> Bool {
+        let opt = UInt64(NSEvent.ModifierFlags.option.rawValue)
+        let ctrl = UInt64(NSEvent.ModifierFlags.control.rawValue)
+        let cmd = UInt64(NSEvent.ModifierFlags.command.rawValue)
+        let shift = UInt64(NSEvent.ModifierFlags.shift.rawValue)
+        let fn = UInt64(NSEvent.ModifierFlags.function.rawValue)
+        switch modName {
+        case "left_option":  return (raw & opt) != 0 && ((raw & 0x20) != 0 || (raw & 0x60) == 0)
+        case "right_option": return (raw & opt) != 0 && (raw & 0x40) != 0
+        case "left_ctrl":    return (raw & ctrl) != 0 && ((raw & 0x01) != 0 || (raw & 0x2001) == 0)
+        case "right_ctrl":   return (raw & ctrl) != 0 && (raw & 0x2000) != 0
+        case "left_cmd":     return (raw & cmd) != 0 && ((raw & 0x08) != 0 || (raw & 0x18) == 0)
+        case "right_cmd":    return (raw & cmd) != 0 && (raw & 0x10) != 0
+        case "left_shift":   return (raw & shift) != 0 && ((raw & 0x02) != 0 || (raw & 0x06) == 0)
+        case "right_shift":  return (raw & shift) != 0 && (raw & 0x04) != 0
+        case "fn":           return (raw & fn) != 0
+        default:             return false
+        }
+    }
+
+    static func modifierNames(fromRawFlags raw: UInt64) -> [String] {
+        var mods: [String] = []
+        if raw & UInt64(NSEvent.ModifierFlags.control.rawValue) != 0 {
+            if (raw & 0x2000) != 0 { mods.append("right_ctrl") }
+            if (raw & 0x01) != 0 || (raw & 0x2001) == 0 { mods.append("left_ctrl") }
+        }
+        if raw & UInt64(NSEvent.ModifierFlags.option.rawValue) != 0 {
+            if (raw & 0x40) != 0 { mods.append("right_option") }
+            if (raw & 0x20) != 0 || (raw & 0x60) == 0 { mods.append("left_option") }
+        }
+        if raw & UInt64(NSEvent.ModifierFlags.shift.rawValue) != 0 {
+            if (raw & 0x04) != 0 { mods.append("right_shift") }
+            if (raw & 0x02) != 0 || (raw & 0x06) == 0 { mods.append("left_shift") }
+        }
+        if raw & UInt64(NSEvent.ModifierFlags.command.rawValue) != 0 {
+            if (raw & 0x10) != 0 { mods.append("right_cmd") }
+            if (raw & 0x08) != 0 || (raw & 0x18) == 0 { mods.append("left_cmd") }
+        }
+        return VoiceShortcut.canonicalModifiers(mods)
+    }
+}
+
 @MainActor
 struct VoiceShortcutRecorderSheet: View {
     let initialShortcut: VoiceShortcut
@@ -211,12 +331,12 @@ struct VoiceShortcutRecorderSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var recording = false
     @State private var captured: VoiceShortcut?
-    @State private var pendingSoloModifier: String?
+    @State private var stateMachine = VoiceShortcutRecorderStateMachine()
     @State private var monitor: Any?
 
     var body: some View {
         SheetScaffold(title: "录制语音触发快捷键",
-                      subtitle: "支持单独按一下左侧或右侧修饰键（如右 Option / 右 Control），也支持功能键或组合键。",
+                      subtitle: "支持单独按一下左侧或右侧修饰键（如右 Option / 右 Control），也支持功能键或组合键；按 Esc 取消。",
                       onClose: { stopMonitor(); dismiss() },
                       closeHelp: "取消录制") {
             VStack(spacing: 14) {
@@ -232,7 +352,7 @@ struct VoiceShortcutRecorderSheet: View {
                         .font(.title3.weight(.medium))
                         .foregroundStyle(Color.accentColor)
                         .padding(.vertical, 8)
-                    Text("单独轻按并松开右侧 Option / Control 等修饰键即可录入单修饰键；按住修饰键再按其他键录入组合键。")
+                    Text("单独轻按并松开右侧 Option / Control 等修饰键即可录入单修饰键；按住修饰键再按其他键录入组合键；按 Esc 取消。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -254,7 +374,7 @@ struct VoiceShortcutRecorderSheet: View {
             if let cap = captured {
                 Button("重录") {
                     captured = nil
-                    pendingSoloModifier = nil
+                    stateMachine.reset()
                     startMonitor()
                 }
                 Button("应用快捷键") {
@@ -274,33 +394,29 @@ struct VoiceShortcutRecorderSheet: View {
     private func startMonitor() {
         guard monitor == nil else { recording = true; return }
         recording = true
-        pendingSoloModifier = nil
+        stateMachine.reset()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { ev in
             let code = CGKeyCode(ev.keyCode)
+            let rawFlags = UInt64(ev.modifierFlags.rawValue)
+            let outcome: VoiceShortcutRecorderOutcome
             if ev.type == .flagsChanged {
-                guard let modName = VoiceShortcut.keyName(forVirtualKeyCode: code),
-                      VoiceShortcut.isModifierKey(modName) else {
-                    return nil
-                }
-                let isPressed = isModifierPressed(modName, flags: ev.modifierFlags)
-                if isPressed {
-                    pendingSoloModifier = modName
-                } else if let solo = pendingSoloModifier, solo == modName {
-                    captured = VoiceShortcut(keyName: solo, modifiers: [])
-                    pendingSoloModifier = nil
-                    recording = false
-                    stopMonitor()
-                }
+                outcome = stateMachine.handleFlagsChanged(keyCode: code, rawFlags: rawFlags)
+            } else {
+                outcome = stateMachine.handleKeyDown(keyCode: code, rawFlags: rawFlags)
+            }
+            switch outcome {
+            case .pending:
+                return nil
+            case .cancelled:
+                stopMonitor()
+                dismiss()
+                return nil
+            case .captured(let shortcut):
+                captured = shortcut
+                recording = false
+                stopMonitor()
                 return nil
             }
-            // .keyDown：普通键或组合键
-            pendingSoloModifier = nil
-            guard let name = VoiceShortcut.keyName(forVirtualKeyCode: code) else { return nil }
-            let mods = modifierNames(fromRawFlags: UInt64(ev.modifierFlags.rawValue))
-            captured = VoiceShortcut(keyName: name, modifiers: mods)
-            recording = false
-            stopMonitor()
-            return nil
         }
     }
 
@@ -308,34 +424,6 @@ struct VoiceShortcutRecorderSheet: View {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = false
-        pendingSoloModifier = nil
-    }
-
-    private func isModifierPressed(_ modName: String, flags: NSEvent.ModifierFlags) -> Bool {
-        switch modName {
-        case "left_option", "right_option": return flags.contains(.option)
-        case "left_ctrl", "right_ctrl":     return flags.contains(.control)
-        case "left_cmd", "right_cmd":       return flags.contains(.command)
-        case "left_shift", "right_shift":   return flags.contains(.shift)
-        case "fn":                          return flags.contains(.function)
-        default:                            return false
-        }
-    }
-
-    private func modifierNames(fromRawFlags raw: UInt64) -> [String] {
-        var mods: [String] = []
-        if raw & UInt64(NSEvent.ModifierFlags.control.rawValue) != 0 {
-            mods.append((raw & 0x2000) != 0 ? "right_ctrl" : "left_ctrl")
-        }
-        if raw & UInt64(NSEvent.ModifierFlags.option.rawValue) != 0 {
-            mods.append((raw & 0x40) != 0 ? "right_option" : "left_option")
-        }
-        if raw & UInt64(NSEvent.ModifierFlags.shift.rawValue) != 0 {
-            mods.append((raw & 0x04) != 0 ? "right_shift" : "left_shift")
-        }
-        if raw & UInt64(NSEvent.ModifierFlags.command.rawValue) != 0 {
-            mods.append((raw & 0x10) != 0 ? "right_cmd" : "left_cmd")
-        }
-        return VoiceShortcut.canonicalModifiers(mods)
+        stateMachine.reset()
     }
 }

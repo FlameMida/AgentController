@@ -36,7 +36,7 @@ struct RootView: View {
             switch nav.page {
             case .mapping: MappingPage(onOpenProfiles: { nav.page = .profile })
             case .profile: ProfilePage(selection: $nav.page)
-            case .voice:   VoicePage(onOpenOnboarding: { step in nav.onboardingStep = step; nav.showOnboarding = true })
+            case .voice:   VoicePage()
             case .general: GeneralPage(onShowOnboarding: { nav.onboardingStep = 0; nav.showOnboarding = true },
                                        onShowHealthCheck: { nav.showHealthCheck = true })
             }

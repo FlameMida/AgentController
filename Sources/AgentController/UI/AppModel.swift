@@ -345,7 +345,7 @@ final class AppModel: ObservableObject {
         self.loginItems = loginItems
         let d = UserDefaults.standard
         self.voiceMode = VoiceMode(rawValue: d.string(forKey: Prefs.voiceMode) ?? "") ?? .remoteMic
-        self.voiceGainDb = d.double(forKey: Prefs.voiceGainDb)
+        self.voiceGainDb = VoiceBridgeApp.clampedGainDB(d.double(forKey: Prefs.voiceGainDb))
         self.showStatusItem = d.bool(forKey: Prefs.showStatusItem)
         self.feedbackSound = d.bool(forKey: Prefs.feedbackSound)
         self.seizeDevice = d.bool(forKey: Prefs.seizeDevice)
@@ -399,8 +399,9 @@ final class AppModel: ObservableObject {
 
     private func prefsChanged() {
         let d = UserDefaults.standard
+        let safeGain = VoiceBridgeApp.clampedGainDB(voiceGainDb)
         d.set(voiceMode.rawValue, forKey: Prefs.voiceMode)
-        d.set(voiceGainDb, forKey: Prefs.voiceGainDb)
+        d.set(safeGain, forKey: Prefs.voiceGainDb)
         d.set(showStatusItem, forKey: Prefs.showStatusItem)
         d.set(feedbackSound, forKey: Prefs.feedbackSound)
         d.set(seizeDevice, forKey: Prefs.seizeDevice)
@@ -519,15 +520,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 重新扫描本机所有语音工具配置文件；对未手动覆盖（autoProbed != false）的规则同步最新热键。
-    func reprobeVoiceTools(applyAutoProbed: Bool = true) {
-        let probes = VoiceHotkeyProber.probeAll()
+    /// 重新扫描本机所有语音工具配置文件；仅对明确标记 autoProbed == true 的规则同步最新热键，
+    /// 绝不覆盖 v10 -> v11 迁移保留（autoProbed == nil）或用户手动录制（autoProbed == false）的快捷键。
+    func reprobeVoiceTools(applyAutoProbed: Bool = true,
+                           overrideProbes: [VoiceToolID: VoiceProbeResult]? = nil) {
+        let probes = overrideProbes ?? VoiceHotkeyProber.probeAll()
         voiceProbes = probes
         services?.updateVoiceProbes(probes)
         if applyAutoProbed {
             var rules = config.voiceProfiles ?? ["global": defaultVoiceRule(probes: probes)]
             var changed = false
-            for (profile, var rule) in rules where rule.autoProbed != false {
+            for (profile, var rule) in rules where rule.autoProbed == true {
                 let id = rule.toolID.flatMap(VoiceToolID.init(rawValue:))
                     ?? VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
                 if let probed = probes[id], probed.status != .defaultFallback {
@@ -547,11 +550,42 @@ final class AppModel: ObservableObject {
             }
         }
         let current = probes[activeVoiceToolID]
-        voiceProbeMessage = current?.badgeText ?? "探测完成"
+        if voiceRule(for: "global").autoProbed == false {
+            voiceProbeMessage = "已刷新探针（保留当前手动录制快捷键）"
+        } else {
+            voiceProbeMessage = current?.badgeText ?? "探测完成"
+        }
     }
 
     func refreshBlackHoleStatus() {
         blackHoleStatus = BlackHoleManager.inspect()
+    }
+
+    /// 主动重校验驱动并按实际结果更新提示，绝不在驱动缺失时误报成功。
+    func reverifyBlackHoleStatus() {
+        refreshBlackHoleStatus()
+        switch blackHoleStatus {
+        case .ready(let installed, _):
+            blackHoleActionMessage = "驱动 v\(installed) 与 \(CoreAudioDevices.blackHole2chUID) 双向校验正常"
+        case .needsReload(let installed, _):
+            blackHoleActionMessage = "已装 v\(installed)，但 \(CoreAudioDevices.blackHole2chUID) 未加载，请重载音频服务"
+        case .updateAvailable(let installed, let bundled):
+            blackHoleActionMessage = "当前 v\(installed)，可一键升级至内置 v\(bundled)"
+        case .notInstalled:
+            blackHoleActionMessage = "未检测到 BlackHole 2ch 驱动，请点击一键安装"
+        }
+    }
+
+    /// 按当前 BlackHoleStatus 执行对应主动作（收口三处 UI 重复分派）。
+    func performPrimaryBlackHoleAction() {
+        switch blackHoleStatus {
+        case .needsReload:
+            reloadBlackHoleCoreAudio()
+        case .notInstalled, .updateAvailable:
+            installOrUpgradeBlackHole()
+        case .ready:
+            reverifyBlackHoleStatus()
+        }
     }
 
     func installOrUpgradeBlackHole() {

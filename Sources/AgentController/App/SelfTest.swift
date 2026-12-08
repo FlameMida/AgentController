@@ -1094,7 +1094,7 @@ enum SelfTest {
         // CZ-4. 语音触发三级合并：CLI 覆盖 配置(voiceProfiles.global) 覆盖 内置默认。
         do {
             let d = AppServices.startupVoiceTriggerConfig(globalRule: nil, cliKey: nil, cliMode: nil, cliIME: nil)
-            expect(d == VoiceTriggerConfig(), "无配置无 CLI = 内置默认（右Option/hold/豆包）")
+            expect(d == VoiceTriggerConfig(), "无配置无 CLI = 内置默认（自定义/右Option/hold）")
             let rule = VoiceTriggerRule(keyName: "fn", mode: "tap", imeBundlePrefix: "com.example.ime")
             let c = AppServices.startupVoiceTriggerConfig(globalRule: rule, cliKey: nil, cliMode: nil, cliIME: nil)
             expect(c.keyName == "fn" && c.mode == .tap && c.imeBundlePrefix == "com.example.ime",
@@ -3587,11 +3587,81 @@ enum SelfTest {
             let snapNames = SnapshotRunner.voiceSnapshotNames
             let snapOK = snapNames.contains("voice-probed-light")
                 && snapNames.contains("voice-bh-missing-dark")
+                && snapNames.contains("voice-narrow-light")
             let zeroEmoji = allTexts.allSatisfy { !SecureInputTips.containsEmoji($0) }
 
             expect(actionsOK && tipsOK && tipsNoDoubaoLeak && healthOK && snapOK && zeroEmoji,
                    "首启第 2 步与体检支持一键安装并校验 BlackHole2ch_UID",
                    "act=\(actionsOK) tips=\(tipsOK)/\(tipsNoDoubaoLeak) health=\(healthOK) snap=\(snapOK) zeroEmoji=\(zeroEmoji)")
+        }
+
+        // ===== 审查回归：Esc 取消录制与多修饰键边界、v10 迁移规则重探测不被覆写、首启第 2 步跃迁推进 =====
+        do {
+            // 1) VoiceShortcutRecorderStateMachine
+            var sm = VoiceShortcutRecorderStateMachine()
+            let escCancelled = sm.handleKeyDown(keyCode: 53, rawFlags: 0) == .cancelled
+            let cmdEsc = sm.handleKeyDown(keyCode: 53, rawFlags: UInt64(NSEvent.ModifierFlags.command.rawValue) | 0x08)
+                == .captured(VoiceShortcut(keyName: "escape", modifiers: ["left_cmd"]))
+            // 单按右 Option 抬起捕获 right_option
+            let rOptFlags = UInt64(NSEvent.ModifierFlags.option.rawValue) | 0x40
+            let rOptDown = sm.handleFlagsChanged(keyCode: 61, rawFlags: rOptFlags) == .pending
+            let rOptUp = sm.handleFlagsChanged(keyCode: 61, rawFlags: 0) == .captured(VoiceShortcut(keyName: "right_option"))
+            // 同时按住右 Option + 左 Shift，先松左 Shift 再松右 Option：绝不误录单键 Shift 或 Option
+            let lShiftFlags = UInt64(NSEvent.ModifierFlags.shift.rawValue) | 0x02
+            let combo1 = sm.handleFlagsChanged(keyCode: 61, rawFlags: rOptFlags) == .pending
+            let combo2 = sm.handleFlagsChanged(keyCode: 56, rawFlags: rOptFlags | lShiftFlags) == .pending
+            let combo3 = sm.handleFlagsChanged(keyCode: 56, rawFlags: rOptFlags) == .pending
+            let combo4 = sm.handleFlagsChanged(keyCode: 61, rawFlags: 0) == .pending
+            let recorderOK = escCancelled && cmdEsc && rOptDown && rOptUp && combo1 && combo2 && combo3 && combo4
+
+            // 2) v10 -> v11 迁移规则（autoProbed == nil）点击重新探测绝不被覆写；autoProbed == true 正常同步
+            let reprobeOK = MainActor.assumeIsolated { () -> Bool in
+                let cfgFile = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("reprobe-reg-\(UUID().uuidString).json")
+                defer { try? FileManager.default.removeItem(at: cfgFile) }
+                let migratedCfg = MappingConfig(
+                    version: MappingConfig.currentVersion,
+                    profiles: ["global": [:]],
+                    voiceProfiles: [
+                        "global": VoiceTriggerRule(toolID: "doubao", keyName: "f13", mode: "tap", imeBundlePrefix: "com.bytedance.inputmethod", autoProbed: nil),
+                        "com.auto.app": VoiceTriggerRule(toolID: "chatterfly", keyName: "f13", mode: "hold", imeBundlePrefix: "com.tencent.inputmethod.chatterfly", autoProbed: true),
+                        "com.manual.app": VoiceTriggerRule(toolID: "chatterfly", keyName: "f14", mode: "hold", imeBundlePrefix: "com.tencent.inputmethod.chatterfly", autoProbed: false),
+                    ]
+                )
+                _ = ConfigStore.save(migratedCfg, to: cfgFile)
+                let am = AppModel(configURL: cfgFile)
+                let mockProbes: [VoiceToolID: VoiceProbeResult] = [
+                    .doubao: VoiceProbeResult(
+                        toolID: .doubao, installed: true, status: .probed, badgeText: "已自动探测热键",
+                        shortcut: VoiceShortcut(keyName: "right_option"), mode: "hold",
+                        globalVoiceEnabled: false, sourcePath: "~/doubao.plist", detailText: ""
+                    ),
+                    .chatterfly: VoiceProbeResult(
+                        toolID: .chatterfly, installed: true, status: .probed, badgeText: "已自动探测热键",
+                        shortcut: VoiceShortcut(keyName: "right_option"), mode: "hold",
+                        globalVoiceEnabled: true, sourcePath: "~/cf.plist", detailText: ""
+                    ),
+                ]
+                am.reprobeVoiceTools(applyAutoProbed: true, overrideProbes: mockProbes)
+                let gRule = am.config.voiceProfiles?["global"]
+                let autoRule = am.config.voiceProfiles?["com.auto.app"]
+                let manualRule = am.config.voiceProfiles?["com.manual.app"]
+                return gRule?.keyName == "f13" && gRule?.mode == "tap"
+                    && autoRule?.keyName == "right_option"
+                    && manualRule?.keyName == "f14"
+            }
+
+            // 3) OnboardingWizard 第 2 步自动跳步仅在由未就绪跃迁至就绪时发生
+            let bhReady = BlackHoleStatus.ready(installedVersion: "0.7.1", bundledVersion: "0.7.1")
+            let bhMissing = BlackHoleStatus.notInstalled(bundledVersion: "0.7.1")
+            let onbAdvanceOK = !OnboardingWizard.shouldAutoAdvanceBlackHoleStep(step: 1, sawNotReadyOnStep2: false, status: bhReady, busy: false)
+                && OnboardingWizard.shouldAutoAdvanceBlackHoleStep(step: 1, sawNotReadyOnStep2: true, status: bhReady, busy: false)
+                && !OnboardingWizard.shouldAutoAdvanceBlackHoleStep(step: 1, sawNotReadyOnStep2: true, status: bhReady, busy: true)
+                && !OnboardingWizard.shouldAutoAdvanceBlackHoleStep(step: 1, sawNotReadyOnStep2: true, status: bhMissing, busy: false)
+
+            expect(recorderOK && reprobeOK && onbAdvanceOK,
+                   "回归：Esc 取消录制与多修饰键防误录、v10 迁移规则重探测防覆写、首启第 2 步跃迁推进",
+                   "rec=\(recorderOK) reprobe=\(reprobeOK) onb=\(onbAdvanceOK)")
         }
     }
 }

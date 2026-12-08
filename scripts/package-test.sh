@@ -33,6 +33,7 @@ cp -R Resources/BrandLogos "$APP/Contents/Resources/BrandLogos"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/THIRD_PARTY_LICENSES.md"
 find "$APP" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
+bash scripts/check-audio-assets.sh "$APP/Contents/Resources"
 
 echo "-- ad-hoc 签名（仅限本轮测试）"
 codesign --force --identifier "$BUNDLE_ID" --sign - "$APP"
@@ -46,6 +47,7 @@ ROUNDTRIP="$(mktemp -d)"
 trap 'rm -rf "$ROUNDTRIP"' EXIT
 ditto -x -k "$ZIP" "$ROUNDTRIP"
 codesign --verify --strict "$ROUNDTRIP/AgentController-Test.app"
+bash scripts/check-audio-assets.sh "$ROUNDTRIP/AgentController-Test.app/Contents/Resources"
 
 echo "[OK] 测试 App: $APP"
 echo "[OK] 安装包: $ZIP"

@@ -106,6 +106,7 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
     private let ring: RingBuffer
     private var sourceSampleRate: Double = 16000
     private var isRunning = false
+    private var boundDeviceID: AudioObjectID?
 
     // C4/S12：所有 started/stopped 状态迁移都排到这条串行 queue，化解二者竞态；
     // 排空+停引擎的阻塞工作再甩到 workQueue，绝不阻塞调用线程。
@@ -116,6 +117,7 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
 
     private let statusLock = NSLock()
     private var _lastStartError: AudioBridgeError?
+    private var _acceptingWrites = false
     var lastStartError: AudioBridgeError? {
         statusLock.lock()
         defer { statusLock.unlock() }
@@ -159,27 +161,38 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
             guard !isRunning else { return }
             sourceSampleRate = sampleRate
             ring.clear()
-            // 若上一次 stop 的后台排空尚未真正停机，引擎仍在运行——先确认目标设备仍在位再复用。
+            // 若上一次 stop 的后台排空尚未真正停机，引擎仍在运行——先确认目标设备仍在位且 AudioObjectID 未漂移再复用。
             if engine.isRunning, sourceNode != nil {
-                if case .failure(let err) = resolveTargetDeviceID() {
+                switch resolveTargetDeviceID() {
+                case .failure(let err):
                     setLastStartError(err)
+                    setAcceptingWrites(false)
                     stopEngineLocked()
                     NSLog("[AudioBridge] \(err.localizedDescription)")
                     return
+                case .success(let resolvedID):
+                    if resolvedID == boundDeviceID {
+                        setLastStartError(nil)
+                        isRunning = true
+                        setAcceptingWrites(true)
+                        NSLog("[AudioBridge] 复用运行中的引擎（取消上一次停机）")
+                        return
+                    }
+                    // coreaudiod 重载导致设备 AudioObjectID 变更：销毁旧引擎重新绑定新设备 ID。
+                    stopEngineLocked()
                 }
-                setLastStartError(nil)
-                isRunning = true
-                NSLog("[AudioBridge] 复用运行中的引擎（取消上一次停机）")
-                return
             }
             do {
                 try start()
                 setLastStartError(nil)
                 isRunning = true
+                setAcceptingWrites(true)
             } catch let err as AudioBridgeError {
                 setLastStartError(err)
+                setAcceptingWrites(false)
                 NSLog("[AudioBridge] \(err.localizedDescription)")
             } catch {
+                setAcceptingWrites(false)
                 NSLog("[AudioBridge] 启动失败: \(error)")
             }
         }
@@ -187,7 +200,7 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
 
     func write(_ samples: [Int16]) {
         // 未成功启动目标虚拟声卡时直接丢弃样本，避免无意义积压缓冲。
-        guard !samples.isEmpty else { return }
+        guard isAcceptingWrites, !samples.isEmpty else { return }
         var floats = [Float](repeating: 0, count: samples.count)
         for i in 0..<samples.count {
             floats[i] = Float(samples[i]) / 32768.0
@@ -200,6 +213,7 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
         stateQueue.async { [self] in
             guard isRunning else { return }
             isRunning = false
+            setAcceptingWrites(false)
             generation += 1
             let gen = generation
 
@@ -229,6 +243,7 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
         stateQueue.sync {
             generation += 1
             isRunning = false
+            setAcceptingWrites(false)
             ring.clear()
             stopEngineLocked()
         }
@@ -245,6 +260,18 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
         statusLock.unlock()
     }
 
+    private func setAcceptingWrites(_ active: Bool) {
+        statusLock.lock()
+        _acceptingWrites = active
+        statusLock.unlock()
+    }
+
+    private var isAcceptingWrites: Bool {
+        statusLock.lock()
+        defer { statusLock.unlock() }
+        return _acceptingWrites
+    }
+
     private func stopEngineLocked() {
         if engine.isRunning {
             engine.stop()
@@ -253,20 +280,24 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
             engine.detach(node)
             sourceNode = nil
         }
+        boundDeviceID = nil
     }
 
     // MARK: 引擎搭建
 
     private func start() throws {
         // 严格隔离：先验证并绑定目标设备，目标缺失直接抛错中止，绝不回退默认扬声器。
+        let resolvedDeviceID: AudioObjectID?
         switch resolveTargetDeviceID() {
         case .failure(let err):
             throw err
         case .success(let maybeID):
+            resolvedDeviceID = maybeID
             if let deviceID = maybeID {
                 try bindOutputDevice(deviceID)
             }
         }
+        boundDeviceID = resolvedDeviceID
 
         let output = engine.outputNode
         let outputFormat = output.outputFormat(forBus: 0)

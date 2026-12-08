@@ -18,6 +18,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
     nonisolated static let voiceSnapshotNames: [String] = [
         "voice-probed-light",
         "voice-bh-missing-dark",
+        "voice-narrow-light",
     ]
     private let outDir: URL
     private var model: AppModel!
@@ -105,7 +106,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
                 shortcut: VoiceShortcut(keyName: "right_option"),
                 mode: "hold",
                 globalVoiceEnabled: true,
-                sourcePath: "~/Library/Application Support/Chatterfly/ChatterflyPY.users/00000001/UserPreferences.plist",
+                sourcePath: "~/Library/Application Support/Chatterfly/InputMethod/ChatterflyPY.users/00000001/UserPreferences.plist",
                 detailText: "已开启「非中文状态下支持语音输入」，按住语音键直接发送热键无需切换输入法"
             ),
             .doubao: VoiceProbeResult(
@@ -249,17 +250,17 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             setConnected(); model.activeLayer = 2; nav.page = .profile
         }
         win("sheet-health-light", delay: 1.8) { [self] in
-            setConnected(); permissions.setSnapshotMissing("输入监控"); nav.page = .general
+            setTheme(dark: false); setConnected(); permissions.setSnapshotMissing("输入监控"); nav.page = .general
             model.blackHoleStatus = .updateAvailable(installedVersion: "0.6.1", bundledVersion: "0.7.1")
             nav.showHealthCheck = true
         }
         win("sheet-reauth-light", delay: 1.8) { [self] in
-            closeSheets()
+            closeSheets(); setTheme(dark: false)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.nav.showReauth = true }
         }
         for step in 0..<3 {
             win("onb-\(step + 1)-light", delay: 1.8) { [self] in
-                closeSheets(); setConnected(); nav.page = .mapping
+                closeSheets(); setTheme(dark: false); setConnected(); nav.page = .mapping
                 if step == 1 {
                     model.blackHoleStatus = .notInstalled(bundledVersion: "0.7.1")
                 }
@@ -438,6 +439,17 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
                 gainDb: 3.0
             )
             openSettings(size: CGSize(width: 1120, height: 700), page: .voice)
+        }
+        win(voiceSnaps[2], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected()
+            seedVoiceSnapshotState(
+                toolID: .chatterfly,
+                blackHole: .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
+                upstream: .upToDate(bundledVersion: "0.7.1"),
+                voiceMode: .remoteMic,
+                gainDb: 6.0
+            )
+            openSettings(size: CGSize(width: 780, height: 580), page: .voice)
         }
         return steps
     }

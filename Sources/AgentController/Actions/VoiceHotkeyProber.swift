@@ -140,9 +140,9 @@ enum VoiceHotkeyProber {
                     let rel = abbreviateHome(plistURL, home: env.homeDirectory)
                     return VoiceProbeResult(
                         toolID: .chatterfly,
-                        installed: installed || true,
+                        installed: installed,
                         status: .probed,
-                        badgeText: "已自动探测热键",
+                        badgeText: installed ? "已自动探测热键" : "读取到残留配置",
                         shortcut: parsed,
                         mode: "hold",
                         globalVoiceEnabled: globalVoice,
@@ -168,7 +168,6 @@ enum VoiceHotkeyProber {
 
     private static func probeDoubao(env: ProbeEnvironment, tisIDs: Set<String>) -> VoiceProbeResult {
         let desc = VoiceToolRegistry.descriptor(for: .doubao)
-        let fm = FileManager.default
         let prefsDir = env.homeDirectory.appendingPathComponent("Library/Preferences", isDirectory: true)
         let doubaoPrefs = matchingFiles(in: prefsDir) { name in
             let lower = name.lowercased()
@@ -176,15 +175,16 @@ enum VoiceHotkeyProber {
                 && (lower.hasPrefix("com.bytedance.inputmethod") || lower.contains("doubaoime"))
         }
         let appSupportDir = env.homeDirectory.appendingPathComponent("Library/Application Support", isDirectory: true)
+        // 仅匹配豆包输入法专属目录，避免误扫飞书/豆包桌面聊天客户端等无关 ByteDance 目录。
         let doubaoSupportDirs = matchingFiles(in: appSupportDir) { name in
             let lower = name.lowercased()
-            return lower.contains("doubaoime") || lower.contains("bytedance")
+            return lower.contains("doubaoime") || lower.contains("bytedance.inputmethod")
         }
+        // 仅扫描 Input Methods 目录（不扫 /Applications，防止将独立豆包聊天客户端 /Applications/Doubao.app 误判为输入法）。
         let hasAppBundle = hasMatchingApp(in: [
             env.systemInputMethodsDirectory,
             env.homeDirectory.appendingPathComponent("Library/Input Methods", isDirectory: true),
-            env.applicationsDirectory,
-        ], keywords: ["doubao", "豆包"])
+        ], keywords: ["doubao", "豆包", "bytedance.inputmethod"])
         let installed = hasAppBundle
             || !doubaoPrefs.isEmpty
             || !doubaoSupportDirs.isEmpty
@@ -311,7 +311,8 @@ enum VoiceHotkeyProber {
                 )
             }
             if type == "standard", params.count >= 3,
-               let keyName = VoiceShortcut.keyName(forVirtualKeyCode: CGKeyCode(params[1])) {
+               let rawCode = CGKeyCode(exactly: params[1]),
+               let keyName = VoiceShortcut.keyName(forVirtualKeyCode: rawCode) {
                 let mods = modifiersFromSymbolicFlags(params[2])
                 return VoiceProbeResult(
                     toolID: .custom,
@@ -668,5 +669,59 @@ enum VoiceHotkeyProber {
         ctx.expect(fallbackOK,
                    "工具未安装或无配置时显式标示默认回退",
                    detail: "db=\(String(describing: dbEmpty)) bg=\(String(describing: bgEmpty)) recCF=\(recWhenOnlyCF) recEmpty=\(recWhenEmpty) bgProbed=\(bgProbed)")
+
+        // 4) 审查回归：SymbolicHotKeys 越界 Int 参数（-1 / 4294967295）不崩溃 + /Applications/Doubao.app 与 ByteDance 非输入法目录不误判为豆包输入法
+        let oobPlist: [String: Any] = [
+            "AppleSymbolicHotKeys": [
+                "164": [
+                    "enabled": true,
+                    "value": [
+                        "type": "standard",
+                        "parameters": [65535, 4294967295, 0],
+                    ],
+                ],
+            ],
+        ]
+        if let d = try? PropertyListSerialization.data(fromPropertyList: oobPlist, format: .xml, options: 0) {
+            try? d.write(to: symURL)
+        }
+        let oobRes = probe(.custom, env: env)
+        let oobNegPlist: [String: Any] = [
+            "AppleSymbolicHotKeys": [
+                "164": [
+                    "enabled": true,
+                    "value": [
+                        "type": "standard",
+                        "parameters": [65535, -1, 0],
+                    ],
+                ],
+            ],
+        ]
+        if let d = try? PropertyListSerialization.data(fromPropertyList: oobNegPlist, format: .xml, options: 0) {
+            try? d.write(to: symURL)
+        }
+        let oobNegRes = probe(.custom, env: env)
+        let oobSafeOK = oobRes.status == .defaultFallback && oobNegRes.status == .defaultFallback
+
+        let chatApps = tmp.appendingPathComponent("chat-apps", isDirectory: true)
+        let chatHome = tmp.appendingPathComponent("chat-home", isDirectory: true)
+        let chatIM = tmp.appendingPathComponent("chat-im", isDirectory: true)
+        try? fm.createDirectory(at: chatApps.appendingPathComponent("Doubao.app"), withIntermediateDirectories: true)
+        let bdDir = chatHome.appendingPathComponent("Library/Application Support/ByteDance/Feishu", isDirectory: true)
+        try? fm.createDirectory(at: bdDir, withIntermediateDirectories: true)
+        try? Data(#"{"shortcut":"Cmd+K"}"#.utf8).write(to: bdDir.appendingPathComponent("config.json"))
+        let chatEnv = ProbeEnvironment(
+            homeDirectory: chatHome,
+            applicationsDirectory: chatApps,
+            systemInputMethodsDirectory: chatIM,
+            installedTISBundleIDs: []
+        )
+        let dbFalsePos = probe(.doubao, env: chatEnv)
+        let doubaoNoFalsePos = !dbFalsePos.installed && dbFalsePos.status == .defaultFallback
+            && recommendedDefaultTool(from: probeAll(env: chatEnv)) == .custom
+
+        ctx.expect(oobSafeOK && doubaoNoFalsePos,
+                   "回归：SymbolicHotKeys 越界键码不崩溃且豆包桌面端/无关 ByteDance 目录不误判输入法",
+                   detail: "oob=\(oobSafeOK) doubao=\(dbFalsePos)")
     }
 }

@@ -203,15 +203,7 @@ struct HealthCheckSheet: View {
         } else {
             detail = pres.detail
         }
-        let action: (() -> Void)?
-        switch status {
-        case .ready:
-            action = nil
-        case .needsReload:
-            action = { model.reloadBlackHoleCoreAudio() }
-        case .notInstalled, .updateAvailable:
-            action = { model.installOrUpgradeBlackHole() }
-        }
+        let action: (() -> Void)? = status.isReady ? nil : { model.performPrimaryBlackHoleAction() }
         return (pres.state, detail, pres.actionTitle, action)
     }
 

@@ -187,14 +187,18 @@ enum RemoteAssetBundle {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    private static func isSafeAssetFileName(_ name: String) -> Bool {
+        !name.isEmpty && !name.contains("/") && !name.contains("\\") && !name.contains("..")
+    }
+
     static func blackHolePkgURL(fileName: String = "BlackHole2ch.pkg") -> URL? {
-        guard let root = resourcesRoot() else { return nil }
+        guard isSafeAssetFileName(fileName), let root = resourcesRoot() else { return nil }
         let url = root.appendingPathComponent("AudioDrivers/\(fileName)")
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     static func brandLogoURL(fileName: String) -> URL? {
-        guard let root = resourcesRoot() else { return nil }
+        guard isSafeAssetFileName(fileName), let root = resourcesRoot() else { return nil }
         let url = root.appendingPathComponent("BrandLogos/\(fileName)")
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }

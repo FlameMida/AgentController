@@ -78,8 +78,9 @@ cp -R Resources/BrandLogos "$APP/Contents/Resources/BrandLogos"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/THIRD_PARTY_LICENSES.md"
 
-# ---- 3.5 清理 AppleDouble 与 Finder 旁车文件 ----
+# ---- 3.5 清理 AppleDouble 与 Finder 旁车文件并校验内置音频/品牌资产门禁 ----
 find "$APP" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
+bash scripts/check-audio-assets.sh "$APP/Contents/Resources"
 
 # ---- 4. 签名（从内到外） ----
 if [ "$UNSIGNED" = "1" ]; then

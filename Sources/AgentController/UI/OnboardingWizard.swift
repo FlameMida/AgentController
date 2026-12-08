@@ -74,20 +74,24 @@ struct OnboardingWizard: View {
     }
 
     nonisolated static func blackHoleActionTitle(for status: BlackHoleStatus) -> String {
-        switch status {
-        case .ready:                     return "重新校验驱动状态"
-        case .needsReload:               return "重载音频服务"
-        case .updateAvailable(_, let b): return "一键升级至内置 v\(b)"
-        case .notInstalled:              return "一键安装 BlackHole 2ch"
-        }
+        BlackHoleManager.primaryActionTitle(for: status)
     }
 
     nonisolated static func pairingVoiceTip(for descriptor: VoiceToolDescriptor) -> String {
         "使用遥控器麦克风模式前，请确认「\(descriptor.name)」内麦克风为「跟随系统默认输入」或 BlackHole 2ch。"
     }
 
+    /// 仅在本步观察到由「未就绪 → 就绪」状态跃迁时自动进入第 3 步；本就已装好或从第 3 步返回时不踢走，留出时间选择语音工具。
+    nonisolated static func shouldAutoAdvanceBlackHoleStep(step: Int,
+                                                           sawNotReadyOnStep2: Bool,
+                                                           status: BlackHoleStatus,
+                                                           busy: Bool) -> Bool {
+        step == 1 && sawNotReadyOnStep2 && status.isReady && !busy
+    }
+
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step: Int
@@ -105,6 +109,7 @@ struct OnboardingWizard: View {
     @State private var scanTooLong = false
     @State private var axRequestOpened = false
     @State private var imRequestOpened = false
+    @State private var sawBlackHoleNotReadyOnStep2 = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -260,8 +265,8 @@ struct OnboardingWizard: View {
                                 .font(.system(size: 10, weight: .medium))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                .foregroundStyle(Color.accentColor)
+                                .background(Palette.accent(colorScheme).opacity(0.14), in: Capsule())
+                                .foregroundStyle(Palette.accent(colorScheme))
                                 .noWrap()
                         }
                         Text(onboardingBlackHoleSubtitle(for: status))
@@ -284,7 +289,8 @@ struct OnboardingWizard: View {
                         }
                     } else {
                         Button(Self.blackHoleActionTitle(for: status)) {
-                            triggerOnboardingBlackHoleAction()
+                            sawBlackHoleNotReadyOnStep2 = true
+                            model.performPrimaryBlackHoleAction()
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -304,7 +310,7 @@ struct OnboardingWizard: View {
                         Text("支持 Chatterfly、豆包、叭哥说或自定义")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 6)
                     Picker("", selection: Binding(
@@ -366,17 +372,6 @@ struct OnboardingWizard: View {
             return "已装 v\(installed)，需重载 coreaudiod 激活 \(CoreAudioDevices.blackHole2chUID)"
         case .notInstalled:
             return "单次管理员授权完成官方原签安装与 \(CoreAudioDevices.blackHole2chUID) 校验"
-        }
-    }
-
-    private func triggerOnboardingBlackHoleAction() {
-        switch model.blackHoleStatus {
-        case .needsReload:
-            model.reloadBlackHoleCoreAudio()
-        case .notInstalled, .updateAvailable:
-            model.installOrUpgradeBlackHole()
-        case .ready:
-            model.refreshBlackHoleStatus()
         }
     }
 
@@ -458,12 +453,21 @@ struct OnboardingWizard: View {
         if !model.blackHoleBusy {
             model.refreshBlackHoleStatus()
         }
-        // 自动推进：当前步就绪 → 0.6s 后进下一步
+        if step == 1 && !model.blackHoleStatus.isReady {
+            sawBlackHoleNotReadyOnStep2 = true
+        } else if step != 1 {
+            sawBlackHoleNotReadyOnStep2 = false
+        }
+        // 自动推进：当前步就绪 → 0.6s 后进下一步（第 2 步仅在由未就绪跃迁至就绪时推进，避免打断工具选择）
         if step == 0, ax == .granted, im == .granted, bt == .granted {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 if step == 0 { step = 1 }
             }
-        } else if step == 1, model.blackHoleStatus.isReady, !model.blackHoleBusy {
+        } else if Self.shouldAutoAdvanceBlackHoleStep(step: step,
+                                                      sawNotReadyOnStep2: sawBlackHoleNotReadyOnStep2,
+                                                      status: model.blackHoleStatus,
+                                                      busy: model.blackHoleBusy) {
+            sawBlackHoleNotReadyOnStep2 = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 if step == 1 { step = 2 }
             }

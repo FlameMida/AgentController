@@ -39,12 +39,13 @@ fi
 
 RELEASE_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" ${AUTH_HEADER[@]+"${AUTH_HEADER[@]}"} "$API_URL")"
 LATEST_VER="$(python3 - "$RELEASE_JSON" <<'PY'
-import json, sys
+import json, re, sys
 data = json.loads(sys.argv[1])
 tag = str(data.get("tag_name", "")).strip()
 if tag.startswith(("v", "V")):
     tag = tag[1:]
-if not tag:
+if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", tag):
+    print(f"INVALID_TAG:{tag}", file=sys.stderr)
     sys.exit(1)
 print(tag)
 PY

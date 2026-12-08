@@ -114,11 +114,24 @@ enum BlackHoleUpstreamStatus: Equatable, Sendable {
 
 enum BlackHoleManager {
     static let fallbackBundledVersion = "0.7.1"
+    static let pinnedDeveloperTeamID = "Q5C99V536K"
+    static let pinnedSigner = "Developer ID Installer: Existential Audio Inc. (Q5C99V536K)"
     static let upstreamReleasesAPI = "https://api.github.com/repos/ExistentialAudio/BlackHole/releases/latest"
     static let fallbackHomepageURL = URL(string: "https://existential.audio/blackhole/")!
 
     private static let requiredDistributionStatus =
         "Status: signed by a developer certificate issued by Apple for distribution"
+    private static let requiredNotarizationStatus =
+        "Notarization: trusted by the Apple notary service"
+
+    static func primaryActionTitle(for status: BlackHoleStatus) -> String {
+        switch status {
+        case .ready:                     return "重新校验驱动状态"
+        case .needsReload:               return "重载音频服务"
+        case .updateAvailable(_, let b): return "一键升级至内置 v\(b)"
+        case .notInstalled:              return "一键安装 BlackHole 2ch"
+        }
+    }
 
     static func loadBundledManifest() -> BlackHoleManifest? {
         guard let url = RemoteAssetBundle.audioDriverManifestURL(),
@@ -160,7 +173,30 @@ enum BlackHoleManager {
         return .ready(installedVersion: installed, bundledVersion: bundled)
     }
 
-    /// 本地双验签：先核对 SHA-256，再经 `pkgutil --check-signature` 验证 Apple Developer ID Installer。
+    private static func isValidSHA256Hex(_ hex: String) -> Bool {
+        hex.count == 64 && hex.utf8.allSatisfy { b in
+            (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+        }
+    }
+
+    private static func verifySignatureOutput(_ output: String, expectedSigner: String) -> Result<Void, BlackHoleVerificationError> {
+        let lines = output.components(separatedBy: .newlines).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard lines.contains(requiredDistributionStatus) else {
+            return .failure(.invalidSignature("非 Apple 分发签名证书"))
+        }
+        guard lines.contains(requiredNotarizationStatus) else {
+            return .failure(.invalidSignature("未通过 Apple 公证服务校验"))
+        }
+        let expectedLeafLine = "1. \(expectedSigner)"
+        guard lines.contains(expectedLeafLine) else {
+            return .failure(.invalidSignature("叶证书主体不匹配 \(pinnedDeveloperTeamID)"))
+        }
+        return .success(())
+    }
+
+    /// 本地双验签：锚定代码内 Team ID/叶证书/公证，拒绝符号链接与路径穿越，先核对 SHA-256 再经 `pkgutil --check-signature` 验证。
     static func verifyBundledPackage(
         pkgURL: URL? = nil,
         manifest: BlackHoleManifest? = nil,
@@ -169,9 +205,27 @@ enum BlackHoleManager {
         guard let resolvedManifest = manifest ?? loadBundledManifest() else {
             return .failure(.missingManifest)
         }
-        guard let resolvedPkg = pkgURL ?? RemoteAssetBundle.blackHolePkgURL(fileName: resolvedManifest.pkgFilename),
-              let data = try? Data(contentsOf: resolvedPkg),
-              !data.isEmpty else {
+        guard resolvedManifest.expectedDeveloperTeamID == pinnedDeveloperTeamID,
+              resolvedManifest.expectedSignerPrefix == pinnedSigner else {
+            return .failure(.invalidSignature("清单开发者 Team ID 或签名主体与锚定值 \(pinnedDeveloperTeamID) 不一致"))
+        }
+        guard isValidSHA256Hex(resolvedManifest.sha256) else {
+            return .failure(.invalidSignature("清单 SHA-256 格式无效"))
+        }
+        guard !resolvedManifest.pkgFilename.contains("/"),
+              !resolvedManifest.pkgFilename.contains("\\"),
+              !resolvedManifest.pkgFilename.contains("..") else {
+            return .failure(.missingPackage)
+        }
+        guard let resolvedPkg = pkgURL ?? RemoteAssetBundle.blackHolePkgURL(fileName: resolvedManifest.pkgFilename) else {
+            return .failure(.missingPackage)
+        }
+        // 拒绝符号链接，防止将校验目标重定向至非受信任文件。
+        if let vals = try? resolvedPkg.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           vals.isSymbolicLink == true {
+            return .failure(.invalidSignature("拒绝安装符号链接包"))
+        }
+        guard let data = try? Data(contentsOf: resolvedPkg), !data.isEmpty else {
             return .failure(.missingPackage)
         }
         let actualSha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -187,11 +241,8 @@ enum BlackHoleManager {
         guard sig.ok else {
             return .failure(.invalidSignature("pkgutil 执行失败"))
         }
-        guard sig.output.contains(requiredDistributionStatus) else {
-            return .failure(.invalidSignature("非 Apple 分发签名证书"))
-        }
-        guard sig.output.contains(resolvedManifest.expectedSignerPrefix) else {
-            return .failure(.invalidSignature("签名主体不匹配 \(resolvedManifest.expectedDeveloperTeamID)"))
+        if case .failure(let err) = verifySignatureOutput(sig.output, expectedSigner: pinnedSigner) {
+            return .failure(err)
         }
         return .success(resolvedPkg)
     }
@@ -201,15 +252,35 @@ enum BlackHoleManager {
         "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// AppleScript 字符串字面量转义。
+    /// AppleScript 字符串字面量转义（同步消除换行/回车/制表符控制字符）。
     static func appleScriptQuoted(_ text: String) -> String {
         text.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
     }
 
-    static func buildPrivilegedInstallCommand(pkgPath: String) -> String {
-        let quoted = shellSingleQuoted(pkgPath)
-        return "/usr/sbin/installer -pkg \(quoted) -target / && "
+    /// 构造 root 提权安装脚本：先将 .pkg 拷贝至 root 私有 0700 目录并复验 SHA-256 与 Apple 公证/叶证书签名，
+    /// 彻底封堵非特权预验签与管理员授权弹窗等待之间的 TOCTOU 替换窗口。
+    static func buildPrivilegedInstallCommand(pkgPath: String, expectedSHA256: String? = nil) -> String {
+        let quotedSrc = shellSingleQuoted(pkgPath)
+        let shaHex = (expectedSHA256 ?? "").lowercased()
+        let quotedSha = shellSingleQuoted(shaHex)
+        let quotedStatus = shellSingleQuoted(requiredDistributionStatus)
+        let quotedNotarize = shellSingleQuoted(requiredNotarizationStatus)
+        let quotedLeaf = shellSingleQuoted("1. \(pinnedSigner)")
+        return "umask 077 && TMPD=$(/usr/bin/mktemp -d /tmp/agentcontroller-bh.XXXXXX) && "
+            + "trap '/bin/rm -rf \"$TMPD\"' EXIT && "
+            + "[ ! -L \(quotedSrc) ] && /bin/cp -p \(quotedSrc) \"$TMPD/BlackHole2ch.pkg\" && "
+            + "ACTUAL_SHA=$(/usr/bin/shasum -a 256 \"$TMPD/BlackHole2ch.pkg\" | /usr/bin/awk '{print $1}') && "
+            + "[ \"$ACTUAL_SHA\" = \(quotedSha) ] && "
+            + "SIG_OUT=$(/usr/sbin/pkgutil --check-signature \"$TMPD/BlackHole2ch.pkg\") && "
+            + "printf '%s\\n' \"$SIG_OUT\" | /usr/bin/grep -Fqx \(quotedStatus) && "
+            + "printf '%s\\n' \"$SIG_OUT\" | /usr/bin/grep -Fqx \(quotedNotarize) && "
+            + "printf '%s\\n' \"$SIG_OUT\" | /usr/bin/grep -Eq \"^[[:space:]]*1\\. Developer ID Installer: Existential Audio Inc\\. \\(Q5C99V536K\\)[[:space:]]*$\" && "
+            + ": \(quotedLeaf) && "
+            + "/usr/sbin/installer -pkg \"$TMPD/BlackHole2ch.pkg\" -target / && "
             + "(/bin/launchctl kickstart -kp system/com.apple.audio.coreaudiod >/dev/null 2>&1 "
             + "|| /usr/bin/killall -9 coreaudiod >/dev/null 2>&1 || true)"
     }
@@ -234,7 +305,8 @@ enum BlackHoleManager {
         case .success(let verifiedPkg):
             let version = resolvedManifest?.version ?? fallbackBundledVersion
             let uid = resolvedManifest?.deviceUID ?? CoreAudioDevices.blackHole2chUID
-            let shellCmd = buildPrivilegedInstallCommand(pkgPath: verifiedPkg.path)
+            let expectedSha = resolvedManifest?.sha256 ?? ""
+            let shellCmd = buildPrivilegedInstallCommand(pkgPath: verifiedPkg.path, expectedSHA256: expectedSha)
             let runner = runAdminScript ?? { cmd in
                 runAdminShellScript(cmd, prompt: "AgentController 需要管理员权限以安装官方原签 BlackHole 2ch v\(version) 并重载音频服务")
             }
@@ -303,8 +375,17 @@ enum BlackHoleManager {
             return .failed("无法解析上游版本号: \(dto.tag_name)")
         }
         if latestVer > bundledVer {
-            let url = dto.html_url.flatMap(URL.init(string:)) ?? fallbackHomepageURL
-            return .upstreamNewer(latestVersion: cleaned, bundledVersion: bundledVersion, releaseURL: url)
+            let safeURL: URL
+            if let raw = dto.html_url,
+               let parsed = URL(string: raw),
+               parsed.scheme?.lowercased() == "https",
+               let host = parsed.host?.lowercased(),
+               host == "github.com" || host == "existential.audio" {
+                safeURL = parsed
+            } else {
+                safeURL = fallbackHomepageURL
+            }
+            return .upstreamNewer(latestVersion: cleaned, bundledVersion: bundledVersion, releaseURL: safeURL)
         }
         return .upToDate(bundledVersion: bundledVersion)
     }
@@ -369,9 +450,25 @@ enum BlackHoleManager {
         p.standardError = errPipe
         do {
             try p.run()
+            // 并发先排空 stdout/stderr 再 waitUntilExit，避免子进程输出超 64 KB 管道缓冲区死锁。
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var outData = Data()
+            var errData = Data()
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                let d = outPipe.fileHandleForReading.readDataToEndOfFile()
+                lock.lock(); outData = d; lock.unlock()
+                group.leave()
+            }
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                let d = errPipe.fileHandleForReading.readDataToEndOfFile()
+                lock.lock(); errData = d; lock.unlock()
+                group.leave()
+            }
+            group.wait()
             p.waitUntilExit()
-            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             let combined = (String(data: outData, encoding: .utf8) ?? "")
                 + (String(data: errData, encoding: .utf8) ?? "")
             return (p.terminationStatus == 0, p.terminationStatus, combined)
@@ -472,5 +569,69 @@ enum BlackHoleManager {
         ctx.expect(!overallDesc.contains("豆包"),
                    "HealthMonitor 健康提示不含豆包硬编码",
                    detail: overallDesc)
+
+        // 5. 审查安全回归：TOCTOU root 复验命令 + 锚定 Team ID/Notarization/叶证书 + 拒绝符号链接 + 仅允许 HTTPS GitHub Release URL + 实仓 pkg 真验签
+        let symlinkPkg = tmp.appendingPathComponent("link.pkg")
+        try? FileManager.default.createSymbolicLink(at: symlinkPkg, withDestinationURL: fakePkg)
+        let resSymlink = verifyBundledPackage(
+            pkgURL: symlinkPkg,
+            manifest: goodShaManifest,
+            checkSignature: { _ in (true, "\(requiredDistributionStatus)\nNotarization: trusted by the Apple notary service\n    1. Developer ID Installer: Existential Audio Inc. (Q5C99V536K)") }
+        )
+        let symlinkRejected: Bool
+        if case .failure = resSymlink { symlinkRejected = true } else { symlinkRejected = false }
+
+        let resNoNotarize = verifyBundledPackage(
+            pkgURL: fakePkg,
+            manifest: goodShaManifest,
+            checkSignature: { _ in (true, "\(requiredDistributionStatus)\n    1. Developer ID Installer: Existential Audio Inc. (Q5C99V536K)") }
+        )
+        let noNotarizeRejected: Bool
+        if case .failure = resNoNotarize { noNotarizeRejected = true } else { noNotarizeRejected = false }
+
+        let evilTeamManifest = BlackHoleManifest(
+            version: "0.7.1", pkgFilename: "BlackHole2ch.pkg",
+            sha256: actualSha,
+            downloadURL: "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg",
+            upstreamRepo: "ExistentialAudio/BlackHole",
+            packageID: "audio.existential.BlackHole2ch",
+            driverBundleID: "audio.existential.BlackHole2ch",
+            deviceUID: CoreAudioDevices.blackHole2chUID,
+            expectedDeveloperTeamID: "EVILTEAM00",
+            expectedSignerPrefix: "Developer ID Installer: Evil Corp (EVILTEAM00)"
+        )
+        let resEvilTeam = verifyBundledPackage(
+            pkgURL: fakePkg,
+            manifest: evilTeamManifest,
+            checkSignature: { _ in (true, "\(requiredDistributionStatus)\nNotarization: trusted by the Apple notary service\n    1. Developer ID Installer: Evil Corp (EVILTEAM00)") }
+        )
+        let evilTeamRejected: Bool
+        if case .failure = resEvilTeam { evilTeamRejected = true } else { evilTeamRejected = false }
+
+        let privCmd = buildPrivilegedInstallCommand(
+            pkgPath: "/Applications/AgentController.app/Contents/Resources/AudioDrivers/BlackHole2ch.pkg",
+            expectedSHA256: actualSha
+        )
+        let rootReverifyOK = privCmd.contains("mktemp -d")
+            && privCmd.contains("shasum -a 256")
+            && privCmd.contains("pkgutil --check-signature")
+            && privCmd.contains("Notarization: trusted by the Apple notary service")
+            && privCmd.contains(actualSha)
+
+        let evilURLJSON = Data(#"{"tag_name":"v0.9.0","html_url":"file:///System/Applications/Calculator.app"}"#.utf8)
+        let evilURLRes = parseUpstreamRelease(data: evilURLJSON, bundledVersion: "0.7.1")
+        let evilURLBlocked = evilURLRes == .upstreamNewer(latestVersion: "0.9.0", bundledVersion: "0.7.1", releaseURL: fallbackHomepageURL)
+
+        let escapedNewline = appleScriptQuoted("a\nb\rc")
+        let newlineEscapedOK = !escapedNewline.contains("\n") && !escapedNewline.contains("\r")
+
+        let realPkgResult = verifyBundledPackage()
+        let realPkgOK: Bool
+        if case .success = realPkgResult { realPkgOK = true } else { realPkgOK = false }
+
+        ctx.expect(symlinkRejected && noNotarizeRejected && evilTeamRejected && rootReverifyOK
+                   && evilURLBlocked && newlineEscapedOK && realPkgOK,
+                   "回归：BlackHole 防 TOCTOU 复验、锚定 Team ID/公证、拒符号链接、验实仓 pkg 与安全 URL",
+                   detail: "sym=\(symlinkRejected) notarize=\(noNotarizeRejected) team=\(evilTeamRejected) toctou=\(rootReverifyOK) url=\(evilURLBlocked) nl=\(newlineEscapedOK) real=\(realPkgResult)")
     }
 }

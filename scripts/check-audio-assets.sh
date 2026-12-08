@@ -40,6 +40,9 @@ PY
     exit 1
 }
 
+PINNED_TEAM_ID="Q5C99V536K"
+PINNED_SIGNER="Developer ID Installer: Existential Audio Inc. (Q5C99V536K)"
+
 BH_VERSION="$(printf '%s\n' "$PARSED" | sed -n '1p')"
 BH_PKG_NAME="$(printf '%s\n' "$PARSED" | sed -n '2p')"
 BH_SHA256="$(printf '%s\n' "$PARSED" | sed -n '3p')"
@@ -47,8 +50,26 @@ BH_UID="$(printf '%s\n' "$PARSED" | sed -n '4p')"
 BH_TEAM_ID="$(printf '%s\n' "$PARSED" | sed -n '5p')"
 BH_SIGNER="$(printf '%s\n' "$PARSED" | sed -n '6p')"
 
+if [ "$BH_TEAM_ID" != "$PINNED_TEAM_ID" ] || [ "$BH_SIGNER" != "$PINNED_SIGNER" ]; then
+    echo "FAIL  BlackHole 清单开发者 Team ID 或签名主体偏离锚定值 ($PINNED_TEAM_ID)" >&2
+    FAIL=1
+fi
+case "$BH_PKG_NAME" in
+    */*|*\\*|*..*|"")
+        echo "FAIL  BlackHole 清单 pkgFilename 含非法路径字符: $BH_PKG_NAME" >&2
+        FAIL=1
+        ;;
+esac
+if ! printf '%s\n' "$BH_SHA256" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+    echo "FAIL  BlackHole 清单 SHA-256 格式无效: $BH_SHA256" >&2
+    FAIL=1
+fi
+
 PKG_PATH="$RES_DIR/AudioDrivers/$BH_PKG_NAME"
-if [ ! -s "$PKG_PATH" ]; then
+if [ -L "$PKG_PATH" ]; then
+    echo "FAIL  拒绝符号链接 BlackHole 安装包: $PKG_PATH" >&2
+    FAIL=1
+elif [ ! -f "$PKG_PATH" ] || [ ! -s "$PKG_PATH" ]; then
     echo "FAIL  缺少或空文件 BlackHole 安装包: $PKG_PATH" >&2
     FAIL=1
 else
@@ -58,14 +79,22 @@ else
         FAIL=1
     fi
 
-    SIG_OUT="$(pkgutil --check-signature "$PKG_PATH" 2>&1 || true)"
-    if ! printf '%s\n' "$SIG_OUT" | grep -q "Status: signed by a developer certificate issued by Apple for distribution"; then
-        echo "FAIL  BlackHole 安装包未通过 Apple 分发签名校验: $PKG_PATH" >&2
+    if ! SIG_OUT="$(pkgutil --check-signature "$PKG_PATH" 2>&1)"; then
+        echo "FAIL  pkgutil --check-signature 校验失败: $PKG_PATH" >&2
         FAIL=1
-    fi
-    if ! printf '%s\n' "$SIG_OUT" | grep -qF "$BH_SIGNER"; then
-        echo "FAIL  BlackHole 安装包签名者不匹配（期望包含 $BH_SIGNER）" >&2
-        FAIL=1
+    else
+        if ! printf '%s\n' "$SIG_OUT" | grep -Eq '^[[:space:]]*Status: signed by a developer certificate issued by Apple for distribution[[:space:]]*$'; then
+            echo "FAIL  BlackHole 安装包未通过 Apple 分发签名校验: $PKG_PATH" >&2
+            FAIL=1
+        fi
+        if ! printf '%s\n' "$SIG_OUT" | grep -Eq '^[[:space:]]*Notarization: trusted by the Apple notary service[[:space:]]*$'; then
+            echo "FAIL  BlackHole 安装包未通过 Apple 公证服务校验: $PKG_PATH" >&2
+            FAIL=1
+        fi
+        if ! printf '%s\n' "$SIG_OUT" | grep -Eq '^[[:space:]]*1\. Developer ID Installer: Existential Audio Inc\. \(Q5C99V536K\)[[:space:]]*$'; then
+            echo "FAIL  BlackHole 安装包叶证书签名者不匹配（期望 1. $PINNED_SIGNER）" >&2
+            FAIL=1
+        fi
     fi
 fi
 

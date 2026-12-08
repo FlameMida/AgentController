@@ -89,13 +89,15 @@ final class PCMPostprocessor: @unchecked Sendable {
     private var prev1: Int16?  // 上一样本 x[n-1]
     private var prev2: Int16?  // 上上样本 x[n-2]
 
-    /// - Parameter gainDB: 增益（分贝），默认 0（不放大）。
+    /// - Parameter gainDB: 增益（分贝），默认 0（不放大）；非有限值（NaN/Inf）安全回退 0 dB。
     init(gainDB: Double = 0) {
-        self.gain = pow(10.0, gainDB / 20.0)
+        let safeDB = gainDB.isFinite ? gainDB : 0.0
+        self.gain = pow(10.0, safeDB / 20.0)
     }
 
     func setGain(dB: Double) {
-        let next = pow(10.0, dB / 20.0)
+        let safeDB = dB.isFinite ? dB : 0.0
+        let next = pow(10.0, safeDB / 20.0)
         gainLock.lock()
         gain = next
         gainLock.unlock()

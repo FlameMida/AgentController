@@ -154,18 +154,32 @@ enum VoiceTrigger {
             TISSelectInputSource(target)
             return true
         }
-        if didSwitch { usleep(150_000) } // 在工作队列等待输入法完成切换，不阻塞主线程
+        if didSwitch {
+            hasSavedInputSource = true
+            usleep(150_000) // 在工作队列等待输入法完成切换，不阻塞主线程
+        }
     }
 
     /// IME 恢复任务的代际令牌：每次 begin 自增，作废前一会话在途的 4s 延迟恢复
     /// （否则旧恢复会在新会话中途切回旧输入法并清掉保存状态）。仅在 queue 上读写。
     nonisolated(unsafe) private static var restoreGeneration = 0
+    /// 队列侧镜像标志：前序会话是否曾切走输入法且尚未还回，避免跨工具切到 skipIMESwitch 后遗漏还原。
+    nonisolated(unsafe) private static var hasSavedInputSource = false
+
+    static func shouldScheduleIMERestore(hasSavedInputSource: Bool, config: VoiceTriggerConfig) -> Bool {
+        hasSavedInputSource || (!config.skipIMESwitch && config.imeBundlePrefix != nil)
+    }
+
+    static func shouldSendTapOnEnd(activeSession: VoiceTriggerConfig?) -> Bool {
+        activeSession != nil
+    }
 
     private static func restoreIMEIfNeeded(_ cfg: VoiceTriggerConfig) {
-        guard !cfg.skipIMESwitch, cfg.imeBundlePrefix != nil else { return }
+        guard shouldScheduleIMERestore(hasSavedInputSource: hasSavedInputSource, config: cfg) else { return }
         let gen = restoreGeneration
         queue.asyncAfter(deadline: .now() + 4.0) { // 等识别文本完全上屏再还原，过早切走会把语音条孤儿化
             guard gen == restoreGeneration else { return } // 新会话已开始，本次恢复作废
+            hasSavedInputSource = false
             onMain {
                 if let saved = savedInputSource {
                     TISSelectInputSource(saved)
@@ -268,9 +282,10 @@ enum VoiceTrigger {
                 releaseWork = work
                 queue.asyncAfter(deadline: .now() + .milliseconds(wait), execute: work)
             case .tap, .double:
-                tap(cfg)
+                guard shouldSendTapOnEnd(activeSession: sessionConfig), let active = sessionConfig else { return }
+                tap(active)
                 sessionConfig = nil
-                restoreIMEIfNeeded(cfg)
+                restoreIMEIfNeeded(active)
             }
         }
     }
@@ -302,6 +317,7 @@ enum VoiceTrigger {
     /// 仅在 VoiceTrigger queue 上调用。
     private static func shutdownLocked() -> TISInputSource? {
         restoreGeneration &+= 1
+        hasSavedInputSource = false
         releaseWork?.cancel()
         releaseWork = nil
 
@@ -371,5 +387,14 @@ enum VoiceTrigger {
         ctx.expect(comboOK && singleOK && minHoldOK,
                    "组合快捷键的键帽格式化与事件合成",
                    detail: "combo=\(comboOK) single=\(singleOK) minHold=\(minHoldOK) down=\(downPlan) cf=\(cfResolved)")
+
+        // 审查回归：前序会话保存了 IME 时，即使后续切到 skipIMESwitch 工具仍需调度还原；且 tap/double 无活跃会话时 end 不误触发
+        let shouldRestoreAfterSkip = shouldScheduleIMERestore(hasSavedInputSource: true, config: cfResolved)
+        let shouldNotRestoreWhenClean = !shouldScheduleIMERestore(hasSavedInputSource: false, config: cfResolved)
+        let tapEndNeedsSession = !shouldSendTapOnEnd(activeSession: nil)
+            && shouldSendTapOnEnd(activeSession: VoiceTriggerConfig(keyName: "f13", mode: .tap))
+        ctx.expect(shouldRestoreAfterSkip && shouldNotRestoreWhenClean && tapEndNeedsSession,
+                   "回归：跨工具切换保留待还原输入法且 tap/double 结束校验活跃会话",
+                   detail: "restore=\(shouldRestoreAfterSkip)/\(shouldNotRestoreWhenClean) tapEnd=\(tapEndNeedsSession)")
     }
 }
