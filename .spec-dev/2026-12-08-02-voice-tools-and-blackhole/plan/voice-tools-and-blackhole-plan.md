@@ -376,15 +376,15 @@
 
   运行 `./build.sh && .build/AgentController --self-test ui && bash -n scripts/*.sh`，预期全绿。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
   推送特性分支至远端触发 GitHub Actions `xcode-27` 全量 CI，下载 `ui-snapshots` 中的 `voice-light.png`、`voice-dark.png`、`voice-probed-light.png`、`voice-bh-missing-dark.png`、`onb-2-light.png` 用 `read_file` 逐屏对照 v16 核查，若有排版/截断/对比度问题就地修复后重跑确认，结果写入执行记录。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T07): 升级首启向导与一键体检 BlackHole 内置部署并完成语音页 CI 快照自查"`
 
-红转绿记录：首启第 2 步与体检支持一键安装并校验 BlackHole2ch_UID | `xcode-27` Run `47976311523` (`6d98ce6`) 唯一 `FAIL [ui]` (`act=false tips=false/true health=false snap=false`) | 见本次 T07 提交及随后的 `xcode-27` 全量 CI 与截图核验
+红转绿记录：首启第 2 步与体检支持一键安装并校验 BlackHole2ch_UID | `xcode-27` Run `47976311523` (`6d98ce6`) 唯一 `FAIL [ui]` (`act=false tips=false/true health=false snap=false`) | T07 实现 `40defbd`（Run `47977105626` 全绿）+ 审查与视觉修复 `fd6f616`/`ec672d6`（Run `47980421681` 三项全绿：`test` + `package-gate` + `ui-snapshots`）
 
 ---
 
@@ -392,6 +392,9 @@
 
 - **工作区与分支**：`/Users/maverick/mi_remote_control/.worktrees/plan-2026-12-08-02-voice-tools-and-blackhole` · 分支 `plan/2026-12-08-02-voice-tools-and-blackhole`（基线 `2de7dc7`）
 - **偏差记录**：T02 依获批 spec 更新了 `SelfTest.swift` 旧 `sessionPlan` 断言（旧断言允许 `macMic` 转发音频，已被 V1 严禁外放契约取代）。T05 依获批 spec 将 `SelfTest.swift` 中旧 `v2->v3` 精确相等与 `currentVersion == 10` 断言更新为适配 `v11`（`toolID` 非空且 `currentVersion >= 10`）。本地 CLT 缺 `SwiftUIMacros` 插件无法整编 UI，纯非 UI 模块用本地 `swiftc` 跑红绿单测，整仓与 UI 统一经 `xcode-27` CI 验证。
-- **任务外发现**：[无]
-- **还原自查记录**：[T06/T07 完成后填写]
-- **审查与对账**：[收尾时填写]
+- **任务外发现**：本地运行 `pkgutil --check-signature` 验证负例门禁时发现 XAR `.pkg` 末尾追加垃圾字节不影响 XAR TOC 校验（仅被全文件 SHA-256 拦截），因此在 `ci.yml` 伪造哈希负例中改为翻转 `.pkg` 负载内部字节以确保 `pkgutil --check-signature` 校验和与 Apple 签名双重独立拦截。
+- **还原自查记录**：
+  - 首轮（Run `47977105626`）：下载检查 `voice-light.png`、`voice-dark.png`、`voice-probed-light.png`、`voice-bh-missing-dark.png`、`onb-2-light.png`、`sheet-health-light.png`、`voice-scrolled-dark.png`；定位到 1024px 窗宽下 `bh-line1` 刚性单行导致整个 `VoicePage` 左边缘被推入侧栏下方，以及 `onb-2-light`/`sheet-health-light` 沿用深色主题、`⌃R` 角标贴底边三项视觉缺陷。
+  - 二轮修复后（Run `47980421681`）：用 `ViewThatFits(in: .horizontal)` 实现信号链、VU/增益条、BlackHole 第一/二行与热键操作条全断点自适应，新增 `voice-narrow-light.png`（780×580）并修正主题与键帽留白；逐屏核对全部 7 张截图确认 1120px / 1024px / 780px 深浅双色零水平溢出、零截断、零 Emoji、品牌 Logo 与苹果键帽清晰对齐 v16 定稿。
+- **审查与对账**：
+  - 双路只读独立审查（正确性/安全/Spec + 代码质量/规范/v16 界面还原）检出 4 高（`VoiceBridgeApp` 串行队列消除 4 处竞态与 1.2s 还麦窗、`BlackHoleManager` 封堵 root 提权 TOCTOU 与锚定 Team ID/公证/叶证书、`VoiceHotkeyProber` `CGKeyCode(exactly:)` 防越界崩溃、`AppModel.reprobeVoiceTools` `autoProbed == true` 防覆写 v10 迁移规则）、多条中危（`PCMPostprocessor` NaN 防护与 `-6...+18 dB` 钳位、上游 Release URL 仅限 HTTPS 可信域名、`package.sh`/`package-test.sh` 接入 `check-audio-assets.sh`、空 `voiceOutputDevice` 不回退扬声器、收窄豆包探测防误判桌面端、`VoiceTrigger` 跨工具保留 IME 还原与 `.tap`/`.double` 活跃会话守卫、`VoiceShortcutRecorderStateMachine` 裸 Esc 取消与多修饰键防误录、`VoiceBrandLogoView` 静态缓存、`VoicePage` 响应式折行 + 重校验状态分支 + 自定义 TIS 前缀输入框、`OnboardingWizard` 第 2 步跃迁推进）及低危细节，全部先写回归红灯再修复（`fd6f616` + `ec672d6`），最终经 `xcode-27` Run `47980421681` 三项全绿（`test` + `package-gate` + `ui-snapshots`）验证通过。
