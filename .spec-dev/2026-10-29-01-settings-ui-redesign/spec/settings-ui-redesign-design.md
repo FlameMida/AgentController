@@ -3,7 +3,7 @@
 spec_dev:
   version: 1
   feature: settings-ui-redesign
-  status: active           # 已激活（2026-10-29）：原型定稿不变，进入实施计划阶段（plan/）；漂移守卫生效
+  status: superseded       # 已由 V1 #5 Spec 正式取代（2026-12-08），原文仅作历史参考
   covers:
     - "Sources/MiRemote/UI/RootView.swift"
     - "Sources/MiRemote/UI/MappingPage.swift"
@@ -30,7 +30,7 @@ spec_dev:
     - "Sources/MiRemote/UI/SheetScaffold.swift"
   sync_commit: null
   supersedes: []
-  superseded_by: null
+  superseded_by: ".spec-dev/2026-12-08-04-v1-ui-redesign-and-readme/spec/v1-ui-redesign-and-readme-design.md"
 ---
 
 > **已定稿（第 2 版）· 2026-10-29**

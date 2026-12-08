@@ -511,4 +511,5 @@
 
 ## 执行记录
 
-（待开工填写：隔离工作区与分支、旧 UI Spec 取代记录、偏差、视觉自查结果、双路独立审查处置、Requirement 对账与交付方式）
+- **工作区与分支**：`.worktrees/plan/2026-12-08-04-v1-ui-redesign-and-readme` · 分支 `plan/2026-12-08-04-v1-ui-redesign-and-readme`（基线 `1d90555`）
+- **旧 UI Spec 取代记录**：特性分支首提交已按 `spec-lifecycle.md` 将 `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` 翻为 `status: superseded` 并设置 `superseded_by: ".spec-dev/2026-12-08-04-v1-ui-redesign-and-readme/spec/v1-ui-redesign-and-readme-design.md"`；本 spec 保持 `status: draft` 直至交付合并。
