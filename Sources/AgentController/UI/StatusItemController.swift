@@ -19,7 +19,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var cancellables: Set<AnyCancellable> = []
 
     var onOpenWindow: (() -> Void)?
+    var onOpenActiveSceneMapping: (() -> Void)?
     var onQuit: (() -> Void)?
+
+    /// 防孤儿策略：隐藏 Dock 图标时禁用 Cmd+拖走（behavior = []），仅在 Dock 可见时允许临时拖离。
+    nonisolated static func statusItemBehavior(hideDockIcon: Bool) -> NSStatusItem.Behavior {
+        hideDockIcon ? [] : .removalAllowed
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -53,7 +59,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             // variableLength：层激活时图标旁要放语义短名
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             item.autosaveName = "com.agentcontroller.statusitem"
-            item.behavior = .removalAllowed
+            item.behavior = Self.statusItemBehavior(hideDockIcon: model.hideDockIcon)
             // 设置 autosaveName 后系统会读取历史 isVisible；显式覆盖为偏好值。
             item.isVisible = true
             if let button = item.button {
@@ -62,6 +68,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             }
             statusItem = item
+        } else if let item = statusItem {
+            item.behavior = Self.statusItemBehavior(hideDockIcon: model.hideDockIcon)
+            if model.hideDockIcon && !item.isVisible {
+                item.isVisible = true
+            }
         }
         guard let button = statusItem?.button else { return }
         let (tint, dimmed, desc) = iconState()
@@ -129,9 +140,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var panelResignObserver: NSObjectProtocol?
     private var lastPanelClose = Date.distantPast
 
-    /// 当前面板外观：液态玻璃 → 自绘玻璃浮窗；否则（旧系统 / 降低透明度）→ 原版 NSPopover（带箭头）。
+    /// 当前面板外观：液态玻璃 → 自绘恒暗黑曜玻璃浮窗；否则（旧系统 / 降低透明度）→ 恒暗 NSPopover。
     static func panelUsesGlass() -> Bool {
-        GlassSurface.appearance(kind: .panel, glassAvailable: GlassSurface.glassAvailable,
+        GlassSurface.appearance(kind: .darkOverlay, glassAvailable: GlassSurface.glassAvailable,
                                 reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
             == .liquidGlass
     }
@@ -162,6 +173,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 self?.closeAnyPanel()
                 self?.onOpenWindow?()
             },
+            onOpenActiveSceneMapping: { [weak self] in
+                self?.closeAnyPanel()
+                if let jump = self?.onOpenActiveSceneMapping {
+                    jump()
+                } else {
+                    self?.onOpenWindow?()
+                }
+            },
             onHealthCheck: { [weak self] in
                 self?.closeAnyPanel()
                 self?.onOpenWindow?()
@@ -180,13 +199,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let p = NSPopover()
         p.behavior = .transient
         p.delegate = self
-        // 外观跟随 App（NSApp.appearance 覆盖优先）：popover 从状态栏窗口继承的外观
-        // 不一定等于 App 外观，显式下发到 popover 与内容视图两层，浅色下必须是浅色面板。
-        let appearance = NSApp.appearance ?? NSApp.effectiveAppearance
-        p.appearance = appearance
+        // 恒暗黑曜石浮层外观：无论桌面处于浅色还是深色主题，菜单栏状态面板始终保持高对比暗色玻璃/实底。
+        let darkAppearance = NSAppearance(named: .darkAqua)
+        p.appearance = darkAppearance
         let hosting = NSHostingController(rootView: makePanelView(glass: false))
-        hosting.view.appearance = appearance
-        // 内容固定宽 300，高度按内容：popover 尺寸取 SwiftUI 理想尺寸，避免内容比 popover 宽被裁
+        hosting.view.appearance = darkAppearance
         hosting.sizingOptions = [.preferredContentSize]
         p.contentViewController = hosting
         popover = p
@@ -239,7 +256,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let screen = buttonWindow.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? anchor
         let host = NSHostingView(rootView: makePanelView(glass: true).modifier(GlassPanelShadow()))
-        host.appearance = NSApp.appearance ?? NSApp.effectiveAppearance
+        host.appearance = NSAppearance(named: .darkAqua)
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         let panel = StatusGlassPanel(contentRect: NSRect(origin: .zero, size: size),
@@ -306,6 +323,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         } else {
             host = NSHostingView(rootView: makePanelView(glass: false))
         }
+        host.appearance = NSAppearance(named: .darkAqua)
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         let panel = StatusGlassPanel(contentRect: NSRect(origin: .zero, size: size),
@@ -313,7 +331,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                                      backing: .buffered, defer: false)
         panel.level = .popUpMenu
         panel.isOpaque = false
-        panel.backgroundColor = glass ? .clear : .windowBackgroundColor
+        panel.backgroundColor = glass ? .clear : NSColor(srgbRed: 0.086, green: 0.098, blue: 0.137, alpha: 1.0)
         panel.hasShadow = !glass
         panel.contentView = host
         let visible = NSScreen.main?.visibleFrame ?? anchor
@@ -354,32 +372,53 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 }
 
-// MARK: - 菜单栏状态面板（SwiftUI，NSPopover 内容）
+// MARK: - 菜单栏恒暗黑曜玻璃状态面板（SwiftUI）
 
 struct StatusPanelView: View {
+    struct ActiveSceneRowMetadata: Equatable, Sendable {
+        let title: String
+        let badge: String
+        let isAutoFollow: Bool
+    }
+
+    nonisolated static func activeSceneRowMetadata(scene: ResolvedScene) -> ActiveSceneRowMetadata {
+        let isGlobal = scene.profileID == "global"
+        return ActiveSceneRowMetadata(
+            title: isGlobal ? "全局默认" : scene.displayName,
+            badge: isGlobal ? "全局默认" : "自动跟随",
+            isAutoFollow: !isGlobal
+        )
+    }
+
     @EnvironmentObject var model: AppModel
-    /// true = 自绘液态玻璃浮窗（圆角 18）；false = NSPopover 内容（popover 自带背景与箭头）
+    /// true = 自绘恒暗黑曜液态玻璃浮窗（圆角 18）；false = 降级恒暗实底面板
     var glass: Bool = false
     var onOpenWindow: () -> Void
+    var onOpenActiveSceneMapping: (() -> Void)? = nil
     var onHealthCheck: () -> Void
     var onQuit: () -> Void
 
-    static let width: CGFloat = 300
+    static let width: CGFloat = 324
     static let cornerRadius: CGFloat = 18
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             statusCard
             PanelSeparator()
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("暂停遥控").font(.system(size: 12.5))
-                    Text("按键与手势暂不生效，真实键盘不受影响")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+            activeSceneRow
+            PanelSeparator()
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("暂停遥控器接管")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.white)
+                    Text("开启后双通道全静默，真实键盘不受影响")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.62))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Toggle("暂停遥控", isOn: Binding(
+                Toggle("暂停遥控器接管", isOn: Binding(
                     get: { model.remoteSuspended },
                     set: { model.setRemoteSuspended($0) }))
                     .toggleStyle(.switch).tint(.green)
@@ -389,77 +428,172 @@ struct StatusPanelView: View {
                     .help(model.canSuspendRemote ? "" : "按键服务未运行")
             }
             PanelSeparator()
-            Text("语音输入")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .padding(.bottom, 6)
-            PanelSegmented(selection: $model.voiceMode, glass: glass, options: [
-                (VoiceMode.remoteMic, "遥控器麦克风"),
-                (VoiceMode.macMic, "Mac 麦克风"),
+            HStack(spacing: 6) {
+                VoiceBrandLogoView(toolID: model.activeVoiceToolID, size: 16)
+                Text("语音收音 · \(model.activeVoiceToolDescriptor.name)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    .lineLimit(1)
+            }
+            .padding(.bottom, 7)
+            PanelSegmented(selection: $model.voiceMode, glass: true, options: [
+                (VoiceMode.remoteMic, "遥控器麦"),
+                (VoiceMode.macMic, "Mac 麦"),
                 (VoiceMode.off, "关闭"),
             ])
-            .accessibilityLabel("语音输入")
+            .accessibilityLabel("语音收音")
             PanelSeparator()
             HStack(spacing: 8) {
-                Button("打开设置", action: onOpenWindow).noWrap()
-                Button("一键体检", action: onHealthCheck).noWrap()
-                Spacer(minLength: 0)
-                Button(role: .destructive, action: onQuit) {
-                    Image(systemName: "power").foregroundStyle(.red)
+                Button(action: onOpenWindow) {
+                    Text("打开设置…")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
+                .buttonStyle(.plain)
+
+                Button(action: onHealthCheck) {
+                    Text("环境体检")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button(role: .destructive, action: onQuit) {
+                    Image(systemName: "power")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.danger(.dark))
+                        .frame(width: 28, height: 26)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
                 .help("退出 AgentController（恢复真实键盘）")
                 .accessibilityLabel("退出 AgentController")
             }
-            .controlSize(.small)
-            .modifier(PanelButtonShape(glass: glass))
         }
         .font(.system(size: 12.5))
-        .padding(12)
+        .padding(13)
         .frame(width: Self.width, alignment: .leading)
         .modifier(PanelChrome(glass: glass))
+        .preferredColorScheme(.dark)
         .onAppear { model.syncRemoteSuspended() }
     }
 
-    // 顶部状态卡：设备名 + 连接/模式行 + 电量环 + 健康点
+    // 行 1：设备状态卡（真实竖缩略图 + 型号 + 自动识别状态 + BatteryGlyph 与百分比 + 健康点）
     private var statusCard: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(LinearGradient(colors: [Color(white: 0.28), Color(white: 0.12)],
-                                         startPoint: .top, endPoint: .bottom))
-                Image(systemName: "av.remote")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.white)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [Color(red: 0.23, green: 0.24, blue: 0.29), Color(red: 0.14, green: 0.15, blue: 0.19)],
+                        startPoint: .top, endPoint: .bottom
+                    ))
+                if model.displayRemoteModel.artworkDirectory != nil {
+                    RemoteArtwork2DView(model: model.displayRemoteModel,
+                                        selected: .constant(.ok),
+                                        interactive: false,
+                                        connected: model.connected)
+                        .padding(.vertical, 2)
+                } else {
+                    Image(systemName: "av.remote")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.white)
+                }
             }
-            .frame(width: 32, height: 32)
-            VStack(alignment: .leading, spacing: 1) {
+            .frame(width: 26, height: 42)
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Color.white.opacity(0.15), lineWidth: 0.75)
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
                 Text(model.displayDeviceName)
                     .font(.system(size: 13, weight: .semibold))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                // 窄时整段换到第二行，不拆开「已连接」等短语；超过两段（如安全输入+层2）时尾部截断防挤压右侧控件
-                ViewThatFits(in: .horizontal) {
-                    Text(statusLine).noWrap()
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(statusParts[0] + " ·").noWrap()
-                        Text(statusParts.dropFirst().joined(separator: " · "))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(statusLine)
+                    .font(.system(size: 11))
+                    .foregroundStyle(model.secureInputActive
+                                     ? Color(red: 0.58, green: 0.77, blue: 0.99)
+                                     : Color.white.opacity(0.66))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let pct = model.batteryPercent {
-                BatteryRingView(percent: pct)
+
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 4) {
+                    BatteryGlyph(percent: model.batteryPercent)
+                    if let pct = model.batteryPercent {
+                        Text("\(pct)%")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Color.white.opacity(0.84))
+                            .noWrap()
+                    }
+                    let dot = StatusDotKind(degraded: model.degraded, connected: model.connected,
+                                            suspended: model.remoteSuspended)
+                    Circle()
+                        .fill(dot.color)
+                        .frame(width: 7, height: 7)
+                        .help(dot.help)
+                }
             }
-            // 原型 .hdot：degraded=红「按键通道异常」/ 已连接且未暂停=绿「运行正常」/ 暂停或未连接=灰
-            let dot = StatusDotKind(degraded: model.degraded, connected: model.connected,
-                                    suspended: model.remoteSuspended)
-            Circle()
-                .fill(dot.color)
-                .frame(width: 8, height: 8)
-                .help(dot.help)
+        }
+    }
+
+    // 行 2：独立「当前启用场景」行 + 一键直达对应场景映射页
+    private var activeSceneRow: some View {
+        let meta = Self.activeSceneRowMetadata(scene: model.activeScene)
+        return HStack(spacing: 9) {
+            SceneBrandLogoView(profileID: model.activeSceneID, size: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("当前启用场景")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.white.opacity(0.58))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(meta.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(meta.badge)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(meta.isAutoFollow ? Palette.success(.dark) : Color.white.opacity(0.70))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            (meta.isAutoFollow ? Palette.success(.dark) : Color.white).opacity(0.15),
+                            in: Capsule()
+                        )
+                        .noWrap()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                (onOpenActiveSceneMapping ?? onOpenWindow)()
+            } label: {
+                HStack(spacing: 3) {
+                    Text("映射")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .noWrap()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("在主设置窗口中打开当前启用场景的按键映射")
         }
     }
 
@@ -480,26 +614,28 @@ struct StatusPanelView: View {
     }
 }
 
-/// 面板分隔线（原型 .msep：1px、上下 8）。
+/// 面板分隔线（恒暗玻璃内柔和 10% 白线，上下 9pt）。
 private struct PanelSeparator: View {
     var body: some View {
         Rectangle()
-            .fill(Color(nsColor: .separatorColor))
+            .fill(Color.white.opacity(0.11))
             .frame(height: 1)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
     }
 }
 
-/// 面板外观：玻璃 = 液态玻璃圆角 18（无箭头）；popover = 不加背景（NSPopover 自绘）。
+/// 面板外观：玻璃 = 恒暗黑曜石液态玻璃圆角 18；降级 = 恒暗不透明黑曜底 `#161923` + 柔和白描边。
 private struct PanelChrome: ViewModifier {
     let glass: Bool
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: StatusPanelView.cornerRadius, style: .continuous)
         if glass {
-            content.glassSurface(.panel, in: RoundedRectangle(cornerRadius: StatusPanelView.cornerRadius,
-                                                              style: .continuous))
+            content.glassSurface(.darkOverlay, in: shape)
         } else {
             content
+                .background(Palette.surfaceGlassDark, in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 1))
         }
     }
 }

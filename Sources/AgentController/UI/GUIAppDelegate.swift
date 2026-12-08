@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// GUI 模式的应用委托：服务生命周期 + 双形态窗口（DESIGN §6.1）+ 状态反馈三件套。
@@ -16,6 +17,31 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var overlayCenter: OverlayCenter?
     /// SIGTERM 清理通道（kill / launchd 停止不会走 applicationWillTerminate）。
     private var sigtermSource: DispatchSourceSignal?
+    private var cancellables: Set<AnyCancellable> = []
+
+    /// 首次关窗说明文案按 hideDockIcon 动态分支：不在 Dock 常驻时严禁误导用户去 Dock 找图标。
+    nonisolated static func closeNoticeMessage(hideDockIcon: Bool) -> (title: String, body: String) {
+        if hideDockIcon {
+            return (
+                title: "AgentController 常驻菜单栏，继续工作",
+                body: """
+                关闭窗口不会退出：AgentController 会在顶部菜单栏继续响应遥控器。
+                · 想再打开设置：点击顶部菜单栏遥控器图标 →「打开设置…」。
+                · 想真正退出：菜单栏图标 →「退出 AgentController」（退出时自动恢复真实键盘）。
+                · 卸载前请务必先退出，否则按键中转可能残留、影响真实键盘。
+                """
+            )
+        }
+        return (
+            title: "AgentController 常驻 Dock 与菜单栏，继续工作",
+            body: """
+            关闭窗口不会退出：AgentController 会保留在 Dock 和菜单栏，继续控制遥控器。
+            · 想再打开设置：点 Dock 中的 AgentController，或点菜单栏遥控器图标。
+            · 想真正退出：菜单栏图标 →「退出 AgentController」（退出时自动恢复真实键盘）。
+            · 卸载前请务必先退出，否则按键中转可能残留、影响真实键盘。
+            """
+        )
+    }
 
     init(uiPreview: Bool) {
         self.uiPreview = uiPreview
@@ -25,9 +51,6 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.registerDefaults()
         configureMainMenu()
-        // Dock + 菜单栏双入口：服务运行期间始终保留 Dock 图标，
-        // 关闭设置窗口也不退出；点 Dock 图标由 applicationShouldHandleReopen 重开窗口。
-        NSApp.setActivationPolicy(.regular)
 
         var opts = AppServices.Options()
         opts.keys = true
@@ -38,6 +61,13 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.services = services
 
         model = AppModel(services: services)
+        applyDockPolicy()
+        model.$hideDockIcon
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applyDockPolicy() }
+            .store(in: &cancellables)
 
         // M5 v2 浮层体系：窗口选择器 / 系统功能菜单 / 教程浮层（捕获式）+ 控制模式 HUD。
         let center = OverlayCenter(model: model, services: services)
@@ -54,6 +84,9 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 状态三件套
         statusController = StatusItemController(model: model)
         statusController?.onOpenWindow = { [weak self] in self?.showWindow() }
+        statusController?.onOpenActiveSceneMapping = { [weak self] in
+            self?.showWindow(selecting: .mapping, scope: .activeScene)
+        }
         statusController?.onQuit = { NSApp.terminate(nil) }
         badgeController = FloatingBadgeController(model: model)
 
@@ -164,9 +197,23 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
-    // MARK: 窗口双形态
+    // MARK: Dock 常驻策略与窗口双形态
 
-    private func showWindow() {
+    func applyDockPolicy() {
+        guard let model else { return }
+        let target: NSApplication.ActivationPolicy = model.hideDockIcon ? .accessory : .regular
+        let wasVisible = window?.isVisible == true
+        NSApp.setActivationPolicy(target)
+        // macOS 从 .regular 切向 .accessory 时可能把现有设置窗藏到后台，立即拉回前景保持连续操作。
+        if target == .accessory && wasVisible {
+            DispatchQueue.main.async { [weak self] in
+                self?.window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+    }
+
+    func showWindow(selecting page: SidebarItem? = nil, scope: MappingViewScope? = nil) {
         if window == nil {
             // NSSplitViewController 外壳：macOS 26 起侧栏为系统浮动液态玻璃（SettingsWindow.swift）
             let assembly = SettingsWindowAssembly(model: model!, size: Self.initialWindowSize())
@@ -175,6 +222,12 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.delegate = self
             settingsAssembly = assembly
             window = w
+        }
+        if let scope {
+            model.mappingViewScope = scope
+        }
+        if let page {
+            settingsAssembly?.nav.page = page
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -194,14 +247,10 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 首次关窗说明「关窗 ≠ 退出」（N-10/25/27 心智坑）：一次性面板 + 不再提示
         let d = UserDefaults.standard
         if !d.bool(forKey: Prefs.closeNoticeAcknowledged) {
+            let notice = Self.closeNoticeMessage(hideDockIcon: model.hideDockIcon)
             let alert = NSAlert()
-            alert.messageText = "AgentController 常驻 Dock 与菜单栏，继续工作"
-            alert.informativeText = """
-            关闭窗口不会退出：AgentController 会保留在 Dock 和菜单栏，继续控制遥控器。
-            · 想再打开设置：点 Dock 中的 AgentController，或点菜单栏遥控器图标。
-            · 想真正退出：菜单栏图标 →「退出 AgentController」（退出时自动恢复真实键盘）。
-            · 卸载前请务必先退出，否则按键中转可能残留、影响真实键盘。
-            """
+            alert.messageText = notice.title
+            alert.informativeText = notice.body
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = "不再提示"
             alert.addButton(withTitle: "知道了")

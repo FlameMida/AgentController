@@ -270,10 +270,14 @@ struct SidebarIssueRow: View {
     }
 }
 
-/// 输入监控 / 辅助功能授权状态。系统不推送变化，启动与 App 激活时刷新。
+/// 输入监控 / 辅助功能 / 蓝牙 / 屏幕录制实时授权状态。系统不推送变化，启动与 App 激活时只读刷新。
 @MainActor
 final class PermissionStatus: ObservableObject {
     @Published private(set) var missing: String?
+    @Published private(set) var accessibilityState: EnvCheckState = .unknown
+    @Published private(set) var inputMonitoringState: EnvCheckState = .unknown
+    @Published private(set) var bluetoothState: EnvCheckState = .unknown
+    @Published private(set) var screenRecordingState: EnvCheckState = .unknown
     nonisolated(unsafe) private var observer: NSObjectProtocol?
 
     init() {
@@ -291,14 +295,57 @@ final class PermissionStatus: ObservableObject {
     /// 仅隐藏的 --snapshot 渲染模式：固定权限状态，不读系统 TCC。
     nonisolated(unsafe) static var snapshotMode = false
 
-    func setSnapshotMissing(_ value: String?) { missing = value }
+    func setSnapshotMissing(_ value: String?) {
+        missing = value
+        if value == nil {
+            accessibilityState = .granted
+            inputMonitoringState = .granted
+            bluetoothState = .granted
+            screenRecordingState = .denied
+        } else if value == "输入监控" {
+            inputMonitoringState = .denied
+            accessibilityState = .granted
+            bluetoothState = .granted
+            screenRecordingState = .denied
+        } else if value == "辅助功能" {
+            accessibilityState = .denied
+            inputMonitoringState = .granted
+            bluetoothState = .granted
+            screenRecordingState = .denied
+        }
+    }
+
+    func setSnapshotPermissions(accessibility: EnvCheckState,
+                                inputMonitoring: EnvCheckState,
+                                bluetooth: EnvCheckState,
+                                screenRecording: EnvCheckState) {
+        accessibilityState = accessibility
+        inputMonitoringState = inputMonitoring
+        bluetoothState = bluetooth
+        screenRecordingState = screenRecording
+        if inputMonitoring != .granted {
+            missing = "输入监控"
+        } else if accessibility != .granted {
+            missing = "辅助功能"
+        } else {
+            missing = nil
+        }
+    }
 
     func refresh() {
         guard !Self.snapshotMode else { return }
+        let ax = EnvironmentCheck.accessibility().state
+        let im = EnvironmentCheck.inputMonitoring().state
+        let bt = EnvironmentCheck.bluetooth().state
+        let sr = EnvironmentCheck.screenRecording().state
+        if ax != accessibilityState { accessibilityState = ax }
+        if im != inputMonitoringState { inputMonitoringState = im }
+        if bt != bluetoothState { bluetoothState = bt }
+        if sr != screenRecordingState { screenRecordingState = sr }
         let value: String?
-        if EnvironmentCheck.inputMonitoring().state != .granted {
+        if im != .granted {
             value = "输入监控"
-        } else if EnvironmentCheck.accessibility().state != .granted {
+        } else if ax != .granted {
             value = "辅助功能"
         } else {
             value = nil

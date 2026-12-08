@@ -280,18 +280,18 @@
   - `StatusItemController.onOpenActiveSceneMapping: (() -> Void)?`、`statusItemBehavior(hideDockIcon: Bool) -> NSStatusItem.Behavior`
   - `StatusPanelView`（宽度 `324pt`，恒暗 `.darkOverlay`，含独立 `activeSceneRow`）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `GeneralPage.swift`、`StatusItemController.swift`、`GUIAppDelegate.swift` 与 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「不在 Dock 栏常驻锁定菜单栏入口且关闭 Agent Hooks 不中断二次启动唤窗」：断言 `StatusItemController.statusItemBehavior(hideDockIcon: true) == []`、`statusItemBehavior(hideDockIcon: false) == .removalAllowed`；断言 `GUIAppDelegate.closeNoticeMessage(hideDockIcon: true)` 不含 `"Dock"` 且指导从菜单栏重开；断言 `GeneralPage` 静态文案清单不含 `"Seize"` / `"独占按键"` / `"(M5)"` 且包含 `"AgentController v1.0.0"` 与 `"com.agentcontroller.app"`；校验 `Resources/Info-app.plist` 包含 `<key>LSUIElement</key>` + `<true/>`。
   2. 「通用页展示 4 项权限实时状态并支持屏幕录制一键授权复查」：断言 `GeneralPermissionsModel.buildRows(...)` 产出精确 4 项（辅助功能/输入监控/蓝牙/屏幕录制），未授权屏幕录制为中性可选态且目标深链为 `Privacy_ScreenCapture`，已授权更新为绿色 `已授权` 且不主动弹窗。
   3. 「菜单栏面板点击当前启用场景的映射跳转直达对应场景」：断言 `StatusPanelView.activeSceneRowMetadata(scene:)` 返回正确场景名、`自动跟随`/`全局默认` 胶囊文案与跳转回调触发将 `mappingViewScope` 置为 `.activeScene` 且 `nav.page = .mapping`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检确认新增接口与断言命中目标缺口（`Info-app.plist` 现为 `LSUIElement=false`、`GeneralPage` 含 `seizeDevice` 与 `1.0.0 (M5)`、`StatusPanelView` 缺独立场景行）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 更新 `Resources/Info-app.plist`：`LSUIElement` 改为 `<true/>`。
   2. 更新 `GUIAppDelegate.swift`：启动按 `model.hideDockIcon` 设置 `NSApp.setActivationPolicy` 并订阅 `$hideDockIcon` 动态切换（`.regular -> .accessory` 时若主窗可见立即 `makeKeyAndOrderFront` + `activate`）；扩展 `showWindow(selecting:scope:)` 供菜单栏 `映射 ›` 与事件唤窗使用；动态分支 `windowShouldClose` 提示文案；绑定 `statusController.onOpenActiveSceneMapping`；增加 `NSApplication.didBecomeActiveNotification` 自动刷新权限状态。
@@ -304,7 +304,7 @@
      - 底部版本与退出卡：`AgentController v1.0.0` · `com.agentcontroller.app` + `退出并恢复键盘` 按钮。
   4. 升级 `StatusItemController.swift`：`StatusPanelView` 宽度扩至 `324pt`、全面改用恒暗黑曜石玻璃（`GlassKind.darkOverlay` + `.preferredColorScheme(.dark)`，NSPopover 回退亦保持 `#161923` 深色外观）、设备头换用 `RemoteArtwork2DView` 微缩图与 `BatteryGlyph` + `XX%`、紧随其下新增独立「当前启用场景」行（`SceneBrandLogoView(size: 24)` + `"当前启用场景"` + 场景名 + `自动跟随`/`全局默认` 胶囊 + `映射 ›` 按钮）、语音行显示当前工具 `VoiceBrandLogoView` + 名称；按 `model.hideDockIcon` 实时同步 `statusItem.behavior`；保留右键/Option `NSMenu`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
@@ -312,11 +312,11 @@
 
   在 T08 `xcode-27` `--snapshot` 产出的 `general-light/dark` 与 `menubar-connected-glass/fallback` 截图中对照 `v1-design-v16` 核验硬件护照、4 项权限卡、Dock 开关与菜单栏黑曜玻璃「当前启用场景」行。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T05): 重构通用页权限与 Dock 防孤儿策略并升级黑曜玻璃菜单栏面板"`
 
-红转绿记录：
+红转绿记录：Info-app.plist LSUIElement=true + GeneralPage 硬件护照/4 项实时权限授权卡/Dock 防孤儿锁/安全引擎/折叠高级维护 + GUIAppDelegate 动态 ActivationPolicy 与关窗提示分支 + 324pt 恒暗黑曜玻璃 StatusPanelView 含当前启用场景行 | `plutil -lint` OK + 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T05)`
 
 ---
 

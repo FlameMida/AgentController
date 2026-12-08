@@ -21,7 +21,7 @@
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
-    <false/>
+    <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>连接蓝牙遥控器并接收语音数据。</string>
     <key>NSHighResolutionCapable</key>

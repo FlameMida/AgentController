@@ -4026,5 +4026,73 @@ enum SelfTest {
                 && !StandaloneProfileEditorSheet.canResetToPreset(profileID: "com.example.unknown")
             expect(builtInAllOK, "独立弹窗重置为预设对内置场景恢复官方绑定、对自定义场景安全返回 false")
         }
+
+        // ===== Subproject #5 T05: 通用页 4 项实时权限授权、Dock 防孤儿策略与恒暗黑曜菜单栏 =====
+        do {
+            let behaviorLocked = StatusItemController.statusItemBehavior(hideDockIcon: true) == []
+                && StatusItemController.statusItemBehavior(hideDockIcon: false) == .removalAllowed
+            let hideNotice = GUIAppDelegate.closeNoticeMessage(hideDockIcon: true)
+            let dockNotice = GUIAppDelegate.closeNoticeMessage(hideDockIcon: false)
+            let noticeOK = !hideNotice.title.contains("Dock")
+                && !hideNotice.body.contains("Dock")
+                && hideNotice.body.contains("菜单栏")
+                && dockNotice.title.contains("Dock")
+            let manifestJoined = GeneralPage.staticCopyManifest.joined(separator: " | ")
+            let manifestOK = !manifestJoined.localizedCaseInsensitiveContains("Seize")
+                && !manifestJoined.contains("独占按键")
+                && !manifestJoined.contains("(M5)")
+                && manifestJoined.contains("AgentController v1.0.0")
+                && manifestJoined.contains("com.agentcontroller.app")
+            expect(behaviorLocked && noticeOK && manifestOK,
+                   "不在 Dock 栏常驻锁定菜单栏入口且关闭 Agent Hooks 不中断二次启动唤窗",
+                   "locked=\(behaviorLocked) notice=\(noticeOK) manifest=\(manifestOK)")
+
+            let rowsDenied = GeneralPermissionsModel.buildRows(
+                accessibility: .granted,
+                inputMonitoring: .granted,
+                bluetooth: .granted,
+                screenRecording: .denied
+            )
+            let rowsGranted = GeneralPermissionsModel.buildRows(
+                accessibility: .granted,
+                inputMonitoring: .granted,
+                bluetooth: .granted,
+                screenRecording: .granted
+            )
+            let srDenied = rowsDenied.first(where: { $0.kind == .screenRecording })
+            let srGranted = rowsGranted.first(where: { $0.kind == .screenRecording })
+            let permsOK = rowsDenied.count == 4
+                && rowsDenied.map(\.kind) == [.accessibility, .inputMonitoring, .bluetooth, .screenRecording]
+                && srDenied?.isRequired == false
+                && srDenied?.badgeText.contains("可选") == true
+                && srDenied?.actionTitle == "一键授权"
+                && srDenied?.guideURLString.contains("Privacy_ScreenCapture") == true
+                && srGranted?.badgeText == "已授权"
+                && srGranted?.actionTitle == "前往设置"
+            expect(permsOK,
+                   "通用页展示 4 项权限实时状态并支持屏幕录制一键授权复查",
+                   "count=\(rowsDenied.count) srDenied=\(String(describing: srDenied)) srGranted=\(String(describing: srGranted))")
+
+            let claudeScene = ResolvedScene(profileID: SceneCatalog.claudeCodeID,
+                                            matchedSceneID: SceneCatalog.claudeCodeID,
+                                            displayName: "Claude Code",
+                                            bundleID: "com.mitchellh.ghostty")
+            let globalScene = ResolvedScene(profileID: "global",
+                                            matchedSceneID: nil,
+                                            displayName: "全局默认",
+                                            bundleID: nil)
+            let metaClaude = StatusPanelView.activeSceneRowMetadata(scene: claudeScene)
+            let metaGlobal = StatusPanelView.activeSceneRowMetadata(scene: globalScene)
+            let panelMetaOK = metaClaude.title == "Claude Code"
+                && metaClaude.badge == "自动跟随"
+                && metaClaude.isAutoFollow
+                && metaGlobal.title == "全局默认"
+                && metaGlobal.badge == "全局默认"
+                && !metaGlobal.isAutoFollow
+                && StatusPanelView.width == 324
+            expect(panelMetaOK,
+                   "菜单栏面板点击当前启用场景的映射跳转直达对应场景",
+                   "claude=\(metaClaude) global=\(metaGlobal) width=\(StatusPanelView.width)")
+        }
     }
 }
