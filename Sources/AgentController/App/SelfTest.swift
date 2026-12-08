@@ -1412,6 +1412,7 @@ enum SelfTest {
 
         MappingEngine.selfCheck(into: ctx)
         MappingEngine.tapRouteSelfCheck(into: ctx)
+        SceneMatcher.selfCheck(into: ctx)
         MappingEngine.uiCaptureSelfCheck(into: ctx)
         MappingEngine.baseOverrideSelfCheck(into: ctx)
         MappingEngine.resetSelfCheck(into: ctx)

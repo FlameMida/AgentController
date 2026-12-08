@@ -159,7 +159,7 @@
     - `static func parsePSOutput(_ output: String, rootPID: Int32) -> [TerminalProcessInfo]`
   - `enum LiveSceneProber { static func probe(app: NSRunningApplication) -> SceneProbeSnapshot }`
 
-- [ ] **步骤 1：写失败测试**（测试名 = 4 条 Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = 4 条 Scenario 名）
 
   在 `Sources/AgentController/Mapping/SceneMatcher.swift`（`static func selfCheck(into ctx: TestContext)`）与 `SelfTest.swift`（`mapping` 套件）编写 4 组测试：
   1. 「终端内运行 4 款 CLI Agent 自动命中对应场景并在退出后切回」：Ghostty 下前台 `+` 进程依次为 `claude` / `node /.../codex` / `agy` / `pi` / `zsh`，验证依次返回 `scene:claude_code`、`scene:codex_cli`、`scene:agy_cli`、`scene:pi_agent`、退出回 `com.mitchellh.ghostty`（未配宿主时回 `global`），另验证仅窗口标题与 Claude Hooks 活跃时间窗加权；
@@ -167,24 +167,24 @@
   3. 「Antigravity 桌面端多 Bundle ID 别名统一命中同一场景」：`com.google.antigravity-ide` 命中已配置的 `com.google.antigravity`；
   4. 「用户手动删除某官方场景后自动降级不空转」：配置移除 `scene:codex_cli` 但保留 `com.mitchellh.ghostty` 时，运行 `codex` 自动降级为 `com.mitchellh.ghostty`（再删宿主时降级为 `global`）；另测 `parsePSOutput` 正确提取终端后代 `+` 进程且忽略无关进程。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先写 `SceneMatcher.swift` 最小接口空壳（`resolve` 恒返回 `global`），运行 `./build.sh && .build/AgentController --self-test mapping`，确认全部 4 条 Scenario 明确输出 `FAIL [mapping]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   完整实现 `SceneMatcher`（命令行可执行名提取含 `node`/`bun`/`python` 包装参数、忽略自身非前台进程、TTY `+` 优先、窗口标题关键词兜底、Claude Hooks 120s 活跃加权、浏览器与 PWA YouTube Music 识别、Antigravity 别名映射、用户删场景降级链）与 `LiveSceneProber`（0.2s AX 超时读聚焦窗口标题 + 单次 `ps -axo pid=,ppid=,stat=,command=` 解析宿主终端后代树）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test mapping`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T03): 实现 SceneMatcher 复合场景联合匹配引擎与 LiveSceneProber"`
 
-红转绿记录：待填写
+红转绿记录：终端 CLI Agent 命中切回 / 浏览器 YT Music 命中切回 / Antigravity 别名 / 删场景降级（4 条 Scenario） | 本地 Swift 校验 `passed=0 failed=4 FAIL [mapping]` | `feat(T03)`（本地 Swift `passed=4 failed=0` 全绿）
 
 ---
 
