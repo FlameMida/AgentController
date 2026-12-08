@@ -1,6 +1,6 @@
-# AgentController 技术架构文档（原 DESIGN.md 迁移）
+# AgentController 技术架构文档
 
-> **文档分工说明**：原根目录 `DESIGN.md` 中的底层技术架构（BLE / ATVV / HID / MappingEngine / ActionSystem / AudioBridge / 构建分发）已完整迁移至此文件 `Architecture.md`；UI/UX 视觉规范、交互细节与设计令牌请见符合 Google `@google/design.md` 官方规范的 [DESIGN.md](./DESIGN.md)。
+> **文档分工说明**：`Architecture.md` 为底层技术架构（BLE / ATVV / HID / MappingEngine / ActionSystem / AudioBridge / 构建分发）；UI/UX 视觉规范、交互细节与设计令牌请见符合 Google `@google/design.md` 官方规范的 [DESIGN.md](./DESIGN.md)。
 
 ---
 
