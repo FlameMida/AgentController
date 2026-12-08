@@ -247,34 +247,34 @@
   - `AppModel.activeScene: ResolvedScene`、`AppModel.activeSceneID: String`、`AppModel.activeSceneNameForBadge: String?`
   - `profileDisplayName(_ profileID: String) -> String`（支持 `scene:*` 与官方场景中文/品牌名）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`ui` 与 `mapping` 套件）新增测试「终端运行 Claude Code 进入层 2 时 HUD 与提示条展示 Claude Code 专属映射」：
   1. 用含 13 官方场景的默认配置验证 `OverlayCenter.controlModeRows(config:profile:model:)` 与 `HintBarCatalog.hints(forLayer:2, config:, profile: "scene:claude_code")` 包含 Claude Code 专属层 2 映射（如 `展开推理` / `权限模式`）；
   2. 验证 `profileDisplayName("scene:claude_code") == "Claude Code"`、`profileDisplayName("scene:agy_cli") == "Antigravity CLI"`、`profileDisplayName("scene:yt_music") == "YouTube Music"`；
   3. 验证 `KeyMapperApp` 在注入自定义配置热更新（`applyConfig`）后重新解析当前前台场景。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test ui`
   预期：`FAIL [ui]`，`profileDisplayName("scene:claude_code")` 返回裸字符串 `"scene:claude_code"`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `KeyMapperApp` 接入 `SceneMatcher`、`LiveSceneProber` 与仅终端/浏览器前台生效的 500ms 后台 `DispatchSourceTimer`，接收 `EventListener` 的 Claude Code Hook 事件刷新 `recentClaudeHookAt`，并将 `ResolvedScene` 推送给 `engine.setActiveProfile`、`VoiceRuleStore` 与 `onActiveSceneChanged`。
   2. 在 `AppModel` 新增 `@Published var activeScene: ResolvedScene`（并同步 `frontAppNameForBadge` / `frontAppBundleID` 语义，优先展示权威生效场景名）。
   3. 更新 `OverlayCenter.swift`（`noteLayer`、`refreshIdleHintBar`、`openTutorial`、`ControlModeHUDView`）改读 `activeScene`（`profileID` 与 `displayName`）而非直接读 `frontApp?.bundleIdentifier`；更新 `MappingPage.swift` `profileDisplayName(_:)` 优先查 `SceneCatalog`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test mapping && .build/AgentController --self-test ui`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T05): 全链路接入权威 activeSceneID 与终端/浏览器轻量探测"`
 
-红转绿记录：待填写
+红转绿记录：终端运行 Claude Code 进入层 2 时 HUD 与提示条展示 Claude Code 专属映射 + KeyMapperApp 热更新与 Hook 联动 | `profileDisplayName("scene:claude_code")` 原先返回裸串且无 `KeyMapperApp.activeScene` | `feat(T05)`（本地 Swift `T05_GREEN passed=1 failed=0` + 全仓 `swiftc -parse` 通过，待 T06 合入推 `xcode-27` 全量验证）
 
 ---
 

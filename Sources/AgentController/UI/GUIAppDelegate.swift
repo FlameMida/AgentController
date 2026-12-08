@@ -272,6 +272,12 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.overlayCenter?.noteSecureInput(active)
             }
         }
+        services.onActiveSceneChanged = { [weak self] scene in
+            DispatchQueue.main.async {
+                self?.model.noteActiveScene(scene)
+                self?.overlayCenter?.noteActiveScene(scene)
+            }
+        }
         // show_ui 事件（第二实例经 events.sock 请求弹设置窗口）：start() 里会重设 onEvent，
         // 延后一拍再包一层，拦截 show_ui、其余事件照旧走通知。
         DispatchQueue.main.async { [weak self] in
@@ -287,6 +293,7 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // keys 链路的钩子要等 start() 建好 keyMapper 才能挂——start 是同步的，这里延后一拍挂。
         DispatchQueue.main.async { [weak self] in
             guard let self, let km = services.keyMapper, let filter = services.hidFilter else { return }
+            self.model.noteActiveScene(km.activeScene)
             km.onLayerChanged = { [weak self] layer in
                 DispatchQueue.main.async {
                     self?.model.noteLayer(layer)

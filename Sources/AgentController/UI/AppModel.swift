@@ -300,6 +300,8 @@ final class AppModel: ObservableObject {
     @Published var remoteSuspended = false
     /// 系统 Secure Input 是否激活（密码框 / 终端 sudo 等安全输入保护态）
     @Published var secureInputActive = false
+    /// 权威生效场景（由 SceneMatcher / KeyMapperApp 推送，涵盖终端 CLI Agent 与浏览器标签场景）
+    @Published var activeScene: ResolvedScene = .global
     /// 设置窗侧栏是否收起（不持久化）
     @Published var sidebarHidden = false
     /// 最近一次按下的遥控键（「按下即亮」回显），nil=无
@@ -737,14 +739,33 @@ final class AppModel: ObservableObject {
     func noteVoice(_ active: Bool) { voiceActive = active }
     func noteBattery(_ pct: Int) { batteryPercent = pct }
 
-    /// 层 2 角标/浮层展示用的前台 App 名（引擎未跑时为 nil）。
-    var frontAppNameForBadge: String? {
-        services?.keyMapper?.lastExternalApplication?.localizedName
+    /// 权威生效场景回推（主线程）。
+    func noteActiveScene(_ scene: ResolvedScene) {
+        if activeScene != scene { activeScene = scene }
     }
 
-    /// 场景配置页「前台」标签用的前台 App bundle id（引擎未跑时为 nil）。
+    /// 权威生效场景 ID（"global" / "scene:*" / 规范 Bundle ID）。
+    var activeSceneID: String {
+        activeScene.profileID
+    }
+
+    /// 层 2 角标/浮层展示用的权威场景名（优先复合/官方场景名，其次前台 App 名）。
+    var frontAppNameForBadge: String? {
+        if activeScene.profileID != "global" {
+            return activeScene.displayName
+        }
+        if let name = services?.keyMapper?.lastExternalApplication?.localizedName, !name.isEmpty {
+            return name
+        }
+        return activeScene.displayName == "全局默认" ? nil : activeScene.displayName
+    }
+
+    /// 场景配置页「当前生效」标记用的权威场景 ID（兼容既有命名，优先返回复合场景 ID）。
     var frontAppBundleID: String? {
-        services?.keyMapper?.lastExternalApplication?.bundleIdentifier
+        if activeScene.profileID != "global" {
+            return activeScene.profileID
+        }
+        return services?.keyMapper?.lastExternalApplication?.bundleIdentifier
     }
 
     /// 暂停/恢复遥控（引擎侧幂等）。

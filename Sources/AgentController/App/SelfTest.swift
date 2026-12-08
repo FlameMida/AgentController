@@ -1413,6 +1413,48 @@ enum SelfTest {
         MappingEngine.selfCheck(into: ctx)
         MappingEngine.tapRouteSelfCheck(into: ctx)
         SceneMatcher.selfCheck(into: ctx)
+
+        // T05: KeyMapperApp 复合场景切换、Hooks 回灌与配置热更新降级
+        do {
+            var cfg = defaultConfig()
+            let km = KeyMapperApp(config: cfg, verbose: false, observeWorkspace: false)
+            var history: [String] = []
+            km.onActiveSceneChanged = { history.append($0.profileID) }
+
+            let t0 = Date(timeIntervalSince1970: 2_000_000)
+            let snapClaude = SceneProbeSnapshot(
+                bundleID: "com.mitchellh.ghostty",
+                appName: "Ghostty",
+                terminalProcesses: [TerminalProcessInfo(pid: 501, ppid: 100, stat: "S+", command: "claude")]
+            )
+            let s1 = km.resolveAndApply(snapshot: snapClaude, now: t0)
+            // 删除 scene:claude_code 后热更新配置，应立即降级回宿主 Ghostty
+            cfg.profiles.removeValue(forKey: SceneCatalog.claudeCodeID)
+            km.updateConfig(cfg, now: t0)
+            let sAfterDelete = km.activeScene
+
+            // Hook 事件触发：终端空闲 shell 在收到 claude-code hook 后立即生效（需配置含 claude_code）
+            let cfg2 = defaultConfig()
+            km.updateConfig(cfg2, now: t0)
+            let snapShell = SceneProbeSnapshot(
+                bundleID: "com.mitchellh.ghostty",
+                appName: "Ghostty",
+                terminalProcesses: [TerminalProcessInfo(pid: 502, ppid: 100, stat: "S+", command: "-zsh")]
+            )
+            _ = km.resolveAndApply(snapshot: snapShell, now: t0)
+            let beforeHook = km.activeScene.profileID
+            km.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "ok"), now: t0.addingTimeInterval(5))
+            let afterHook = km.activeScene.profileID
+
+            km.invalidate()
+            expect(s1.profileID == SceneCatalog.claudeCodeID
+                   && sAfterDelete.profileID == "com.mitchellh.ghostty"
+                   && beforeHook == "com.mitchellh.ghostty"
+                   && afterHook == SceneCatalog.claudeCodeID
+                   && history.contains(SceneCatalog.claudeCodeID),
+                   "KeyMapperApp 复合场景切换、Hooks 联动与配置热更新降级",
+                   "s1=\(s1.profileID) afterDel=\(sAfterDelete.profileID) beforeHook=\(beforeHook) afterHook=\(afterHook) hist=\(history)")
+        }
         MappingEngine.uiCaptureSelfCheck(into: ctx)
         MappingEngine.baseOverrideSelfCheck(into: ctx)
         MappingEngine.resetSelfCheck(into: ctx)
@@ -3743,6 +3785,24 @@ enum SelfTest {
             expect(recorderOK && reprobeOK && onbAdvanceOK,
                    "回归：Esc 取消录制与多修饰键防误录、v10 迁移规则重探测防覆写、首启第 2 步跃迁推进",
                    "rec=\(recorderOK) reprobe=\(reprobeOK) onb=\(onbAdvanceOK)")
+        }
+
+        // ===== Subproject #4 T05: 权威 activeSceneID 全链路接线与 HUD/提示条一致 =====
+        do {
+            let defCfg = defaultConfig()
+            let hudRows = OverlayCenter.controlModeRows(config: defCfg, profile: SceneCatalog.claudeCodeID, model: .rc003)
+            let hudTexts = hudRows.map(\.1)
+            let hasClaudeCodeHUD = hudTexts.contains { $0.contains("⌃O") }
+                && hudTexts.contains { $0.contains("⇧Tab") || $0.contains("Tab") }
+            let hints = HintBarCatalog.hints(forLayer: 2, config: defCfg, profile: SceneCatalog.claudeCodeID, model: .rc003)
+            let hintsOK = !hints.isEmpty && hints.allSatisfy { !SecureInputTips.containsEmoji($0.text) }
+            let namesOK = profileDisplayName(SceneCatalog.claudeCodeID) == "Claude Code"
+                && profileDisplayName(SceneCatalog.antigravityCLIID) == "Antigravity CLI"
+                && profileDisplayName(SceneCatalog.youtubeMusicID) == "YouTube Music"
+                && profileDisplayName(SceneCatalog.piAgentID) == "Pi Coding Agent"
+            expect(hasClaudeCodeHUD && hintsOK && namesOK,
+                   "终端运行 Claude Code 进入层 2 时 HUD 与提示条展示 Claude Code 专属映射",
+                   "hud=\(hudTexts) hints=\(hints.count) names=(\(profileDisplayName(SceneCatalog.claudeCodeID)),\(profileDisplayName(SceneCatalog.antigravityCLIID)),\(profileDisplayName(SceneCatalog.youtubeMusicID)))")
         }
     }
 }

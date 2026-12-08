@@ -210,6 +210,27 @@ final class OverlayCenter {
     private var engine: MappingEngine? { services?.keyMapper?.engine }
     private var frontApp: NSRunningApplication? { services?.keyMapper?.lastExternalApplication }
 
+    /// 权威生效场景主键与显示名（优先 SceneMatcher 解析出的复合/官方场景，再回退前台 App）。
+    private var activeSceneProfileID: String {
+        if let model, model.activeSceneID != "global" {
+            return model.activeSceneID
+        }
+        if let kmScene = services?.keyMapper?.activeScene, kmScene.profileID != "global" {
+            return kmScene.profileID
+        }
+        return frontApp?.bundleIdentifier ?? "global"
+    }
+
+    private var activeSceneDisplayName: String {
+        if let model, model.activeSceneID != "global" {
+            return model.activeScene.displayName
+        }
+        if let kmScene = services?.keyMapper?.activeScene, kmScene.profileID != "global" {
+            return kmScene.displayName
+        }
+        return frontApp?.localizedName ?? "当前 App"
+    }
+
     // MARK: 打开 / 关闭
 
     /// ActionRunner.onOverlay 入口（主线程）。同名浮层已开 → 关闭（同键 toggle 兜底；
@@ -240,8 +261,8 @@ final class OverlayCenter {
             showPanel()
         case .tutorial:
             quickLook.setVisible(true,
-                                 bundleID: frontApp?.bundleIdentifier,
-                                 appName: frontApp?.localizedName)
+                                 bundleID: activeSceneProfileID == "global" ? frontApp?.bundleIdentifier : activeSceneProfileID,
+                                 appName: activeSceneDisplayName)
         case .appWheel:
             // 数据源 = KeyMapperApp 的 MRU 栈（[0]=当前前台，[1..]=最近用过，主线程读）
             wheelApps = services?.keyMapper?.mruExternalApplications.filter { !$0.isTerminated } ?? []
@@ -574,9 +595,9 @@ final class OverlayCenter {
             return
         }
         guard let model else { return }
-        let bundleID = frontApp?.bundleIdentifier ?? "global"
-        let rows = Self.controlModeRows(config: model.config, profile: bundleID, model: model.displayRemoteModel)
-        let view = ControlModeHUDView(appName: frontApp?.localizedName ?? "当前 App", rows: rows)
+        let sceneProfile = activeSceneProfileID
+        let rows = Self.controlModeRows(config: model.config, profile: sceneProfile, model: model.displayRemoteModel)
+        let view = ControlModeHUDView(appName: activeSceneDisplayName, rows: rows)
         let host = NSHostingView(rootView: view)
         host.frame.size = host.fittingSize
         if hudPanel == nil {
@@ -628,6 +649,16 @@ final class OverlayCenter {
         refreshIdleHintBar(overrideSecureInput: active)
     }
 
+    /// 权威生效场景变化钩子：层 2 HUD 或屏底提示条正在显示时即时刷新为新场景键位与名称。
+    func noteActiveScene(_ scene: ResolvedScene) {
+        guard let model else { return }
+        if model.activeLayer == 2 {
+            noteLayer(2)
+        } else {
+            refreshIdleHintBar()
+        }
+    }
+
     private func refreshIdleHintBar(overrideLayer: Int? = nil, overrideSecureInput: Bool? = nil) {
         guard active == nil else { return }
         guard let model else {
@@ -635,7 +666,7 @@ final class OverlayCenter {
             return
         }
         let layer = overrideLayer ?? model.activeLayer
-        let profile = frontApp?.bundleIdentifier ?? "global"
+        let profile = activeSceneProfileID
         if layer != 0 {
             if HintBarCatalog.visible(overlayActive: false, layer: layer) {
                 showHintBar(HintBarCatalog.hints(forLayer: layer, config: model.config,

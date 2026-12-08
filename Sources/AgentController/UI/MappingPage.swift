@@ -374,6 +374,9 @@ struct SceneChip: View {
 
 func profileDisplayName(_ bundleID: String) -> String {
     if bundleID == "global" { return "全局默认（Global）" }
+    if let known = SceneCatalog.displayName(for: bundleID) {
+        return known
+    }
     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
         return FileManager.default.displayName(atPath: url.path)
     }
