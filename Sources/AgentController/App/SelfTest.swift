@@ -3600,14 +3600,14 @@ enum SelfTest {
             // 1) VoiceShortcutRecorderStateMachine
             var sm = VoiceShortcutRecorderStateMachine()
             let escCancelled = sm.handleKeyDown(keyCode: 53, rawFlags: 0) == .cancelled
-            let cmdEsc = sm.handleKeyDown(keyCode: 53, rawFlags: UInt64(NSEvent.ModifierFlags.command.rawValue) | 0x08)
+            let cmdEsc = sm.handleKeyDown(keyCode: 53, rawFlags: CGEventFlags.maskCommand.rawValue | 0x08)
                 == .captured(VoiceShortcut(keyName: "escape", modifiers: ["left_cmd"]))
             // 单按右 Option 抬起捕获 right_option
-            let rOptFlags = UInt64(NSEvent.ModifierFlags.option.rawValue) | 0x40
+            let rOptFlags = CGEventFlags.maskAlternate.rawValue | 0x40
             let rOptDown = sm.handleFlagsChanged(keyCode: 61, rawFlags: rOptFlags) == .pending
             let rOptUp = sm.handleFlagsChanged(keyCode: 61, rawFlags: 0) == .captured(VoiceShortcut(keyName: "right_option"))
             // 同时按住右 Option + 左 Shift，先松左 Shift 再松右 Option：绝不误录单键 Shift 或 Option
-            let lShiftFlags = UInt64(NSEvent.ModifierFlags.shift.rawValue) | 0x02
+            let lShiftFlags = CGEventFlags.maskShift.rawValue | 0x02
             let combo1 = sm.handleFlagsChanged(keyCode: 61, rawFlags: rOptFlags) == .pending
             let combo2 = sm.handleFlagsChanged(keyCode: 56, rawFlags: rOptFlags | lShiftFlags) == .pending
             let combo3 = sm.handleFlagsChanged(keyCode: 56, rawFlags: rOptFlags) == .pending
