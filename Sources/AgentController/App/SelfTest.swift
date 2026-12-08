@@ -1887,6 +1887,7 @@ enum SelfTest {
 
         ActionRunner.selfCheck(into: ctx)
         WorkspaceActions.selfCheck(into: ctx)
+        SpotifyControl.selfCheck(into: ctx)
 
         // M4-4. Macro 步骤序列纯逻辑（假 primitives 记录顺序与延时；嵌套限深 1 层）
         do {

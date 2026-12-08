@@ -114,7 +114,7 @@ enum ActionSummary {
         ("play_pause", "播放/暂停"), ("next", "下一曲"), ("prev", "上一曲"),
         ("mission_control", "调度中心"), ("launchpad", "启动台"), ("spotlight", "Spotlight"),
         ("display_sleep", "显示器睡眠"), ("lock_screen", "锁屏"), ("screenshot", "截图"),
-    ]
+    ] + SpotifyCommand.allCases.map { ($0.rawValue, $0.displayName) }
     static let systemNames: [(value: String, display: String)] = baseSystemNames
         + WorkspaceActions.descriptors
             .filter { !Set(baseSystemNames.map(\.value)).contains($0.action.rawValue) }
@@ -201,6 +201,7 @@ enum ActionSummary {
         ctx.expect(describe(.tabJump(dir: -1, index: nil)) == "上一个标签页", "ActionSummary tabJump")
         ctx.expect(describe(.overlay("window_picker")) == "窗口选择器浮层", "ActionSummary overlay")
         ctx.expect(describe(.layerToggle(2)) == "开关App 控制模式", "ActionSummary layerToggle")
+        ctx.expect(describe(.system("spotify_play_pause")) == SpotifyCommand.playPause.displayName, "ActionSummary spotify_play_pause")
     }
 }
 

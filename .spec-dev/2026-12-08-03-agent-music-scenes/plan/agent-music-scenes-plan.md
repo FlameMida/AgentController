@@ -205,31 +205,31 @@
     - `static func execute(_ command: SpotifyCommand, isRunning: () -> Bool, runner: @escaping @Sendable (String) -> Int32, onLog: ((String) -> Void)?) -> Bool`
     - `static func dispatch(_ command: SpotifyCommand)`（异步后台队列入口，供 `ActionRunner` 调用）
 
-- [ ] **步骤 1：写失败测试**（测试名 = 2 条 Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = 2 条 Scenario 名）
 
   在 `Sources/AgentController/Actions/SpotifyControl.swift`（`static func selfCheck(into ctx: TestContext)`）与 `SelfTest.swift`（`actions` 套件）新增测试：
   1. 「Spotify 未运行时触发后台定向动作不误启动应用」：注入 `isRunning = { false }`，断言 `runner` 零次调用、`execute` 返回 `false`，且脚本不含 `activate`（绝不抢焦点）；
   2. 「Spotify 后台定向动作执行失败或超时不阻塞主线程」：注入 `isRunning = { true }` 且 `runner` 返回非零退出码（模拟拒权/失败），断言 `execute` 返回 `false` 并记录降级日志；另以真实短超时测试验证超时子进程被强制终止且及时返回；验证 `ActionSummary.describe(.system("spotify_play_pause"))` 返回中文摘要。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先写 `SpotifyControl` 最小空壳（恒直接调 `runner` 返回 `true`），运行 `./build.sh && .build/AgentController --self-test actions`，确认目标断言明确输出 `FAIL [actions]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 实现 `SpotifyControl`（5 条无 `activate` AppleScript 命令、运行态预检、后台串行队列、1.0 秒超时终止 `Process` 保护与权限失败静默日志）。
   2. 在 `ActionRunner.swift` `system(_:)` 接入 `SpotifyCommand(rawValue: name)`；在 `AppModel.swift` `ActionSummary.baseSystemNames` 注册 5 项中文展示名（同步让 `ActionPicker` 与预设预览表自动支持）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test actions && .build/AgentController --self-test ui`
   预期：全部通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T04): 实现 SpotifyControl 后台定向控制动作与非阻塞超时降级"`
 
-红转绿记录：待填写
+红转绿记录：Spotify 未运行不误启动 / 失败或超时不阻塞（2 条 Scenario） | 本地 Swift 校验 `passed=0 failed=2 FAIL [actions]` | `feat(T04)`（本地 Swift `passed=2 failed=0` 全绿）
 
 ---
 
