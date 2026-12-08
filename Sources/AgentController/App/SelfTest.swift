@@ -1323,6 +1323,33 @@ enum SelfTest {
                    "v10 豆包与自定义独立 App 配置无损升至 v11",
                    "v=\(String(describing: migratedV11?.version)) g=\(String(describing: gRule)) s=\(String(describing: sRule)) c=\(String(describing: cRule))")
         }
+
+        // T01: 16 项官方品牌 PNG 资源定位与 PNG 魔数校验
+        do {
+            let expectedLogos = [
+                "claude_code.png", "claude_desktop.png", "codex_cli.png", "chatgpt_app.png",
+                "agy.png", "agy_cli.png", "pi_agent.png",
+                "spotify.png", "yt_music.png", "qq_music.png", "netease_music.png",
+                "chrome.png", "feishu.png",
+                "chatterfly.png", "doubao.png", "bageshuo.png",
+            ]
+            let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
+            var missing: [String] = []
+            var invalidPNG: [String] = []
+            for fileName in expectedLogos {
+                guard let url = RemoteAssetBundle.brandLogoURL(fileName: fileName),
+                      let data = try? Data(contentsOf: url) else {
+                    missing.append(fileName)
+                    continue
+                }
+                if data.count < 8 || Array(data.prefix(4)) != pngMagic {
+                    invalidPNG.append(fileName)
+                }
+            }
+            expect(missing.isEmpty && invalidPNG.isEmpty,
+                   "打包校验拦截缺失或非 PNG 的品牌图标与旁车污染（16 项品牌 PNG 资源定位）",
+                   "missing=\(missing) invalid=\(invalidPNG)")
+        }
     }
 
     private static func runMapping(_ ctx: TestContext) {
