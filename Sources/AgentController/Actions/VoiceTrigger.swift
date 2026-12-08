@@ -2,53 +2,118 @@ import Foundation
 import Carbon
 import CoreGraphics
 
-/// 通用语音触发器：把"遥控器语音键按下/松开"翻译成目标语音工具的热键动作。
-/// 覆盖常见语音转文字工具的三种触发模式：
-///   hold   按住说话（按下=keyDown，松开=keyUp）——Typeless/superwhisper 类
-///   tap    单击开、再击关——豆包"按一下开始长录音"设置
-///   double 双击开、单击关——豆包默认设置
-/// 可选先切输入法（豆包是 IME 需要切；独立 app 传 nil）。
-/// 需要「辅助功能」权限（合成 CGEvent）。
-struct VoiceTriggerConfig: Equatable {
-    enum Mode: String { case hold, tap, double }
+/// 通用语音触发器：把「遥控器语音键按下/松开」翻译成任意目标语音工具的热键动作。
+/// 覆盖常见语音工具的三种触发模式：
+///   hold   按住说话（按下=keyDown，松开=keyUp）
+///   tap    单击开、再击关
+///   double 双击开、单击关（如 macOS 系统听写双击修饰键）
+/// 支持单修饰键（区分左右设备位）、功能键（F1–F20）及修饰键+主键组合，
+/// 并支持按工具动态防短按阈值与全局热键免切 TIS 输入法。
+struct VoiceTriggerConfig: Equatable, Sendable {
+    enum Mode: String, Sendable { case hold, tap, double }
 
+    var toolID: VoiceToolID = .custom
     var keyName: String = "right_option"
+    var modifiers: [String] = []
     var mode: Mode = .hold
-    var imeBundlePrefix: String? = "com.bytedance.inputmethod"
+    var imeBundlePrefix: String? = nil
+    var minHoldMs: UInt64 = 300
+    /// true 表示目标工具支持全局监听或为独立常驻 App，无需切换 macOS 键盘输入源。
+    var skipIMESwitch: Bool = false
 
-    /// 键名 → (keycode, 修饰 flag, IOKit 左右设备位)。普通键两项为 nil。
-    static let keyTable: [String: (CGKeyCode, CGEventFlags?, UInt64?)] = [
-        "left_option":  (58, .maskAlternate, 0x20),
-        "right_option": (61, .maskAlternate, 0x40),
-        "left_cmd":     (55, .maskCommand,   0x08),
-        "right_cmd":    (54, .maskCommand,   0x10),
-        "left_shift":   (56, .maskShift,     0x02),
-        "right_shift":  (60, .maskShift,     0x04),
-        "left_ctrl":    (59, .maskControl,   0x01),
-        "right_ctrl":   (62, .maskControl,   0x2000),
-        "fn":           (63, .maskSecondaryFn, nil),
-        "f5":           (96, nil, nil),
-        "f13":          (105, nil, nil),
-    ]
+    var shortcut: VoiceShortcut {
+        VoiceShortcut(keyName: keyName, modifiers: modifiers)
+    }
+
+    /// 兼容旧调用方的键名表视图：统一来源于 VoiceShortcut.keySpecs。
+    static var keyTable: [String: (CGKeyCode, CGEventFlags?, UInt64?)] {
+        VoiceShortcut.keySpecs.mapValues { ($0.keyCode, $0.modifierFlag, $0.deviceBit) }
+    }
+}
+
+/// 纯值类型事件合成规划（供 VoiceTrigger.post 执行及离线 --self-test 断言）。
+struct SyntheticKeyEventSpec: Equatable, Sendable {
+    let keyCode: CGKeyCode
+    let isFlagsChanged: Bool
+    let keyDown: Bool
+    let flagsRawValue: UInt64
 }
 
 /// 按前台 App 选择语音触发规则；无覆盖项时继承全局，坏值安全回退。
 enum VoiceTriggerRouting {
-    static func resolve(_ rules: [String: VoiceTriggerRule]?, bundleID: String?) -> VoiceTriggerConfig {
+    static func resolve(_ rules: [String: VoiceTriggerRule]?,
+                        bundleID: String?,
+                        probes: [VoiceToolID: VoiceProbeResult] = [:]) -> VoiceTriggerConfig {
         let fallback = VoiceTriggerRule()
         let rule = bundleID.flatMap { rules?[$0] } ?? rules?["global"] ?? fallback
-        let key = VoiceTriggerConfig.keyTable[rule.keyName] == nil ? fallback.keyName : rule.keyName
+        let toolID = VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
+        let desc = VoiceToolRegistry.descriptor(for: toolID)
+        let normalizedKey = rule.keyName.lowercased()
+        let key = VoiceShortcut.keySpecs[normalizedKey] == nil ? desc.defaultShortcut.keyName : normalizedKey
         let mode = VoiceTriggerConfig.Mode(rawValue: rule.mode) ?? .hold
-        return VoiceTriggerConfig(keyName: key, mode: mode, imeBundlePrefix: rule.imeBundlePrefix)
+        let minHold = UInt64(max(100, desc.defaultMinHoldMs))
+        let probe = probes[toolID]
+        // Chatterfly 开启全局语音热键或独立常驻工具（叭哥说 / imeBundlePrefix==nil）免切 TIS
+        let skipIME = (rule.imeBundlePrefix == nil)
+            || (toolID == .chatterfly && probe?.globalVoiceEnabled == true)
+        return VoiceTriggerConfig(
+            toolID: toolID,
+            keyName: key,
+            modifiers: [],
+            mode: mode,
+            imeBundlePrefix: rule.imeBundlePrefix,
+            minHoldMs: minHold,
+            skipIMESwitch: skipIME
+        )
     }
 }
 
 enum VoiceTrigger {
 
-    static var config = VoiceTriggerConfig()
+    nonisolated(unsafe) static var config = VoiceTriggerConfig()
 
-    private static var savedInputSource: TISInputSource?
+    nonisolated(unsafe) private static var savedInputSource: TISInputSource?
     private static let queue = DispatchQueue(label: "com.agentcontroller.voicetrigger")
+
+    // MARK: - 纯事件合成规划（支持单修饰键、单普通键与修饰键+主键组合）
+
+    static func buildEventPlan(for config: VoiceTriggerConfig, down: Bool) -> [SyntheticKeyEventSpec] {
+        guard let mainSpec = VoiceShortcut.keySpecs[config.keyName.lowercased()] else {
+            return []
+        }
+        let mods = VoiceShortcut.canonicalModifiers(config.modifiers)
+        if mods.isEmpty, let flag = mainSpec.modifierFlag {
+            // 单修饰键必须发送 .flagsChanged：按下带修饰位与左右设备位，松开清空。
+            var flags: CGEventFlags = []
+            if down {
+                flags.insert(flag)
+                if let bit = mainSpec.deviceBit {
+                    flags.insert(CGEventFlags(rawValue: bit))
+                }
+            }
+            return [SyntheticKeyEventSpec(
+                keyCode: mainSpec.keyCode,
+                isFlagsChanged: true,
+                keyDown: down,
+                flagsRawValue: flags.rawValue
+            )]
+        }
+
+        // 普通键或组合快捷键：合并所有修饰键标志与左右设备位。
+        var comboFlags: CGEventFlags = []
+        for m in mods {
+            if let mSpec = VoiceShortcut.keySpecs[m] {
+                if let flag = mSpec.modifierFlag { comboFlags.insert(flag) }
+                if let bit = mSpec.deviceBit { comboFlags.insert(CGEventFlags(rawValue: bit)) }
+            }
+        }
+        return [SyntheticKeyEventSpec(
+            keyCode: mainSpec.keyCode,
+            isFlagsChanged: false,
+            keyDown: down,
+            flagsRawValue: comboFlags.rawValue
+        )]
+    }
 
     // MARK: - 输入法切换
 
@@ -74,11 +139,11 @@ enum VoiceTrigger {
     }
 
     private static func switchIMEIfNeeded(_ cfg: VoiceTriggerConfig) {
-        guard let prefix = cfg.imeBundlePrefix else { return }
+        guard !cfg.skipIMESwitch, let prefix = cfg.imeBundlePrefix else { return }
         let didSwitch = onMain {
             guard let target = findInputSource(bundlePrefix: prefix) else {
-                let hint = "未找到目标输入法（\(prefix)*），跳过切换、触发键照常发送。可在 config.json 的 "
-                    + "voiceProfiles.global.imeBundlePrefix 改成你的语音输入法前缀；独立语音 App 设为 null\n"
+                let hint = "未找到目标输入法（\(prefix)*），跳过切换、触发键照常发送。可在语音设置页切换工具或调整 "
+                    + "voiceProfiles.global.imeBundlePrefix；独立语音 App 设为 null\n"
                 FileHandle.standardError.write(hint.data(using: .utf8)!)
                 return false
             }
@@ -93,10 +158,10 @@ enum VoiceTrigger {
 
     /// IME 恢复任务的代际令牌：每次 begin 自增，作废前一会话在途的 4s 延迟恢复
     /// （否则旧恢复会在新会话中途切回旧输入法并清掉保存状态）。仅在 queue 上读写。
-    private static var restoreGeneration = 0
+    nonisolated(unsafe) private static var restoreGeneration = 0
 
     private static func restoreIMEIfNeeded(_ cfg: VoiceTriggerConfig) {
-        guard cfg.imeBundlePrefix != nil else { return }
+        guard !cfg.skipIMESwitch, cfg.imeBundlePrefix != nil else { return }
         let gen = restoreGeneration
         queue.asyncAfter(deadline: .now() + 4.0) { // 等识别文本完全上屏再还原，过早切走会把语音条孤儿化
             guard gen == restoreGeneration else { return } // 新会话已开始，本次恢复作废
@@ -112,25 +177,23 @@ enum VoiceTrigger {
     // MARK: - 按键合成
 
     private static func post(down: Bool, config: VoiceTriggerConfig) {
-        guard let (keycode, flag, deviceBit) = VoiceTriggerConfig.keyTable[config.keyName] else {
+        let plan = buildEventPlan(for: config, down: down)
+        guard !plan.isEmpty else {
             FileHandle.standardError.write("未知触发键名: \(config.keyName)\n".data(using: .utf8)!)
             return
         }
         let src = CGEventSource(stateID: .hidSystemState)
-        guard let ev = CGEvent(keyboardEventSource: src, virtualKey: keycode, keyDown: down) else { return }
-        if let flag {
-            // 修饰键的真实事件是 flagsChanged：按下=带修饰位，抬起=清空。
-            // 直接发 keyDown/keyUp 型事件豆包等监听方看不见。
-            ev.type = .flagsChanged
-            var flags: CGEventFlags = []
-            if down {
-                flags.insert(flag)
-                if let deviceBit { flags.insert(CGEventFlags(rawValue: deviceBit)) }
+        for step in plan {
+            guard let ev = CGEvent(keyboardEventSource: src, virtualKey: step.keyCode, keyDown: step.keyDown) else {
+                continue
             }
-            ev.flags = flags
+            if step.isFlagsChanged {
+                ev.type = .flagsChanged
+            }
+            ev.flags = CGEventFlags(rawValue: step.flagsRawValue)
+            SyntheticEventMarker.mark(ev)
+            ev.post(tap: .cghidEventTap)
         }
-        SyntheticEventMarker.mark(ev)
-        ev.post(tap: .cghidEventTap)
     }
 
     private static func tap(_ cfg: VoiceTriggerConfig) {
@@ -142,19 +205,14 @@ enum VoiceTrigger {
     // MARK: - 对外接口（异步，不阻塞 BLE queue）
 
     // hold 模式的抖动防护：
-    // 遥控器语音键存在抖动（极短的 START/STOP 对），若如实转发会变成"Option 极短点按"，
-    // 被豆包当成"单击=开始长录音"。两道防线：
     //  1) 松开去抖：收到 end 后等 250ms 再真正松键，期间来了新 begin 则合并（不重复按下）
-    //  2) 最短按住：Option 至少按住 600ms 再松，避免落入"单击"判定
-    private static var isDown = false
-    private static var downAtNs: UInt64 = 0
-    private static var releaseWork: DispatchWorkItem?
-    private static let minHoldMs: UInt64 = 1000
+    //  2) 最短按住：按目标工具 cfg.minHoldMs（如豆包 1000ms / Chatterfly 300ms / 叭哥说 250ms）补齐
+    nonisolated(unsafe) private static var isDown = false
+    nonisolated(unsafe) private static var downAtNs: UInt64 = 0
+    nonisolated(unsafe) private static var releaseWork: DispatchWorkItem?
     private static let releaseDebounceMs = 250
     /// 本次会话锁存的配置：keyDown 用哪份配置发出，keyUp 就必须用同一份对称释放。
-    /// 快速重启语音时若切换了 App/触发键/模式，绝不能用新配置给旧键发 keyUp
-    ///（否则旧 Option/Cmd 永久粘住）。仅在 queue 上读写。
-    private static var sessionConfig: VoiceTriggerConfig?
+    nonisolated(unsafe) private static var sessionConfig: VoiceTriggerConfig?
 
     /// 遥控器语音键按下
     static func begin(config newConfig: VoiceTriggerConfig? = nil) {
@@ -198,7 +256,7 @@ enum VoiceTrigger {
             case .hold:
                 guard isDown else { return }
                 let heldMs = (DispatchTime.now().uptimeNanoseconds - downAtNs) / 1_000_000
-                let extraForMinHold = heldMs >= minHoldMs ? 0 : Int(minHoldMs - heldMs)
+                let extraForMinHold = heldMs >= cfg.minHoldMs ? 0 : Int(cfg.minHoldMs - heldMs)
                 let wait = max(extraForMinHold, releaseDebounceMs)
                 let work = DispatchWorkItem {
                     post(down: false, config: cfg)
@@ -221,8 +279,6 @@ enum VoiceTrigger {
     static func shutdown() {
         let inputSourceToRestore: TISInputSource?
         if Thread.isMainThread {
-            // VoiceTrigger 队列里可能已有 begin 正在 main.sync 做 TIS 操作；主线程若
-            // 直接 queue.sync 会互等。排入异步屏障并短暂泵主 RunLoop，直到清理完成。
             let done = DispatchSemaphore(value: 0)
             var result: TISInputSource?
             queue.async {
@@ -237,7 +293,6 @@ enum VoiceTrigger {
             inputSourceToRestore = queue.sync { shutdownLocked() }
         }
 
-        // 不可放在 queue 的同步区内：非主线程调用时 onMain 会形成互等。
         if let inputSourceToRestore {
             _ = onMain { TISSelectInputSource(inputSourceToRestore) }
         }
@@ -254,11 +309,9 @@ enum VoiceTrigger {
             case .hold:
                 if isDown { post(down: false, config: cfg) }
             case .tap, .double:
-                // 两种模式的结束动作都是单击一次。
                 tap(cfg)
             }
         } else if isDown {
-            // 防御性兜底：旧状态没有锁存配置时仍用当前配置释放。
             post(down: false, config: config)
         }
         isDown = false
@@ -266,5 +319,56 @@ enum VoiceTrigger {
         let source = savedInputSource
         savedInputSource = nil
         return source
+    }
+
+    // MARK: - 自检
+
+    static func selfCheck(into ctx: TestContext) {
+        // 组合快捷键键帽格式化与事件合成
+        let combo = VoiceShortcut(keyName: "space", modifiers: ["left_option"])
+        let expectedGlyphs = [
+            KeycapGlyph(symbol: "⌥", side: "L", isMonospace: false),
+            KeycapGlyph(symbol: "Space", side: nil, isMonospace: true),
+        ]
+        let comboCfg = VoiceTriggerConfig(toolID: .custom, keyName: combo.keyName, modifiers: combo.modifiers, mode: .hold, imeBundlePrefix: nil, minHoldMs: 250, skipIMESwitch: true)
+        let downPlan = buildEventPlan(for: comboCfg, down: true)
+        let upPlan = buildEventPlan(for: comboCfg, down: false)
+        let expectedFlags = CGEventFlags.maskAlternate.rawValue | UInt64(0x20)
+        let comboOK = combo.keycaps == expectedGlyphs
+            && combo.fullDescription.contains("Option")
+            && combo.fullDescription.contains("Space")
+            && downPlan == [SyntheticKeyEventSpec(keyCode: 49, isFlagsChanged: false, keyDown: true, flagsRawValue: expectedFlags)]
+            && upPlan == [SyntheticKeyEventSpec(keyCode: 49, isFlagsChanged: false, keyDown: false, flagsRawValue: expectedFlags)]
+
+        // 单修饰键（右 Option）走 flagsChanged + 右设备位 0x40
+        let singleCfg = VoiceTriggerConfig(toolID: .chatterfly, keyName: "right_option", modifiers: [], mode: .hold, imeBundlePrefix: "com.tencent.inputmethod.chatterfly", minHoldMs: 300, skipIMESwitch: true)
+        let singleDown = buildEventPlan(for: singleCfg, down: true)
+        let singleUp = buildEventPlan(for: singleCfg, down: false)
+        let singleFlags = CGEventFlags.maskAlternate.rawValue | UInt64(0x40)
+        let singleOK = singleDown == [SyntheticKeyEventSpec(keyCode: 61, isFlagsChanged: true, keyDown: true, flagsRawValue: singleFlags)]
+            && singleUp == [SyntheticKeyEventSpec(keyCode: 61, isFlagsChanged: true, keyDown: false, flagsRawValue: 0)]
+
+        // 各工具默认防短按阈值 & Chatterfly 全局免切 TIS
+        let cfProbe = VoiceProbeResult(
+            toolID: .chatterfly, installed: true, status: .probed, badgeText: "已自动探测热键",
+            shortcut: VoiceShortcut(keyName: "right_option"), mode: "hold",
+            globalVoiceEnabled: true, sourcePath: "~/UserPreferences.plist", detailText: ""
+        )
+        let cfResolved = VoiceTriggerRouting.resolve(
+            ["global": VoiceTriggerRule(keyName: "right_option", mode: "hold", imeBundlePrefix: "com.tencent.inputmethod.chatterfly")],
+            bundleID: nil,
+            probes: [.chatterfly: cfProbe]
+        )
+        let dbResolved = VoiceTriggerRouting.resolve(
+            ["global": VoiceTriggerRule(keyName: "right_option", mode: "hold", imeBundlePrefix: "com.bytedance.inputmethod")],
+            bundleID: nil
+        )
+        let minHoldOK = cfResolved.toolID == .chatterfly && cfResolved.minHoldMs == 300 && cfResolved.skipIMESwitch == true
+            && dbResolved.toolID == .doubao && dbResolved.minHoldMs == 1000 && dbResolved.skipIMESwitch == false
+            && VoiceToolRegistry.descriptor(for: .bageshuo).defaultMinHoldMs == 250
+
+        ctx.expect(comboOK && singleOK && minHoldOK,
+                   "组合快捷键的键帽格式化与事件合成",
+                   detail: "combo=\(comboOK) single=\(singleOK) minHold=\(minHoldOK) down=\(downPlan) cf=\(cfResolved)")
     }
 }

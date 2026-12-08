@@ -210,7 +210,7 @@
   - `enum VoiceHotkeyProber`：`probe(_ tool: VoiceToolID, env:) -> VoiceProbeResult`, `probeAll(env:) -> [VoiceToolID: VoiceProbeResult]`, `recommendedDefaultTool(from:) -> VoiceToolID`
   - `VoiceTriggerConfig` 扩展：`toolID: VoiceToolID`, `modifiers: [String]`, `minHoldMs: UInt64`, `skipIMESwitch: Bool`；`VoiceTrigger.buildEventPlan(for:down:)` 纯函数供自测校验组合键与单修饰键合成规划
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`actions` 套件）新增 4 组确定性测试（使用 `FileManager.default.temporaryDirectory` 构造真实 plist/json fixture，测完即清）：
   1. 「探测本机 Chatterfly UserPreferences.plist」：写入 `ChatterflyPY/UserPreferences.plist`（`kSwitchUserId="1"`）和 `ChatterflyPY.users/00000001/UserPreferences.plist`（`YBSpeechShortcut_voice={keyNames:["RightOption"],type:0}`, `keyVoiceEnableGlobalVoice="1"`），验证返回 `.probed`、`right_option`、`globalVoiceEnabled == true`、键帽 `[KeycapGlyph(symbol:"⌥", side:"R", isMonospace:false)]`、`VoiceTriggerConfig.skipIMESwitch == true`；
@@ -218,25 +218,25 @@
   3. 「工具未安装或无配置时显式标示默认回退」：空 fixture 目录下 `probeAll(env:)` 验证豆包与叭哥说均 `installed == false`、`status == .defaultFallback`、豆包 `right_option`、叭哥说 `right_ctrl`；
   4. 「组合快捷键的键帽格式化与事件合成」：验证 `VoiceShortcut(keyName: "space", modifiers: ["left_option"])` 的键帽为 `[⌥(L), Space]`，悬浮文案含 `Option` 与 `Space`，且 `VoiceTrigger.buildEventPlan` 产出带 `.maskAlternate` + 左设备位 `0x20` + keyCode `49` 的合成事件计划；并验证按工具 `minHoldMs`（Chatterfly 300 / 豆包 1000 / 叭哥说 250）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行 `./build.sh && .build/AgentController --self-test actions`，确认目标断言明确输出 `FAIL [actions]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 实现 `Sources/AgentController/Actions/VoiceToolRegistry.swift`（4 款工具元数据、完整按键码与符号映射表、苹果硬件键帽符号生成与本地化全称描述、两步对齐说明模板）。
   2. 实现 `Sources/AgentController/Actions/VoiceHotkeyProber.swift`（Chatterfly、豆包、叭哥说、macOS 听写 164 探测解析器与安装状态检测、`recommendedDefaultTool`）。
   3. 升级 `Sources/AgentController/Actions/VoiceTrigger.swift`：支持单修饰键/功能键/组合键事件规划与 `CGEvent` 合成（全部标记 `SyntheticEventMarker`）、动态 `minHoldMs`、Chatterfly 全局语音免切 TIS。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行 `./build.sh && .build/AgentController --self-test actions && bash -n scripts/*.sh`，预期全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T04): 实现多语音工具注册表、本机热键自动探测、键帽模型与组合键触发器"`
 
-红转绿记录：[执行时填写]
+红转绿记录：Chatterfly/系统听写 164 探测 + 默认回退 + 组合键合成 | 本地 swiftc 红灯 `T04_RED_FAILED=3`（全部 `FAIL [actions]`） | 见本次 T04 提交（4 项 `ok [actions]` 且实机探测命中 Chatterfly 与听写 164，`T04_GREEN_FAILED=0`）
 
 ---
 

@@ -1982,6 +1982,10 @@ enum SelfTest {
                    && !MouseMode.isRightClickKey(.ok),
                    "MouseMode 右键同时响应 menu 与 Google youtube 键")
         }
+
+        // ===== Subproject #3 T04: 多语音工具注册表、本机热键自动探测与组合键合成 =====
+        VoiceHotkeyProber.selfCheck(into: ctx)
+        VoiceTrigger.selfCheck(into: ctx)
     }
 
     private static func runHID(_ ctx: TestContext) {
