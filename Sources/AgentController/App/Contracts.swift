@@ -264,7 +264,7 @@ struct VoiceTriggerRule: Codable, Equatable, Sendable {
 }
 
 struct MappingConfig: Codable {
-    static let currentVersion = 11  // v11 = 多语音工具解耦与 toolID 无损补齐（保留用户既有热键与前缀）
+    static let currentVersion = 12  // v12 = 7 AI Agent + 4 音乐播放器 + Chrome/飞书共 13 官方场景无损预装补齐
     struct Settings: Codable {
         var holdMs: Int = 350
         /// 双击判定窗口。默认配置存在双击绑定（如 Zoom 预设 TV 双击=摄像头），故必须 >0；

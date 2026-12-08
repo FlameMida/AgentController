@@ -285,6 +285,14 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
         cfg.voiceProfiles = rules
         cfg.version = 11
     }
+    if cfg.version < 12 {
+        // v12：无损补齐 7 AI Agent + 4 音乐播放器 + Chrome/飞书共 13 个官方场景（仅填空位，
+        // 绝不覆写用户已有自定义键位或删除旧版自定义/宿主终端 profile）。
+        for preset in Presets.officialScenes {
+            Presets.apply(preset, to: &cfg, force: false)
+        }
+        cfg.version = 12
+    }
     return cfg
 }
 

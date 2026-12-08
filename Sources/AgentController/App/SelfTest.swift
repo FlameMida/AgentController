@@ -1308,8 +1308,8 @@ enum SelfTest {
             let gRule = migratedV11?.voiceProfiles?["global"]
             let sRule = migratedV11?.voiceProfiles?["com.example.standalone"]
             let cRule = migratedV11?.voiceProfiles?["com.example.cf"]
-            expect(MappingConfig.currentVersion == 11
-                   && migratedV11?.version == 11
+            expect(MappingConfig.currentVersion >= 11
+                   && migratedV11?.version == MappingConfig.currentVersion
                    && gRule?.toolID == "doubao"
                    && gRule?.keyName == "f13"
                    && gRule?.mode == "tap"
@@ -1349,6 +1349,58 @@ enum SelfTest {
             expect(missing.isEmpty && invalidPNG.isEmpty,
                    "打包校验拦截缺失或非 PNG 的品牌图标与旁车污染（16 项品牌 PNG 资源定位）",
                    "missing=\(missing) invalid=\(invalidPNG)")
+        }
+
+        // ===== Subproject #4 T02: 13 官方场景预装与 v11 -> v12 无损迁移 =====
+        SceneCatalog.selfCheck(into: ctx)
+        do {
+            let expectedOfficialIDs = [
+                "scene:claude_code",
+                "com.anthropic.claudefordesktop",
+                "scene:codex_cli",
+                "com.openai.chat",
+                "com.google.antigravity",
+                "scene:agy_cli",
+                "scene:pi_agent",
+                "com.spotify.client",
+                "scene:yt_music",
+                "com.tencent.QQMusicMac",
+                "com.netease.163music",
+                "com.google.Chrome",
+                "com.electron.lark",
+            ]
+            var v11 = MappingConfig()
+            v11.version = 11
+            v11.profiles = [
+                "global": ["ok": KeyBinding(tap: .keyStroke(key: "return", mods: []))],
+                "com.mitchellh.ghostty": ["home": KeyBinding(layers: ["2": .focusInput])],
+                "com.electron.lark": ["ok": KeyBinding(tap: .keyStroke(key: "return", mods: []))],
+            ]
+            let migrated = migrateConfigIfNeeded(v11)
+            let missingMigrated = expectedOfficialIDs.filter { migrated.profiles[$0] == nil }
+            let ghosttyKept = migrated.profiles["com.mitchellh.ghostty"]?["home"]?.layers?["2"] == .focusInput
+            let feishuUserOKKept = migrated.profiles["com.electron.lark"]?["ok"]?.tap == .keyStroke(key: "return", mods: [])
+            let feishuLayer2Filled = migrated.profiles["com.electron.lark"]?["home"]?.layers?["2"] == .keyStroke(key: "k", mods: ["left_cmd"])
+            expect(MappingConfig.currentVersion == 12
+                   && migrated.version == 12
+                   && missingMigrated.isEmpty
+                   && ghosttyKept
+                   && feishuUserOKKept
+                   && feishuLayer2Filled,
+                   "老配置 v11 升级至 v12 补齐官方场景且保留用户自定义键位",
+                   "cur=\(MappingConfig.currentVersion) migV=\(migrated.version) missing=\(missingMigrated) ghostty=\(ghosttyKept) feishuOK=\(feishuUserOKKept)")
+
+            let defCfg = defaultConfig()
+            let missingDef = expectedOfficialIDs.filter { defCfg.profiles[$0] == nil }
+            let agentIDs = Array(expectedOfficialIDs.prefix(7))
+            let protectedBaseKeys = ["up", "down", "left", "right", "back"]
+            let baseTapViolations = agentIDs.flatMap { pid -> [String] in
+                let p = defCfg.profiles[pid] ?? [:]
+                return protectedBaseKeys.compactMap { k in p[k]?.tap != nil ? "\(pid).\(k).tap" : nil }
+            }
+            expect(missingDef.isEmpty && baseTapViolations.isEmpty,
+                   "新装默认配置预装全部 13 个官方场景且严守层 0 保护",
+                   "missingDef=\(missingDef) violations=\(baseTapViolations)")
         }
     }
 

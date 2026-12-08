@@ -156,23 +156,17 @@ enum Presets {
         ]
     )
 
-    /// ChatGPT macOS 桌面版（vibe 调研 §2：原生 App，多数键位官方可查证）。
+    /// ChatGPT macOS 桌面版（严守层 0 保护，App 专属控制动作均放层 2）。
     static let chatGPT = Preset(
         id: "ai_chatgpt_desktop",
-        displayName: "ChatGPT 桌面版",
-        note: """
-        上下选择，OK=发送，返回=Esc；控制模式内 返回=Cmd+. 停止生成、菜单=Cmd+K 搜索/历史会话。\
-        新对话 ⌘⇧O 可自行绑到控制模式内空槽。语音输入推荐用遥控器自带语音链路（ChatGPT 内置语音无公开快捷键，待实测）。
-        """,
-        bundleID: "com.openai.chat",
+        displayName: "ChatGPT App",
+        note: "控制模式内：Home=新建聊天(⌘N)、菜单=搜索历史(⌘K)、返回=停止生成(⌘.)、电源=复制最后回复(⇧⌘C)。",
+        bundleID: SceneCatalog.chatGPTAppID,
         bindings: [
-            "up": KeyBinding(tap: ks("up_arrow")),
-            "down": KeyBinding(tap: ks("down_arrow")),
-            "ok": KeyBinding(tap: ks("return")),
-            "back": KeyBinding(tap: ks("escape"),
-                               layers: ["2": ks("period", ["left_cmd"])]),   // Cmd+. 停止生成
-            "menu": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),        // Cmd+K 搜索/历史
-            "home": KeyBinding(layers: ["2": .focusInput]),
+            "home":  KeyBinding(layers: ["2": ks("n", ["left_cmd"])]),
+            "menu":  KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "back":  KeyBinding(layers: ["2": ks("period", ["left_cmd"])]),
+            "power": KeyBinding(layers: ["2": ks("c", ["left_cmd", "left_shift"])]),
         ]
     )
 
@@ -195,34 +189,168 @@ enum Presets {
     static let chrome = Preset(
         id: "browser_chrome",
         displayName: "Google Chrome",
-        note: "左右切标签，上下翻页，OK=确认，返回=浏览器后退；控制模式内 Home=地址栏、菜单=Cmd+K。",
-        bundleID: "com.google.Chrome",
+        note: "控制模式内：左右=切换标签页、Home=聚焦地址栏(⌘L)、菜单=搜索标签页(⌘K)。",
+        bundleID: SceneCatalog.chromeID,
         bindings: [
-            "left": KeyBinding(tap: .tabJump(dir: -1, index: nil)),
-            "right": KeyBinding(tap: .tabJump(dir: 1, index: nil)),
+            "left": KeyBinding(tap: .tabJump(dir: -1, index: nil),
+                               layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right": KeyBinding(tap: .tabJump(dir: 1, index: nil),
+                                layers: ["2": .tabJump(dir: 1, index: nil)]),
             "up": KeyBinding(tap: ks("page_up")),
             "down": KeyBinding(tap: ks("page_down")),
             "ok": KeyBinding(tap: ks("return")),
             "back": KeyBinding(tap: ks("left_bracket", ["left_cmd"])),
             "home": KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
-            // 控制模式内菜单 = Cmd+K（claude.ai / chatgpt.com 网页版搜索/历史，vibe 调研 §5.2）
             "menu": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
         ]
     )
 
     static let claudeDesktop = Preset(
         id: "ai_claude_desktop",
-        displayName: "Claude 桌面版",
-        note: "上下选择，左右切标签，OK=确认，返回=Esc；控制模式内 Home 聚焦输入框。",
-        bundleID: "com.anthropic.claudefordesktop",
+        displayName: "Claude Desktop",
+        note: "OK=发送消息(Return)；控制模式内 Home=新建对话(⌘N)、菜单=快捷搜索(⌘K)、返回=停止生成(Esc)。",
+        bundleID: SceneCatalog.claudeDesktopID,
         bindings: [
-            "left": KeyBinding(tap: .tabJump(dir: -1, index: nil)),
-            "right": KeyBinding(tap: .tabJump(dir: 1, index: nil)),
-            "up": KeyBinding(tap: ks("up_arrow")),
-            "down": KeyBinding(tap: ks("down_arrow")),
-            "ok": KeyBinding(tap: ks("return")),
-            "back": KeyBinding(tap: ks("escape")),
-            "home": KeyBinding(layers: ["2": .focusInput]),
+            "ok":   KeyBinding(tap: ks("return")),
+            "home": KeyBinding(layers: ["2": ks("n", ["left_cmd"])]),
+            "menu": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "back": KeyBinding(layers: ["2": ks("escape")]),
+        ]
+    )
+
+    // MARK: - 3b) 7 款主流 AI Agent 复合 / 桌面场景预设（严守层 0 保护）
+
+    static let claudeCode = Preset(
+        id: "scene_claude_code",
+        displayName: "Claude Code",
+        note: "命中终端前台 claude 子进程或 Hooks 联动；返回长按=清空输入行(⌃U)，控制模式内 OK=批准(Return)、返回=拒绝/打断(Esc)、菜单=权限模式(⇧Tab)、Home=展开推理(⌃O)。",
+        bundleID: SceneCatalog.claudeCodeID,
+        bindings: [
+            "ok":   KeyBinding(layers: ["2": ks("return")]),
+            "back": KeyBinding(hold: ks("u", ["left_ctrl"]),
+                               layers: ["2": ks("escape")]),
+            "menu": KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
+            "home": KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
+            "up":   KeyBinding(layers: ["2": ks("up_arrow")]),
+            "down": KeyBinding(layers: ["2": ks("down_arrow")]),
+        ]
+    )
+
+    static let codexCLI = Preset(
+        id: "scene_codex_cli",
+        displayName: "Codex CLI",
+        note: "命中终端前台 codex 子进程；控制模式内 OK=批准补丁(y)、返回=拒绝执行(n)、菜单=本会话始终批准(a)、Home=中断回合(⌃C)。",
+        bundleID: SceneCatalog.codexCLIID,
+        bindings: [
+            "ok":   KeyBinding(layers: ["2": ks("y")]),
+            "back": KeyBinding(layers: ["2": ks("n")]),
+            "menu": KeyBinding(layers: ["2": ks("a")]),
+            "home": KeyBinding(layers: ["2": ks("c", ["left_ctrl"])]),
+        ]
+    )
+
+    static let antigravity = Preset(
+        id: "scene_antigravity",
+        displayName: "Antigravity",
+        note: "适配 Antigravity 桌面 IDE；控制模式内 OK=接受建议(Tab)、菜单=行内指令(⌘I)、Home=命令面板(⇧⌘P)、返回=取消补全(Esc)。",
+        bundleID: SceneCatalog.antigravityID,
+        bindings: [
+            "ok":   KeyBinding(layers: ["2": ks("tab")]),
+            "menu": KeyBinding(layers: ["2": ks("i", ["left_cmd"])]),
+            "home": KeyBinding(layers: ["2": ks("p", ["left_cmd", "left_shift"])]),
+            "back": KeyBinding(layers: ["2": ks("escape")]),
+        ]
+    )
+
+    static let antigravityCLI = Preset(
+        id: "scene_antigravity_cli",
+        displayName: "Antigravity CLI",
+        note: "命中终端前台 agy 子进程；控制模式内 OK=批准工具(y)、返回=拒绝(n)、菜单=切换模式(⇧Tab)、Home=Artifact 面板(⌃R)、音量±=切子代理/标签。",
+        bundleID: SceneCatalog.antigravityCLIID,
+        bindings: [
+            "ok":      KeyBinding(layers: ["2": ks("y")]),
+            "back":    KeyBinding(layers: ["2": ks("n")]),
+            "menu":    KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("r", ["left_ctrl"])]),
+            "volUp":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
+            "volDown": KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+        ]
+    )
+
+    static let piAgent = Preset(
+        id: "scene_pi_agent",
+        displayName: "Pi Coding Agent",
+        note: "命中终端前台 pi 子进程；控制模式内 OK=追加追问(⌥Return)、菜单=思考深度(⇧Tab)、Home=展开输出(⌃O)、音量+=切换模型(⌃L)、返回=中断回合(Esc)。",
+        bundleID: SceneCatalog.piAgentID,
+        bindings: [
+            "ok":    KeyBinding(layers: ["2": ks("return", ["left_option"])]),
+            "menu":  KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
+            "home":  KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
+            "volUp": KeyBinding(layers: ["2": ks("l", ["left_ctrl"])]),
+            "back":  KeyBinding(layers: ["2": ks("escape")]),
+        ]
+    )
+
+    // MARK: - 3c) 4 款音乐播放器官方场景预设
+
+    static let spotify = Preset(
+        id: "music_spotify",
+        displayName: "Spotify",
+        note: "前台 OK=播放/暂停(Space)；控制模式内采用 Spotify 后台定向动作（播停/上下一首/独立调音），菜单=喜欢当前曲目(⌥⇧B)。",
+        bundleID: SceneCatalog.spotifyID,
+        bindings: [
+            "ok":    KeyBinding(tap: ks("space"),
+                                layers: ["2": .system("spotify_play_pause")]),
+            "left":  KeyBinding(layers: ["2": .system("spotify_prev")]),
+            "right": KeyBinding(layers: ["2": .system("spotify_next")]),
+            "up":    KeyBinding(layers: ["2": .system("spotify_volume_up")]),
+            "down":  KeyBinding(layers: ["2": .system("spotify_volume_down")]),
+            "menu":  KeyBinding(layers: ["2": ks("b", ["left_option", "left_shift"])]),
+        ]
+    )
+
+    static let youtubeMusic = Preset(
+        id: "music_yt_music",
+        displayName: "YouTube Music",
+        note: "匹配 YouTube Music 独立壳或浏览器标签；OK=播放/暂停(Space)，控制模式内左右=上一首(⇧P)/下一首(⇧N)、上下=喜欢(+)/不喜欢(_)。",
+        bundleID: SceneCatalog.youtubeMusicID,
+        bindings: [
+            "ok":    KeyBinding(tap: ks("space"),
+                                layers: ["2": .system("play_pause")]),
+            "left":  KeyBinding(layers: ["2": ks("p", ["left_shift"])]),
+            "right": KeyBinding(layers: ["2": ks("n", ["left_shift"])]),
+            "up":    KeyBinding(layers: ["2": ks("equal", ["left_shift"])]),
+            "down":  KeyBinding(layers: ["2": ks("minus", ["left_shift"])]),
+        ]
+    )
+
+    static let qqMusic = Preset(
+        id: "music_qq_music",
+        displayName: "QQ音乐",
+        note: "前台 OK=播放/暂停(Space)；控制模式内播停/切歌走系统媒体键，菜单=桌面歌词(⌃⌥L)、Home=喜欢歌曲(⌘L)。",
+        bundleID: SceneCatalog.qqMusicID,
+        bindings: [
+            "ok":    KeyBinding(tap: ks("space"),
+                                layers: ["2": .system("play_pause")]),
+            "left":  KeyBinding(layers: ["2": .system("prev")]),
+            "right": KeyBinding(layers: ["2": .system("next")]),
+            "menu":  KeyBinding(layers: ["2": ks("l", ["left_ctrl", "left_option"])]),
+            "home":  KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+        ]
+    )
+
+    static let neteaseMusic = Preset(
+        id: "music_netease_music",
+        displayName: "网易云音乐",
+        note: "前台 OK=播放/暂停(Space)；控制模式内播停/切歌走系统媒体键，菜单=桌面歌词(⌘⌥R)、Home=红心收藏(⌘L)。",
+        bundleID: SceneCatalog.neteaseMusicID,
+        bindings: [
+            "ok":    KeyBinding(tap: ks("space"),
+                                layers: ["2": .system("play_pause")]),
+            "left":  KeyBinding(layers: ["2": .system("prev")]),
+            "right": KeyBinding(layers: ["2": .system("next")]),
+            "menu":  KeyBinding(layers: ["2": ks("r", ["left_cmd", "left_option"])]),
+            "home":  KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
         ]
     )
 
@@ -280,7 +408,20 @@ enum Presets {
         .action(ks("return")),
     ])
 
-    static let workPresets: [Preset] = [ghosttyAI, codexDesktop, chatGPT, chrome, safari, claudeDesktop, weChat]
+    static let agentPresets: [Preset] = [
+        claudeCode, claudeDesktop, codexCLI, chatGPT, antigravity, antigravityCLI, piAgent,
+    ]
+    static let musicPresets: [Preset] = [
+        spotify, youtubeMusic, qqMusic, neteaseMusic,
+    ]
+    /// 13 个 V1 官方内置场景（与 SceneCatalog.all 一一对应，新装与 v11 -> v12 迁移自动无损补齐）。
+    static let officialScenes: [Preset] = agentPresets + musicPresets + [chrome, feishu]
+
+    static let workPresets: [Preset] = [
+        claudeCode, claudeDesktop, codexCLI, chatGPT, antigravity, antigravityCLI, piAgent,
+        spotify, youtubeMusic, qqMusic, neteaseMusic,
+        ghosttyAI, codexDesktop, chrome, safari, weChat,
+    ]
 
     // MARK: - 4) 媒体 + 演示 per-app 预设
     //

@@ -108,33 +108,33 @@
   - `Presets.officialScenes: [Preset]`（13 项）
   - `MappingConfig.currentVersion == 12`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`config` 套件）新增测试「老配置 v11 升级至 v12 补齐官方场景且保留用户自定义键位」与「新装默认配置预装全部 13 个官方场景且严守层 0 保护」：
   1. 构造 `v11` 配置（含自定义 `com.mitchellh.ghostty`、`ok.tap = .keyStroke(key: "return", mods: [])` 的 `com.electron.lark`，不含 `scene:claude_code` 与 `com.spotify.client`），调用 `migrateConfigIfNeeded`；断言 `version == 12`、全部 13 个官方场景存在、`com.mitchellh.ghostty` 保留、`com.electron.lark` 的自定义 `ok.tap` 未被覆写。
   2. 验证 `defaultConfig()` 包含全部 13 个官方场景且无 Emoji；验证 7 款 AI Agent 预设不改写层 0 方向键与 `back.tap`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test config`
   预期：`FAIL [config]`，版本仍为 `11` 且缺失 `scene:claude_code` / `com.spotify.client` 等新场景。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 创建 `Sources/AgentController/Mapping/SceneCatalog.swift`，精确定义全部 13 个官方场景描述符（7 Agent: `scene:claude_code`, `com.anthropic.claudefordesktop`, `scene:codex_cli`, `com.openai.chat`, `com.google.antigravity` [含别名 `com.google.antigravity-ide`], `scene:agy_cli`, `scene:pi_agent`; 4 Music: `com.spotify.client`, `scene:yt_music`, `com.tencent.QQMusicMac`, `com.netease.163music`; 2 Work: `com.google.Chrome`, `com.electron.lark`）。
   2. 在 `Presets.swift` 新增/更新这 13 个官方场景预设，其中 Spotify 绑定层 2 定向/控制动作、YouTube Music / QQ音乐 / 网易云音乐绑定前台专属控制动作，全部保留旧有预设兼容；在 `Presets.all` 中去重纳入全部官方场景。
   3. 升级 `Contracts.swift` `MappingConfig.currentVersion = 12`；在 `AppServices.swift` `migrateConfigIfNeeded` 新增 `if cfg.version < 12` 分支按 `force = false` 补齐 `Presets.officialScenes`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test config && .build/AgentController --self-test mapping`
   预期：全部通过，且零 Emoji。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T02): 新增 SceneCatalog 13 官方场景预设与 v11 到 v12 无损迁移"`
 
-红转绿记录：待填写
+红转绿记录：老配置 v11 升级至 v12 补齐官方场景且保留用户自定义键位 | 本地 Swift 校验 `cur=11 migV=11 missingCount=12 FAIL [config]` | `feat(T02)`（本地 Swift 254 断言全绿）
 
 ---
 
@@ -334,7 +334,7 @@
 ## 执行记录
 
 - **工作区与分支**：`.worktrees/plan/2026-12-08-03-agent-music-scenes` · 分支 `plan/2026-12-08-03-agent-music-scenes`（基线 `1a4c004`）
-- **偏差记录**：无
+- **偏差记录**：T02 升级 `MappingConfig.currentVersion = 12` 时同步将 `SelfTest.swift` 原 v10→v11 断言中的 `== 11` 对齐为前向兼容写法 `>= 11 && migratedV11?.version == MappingConfig.currentVersion`（与 v9/v10 测试一致）。
 - **任务外发现**：无
 - **Requirement 对账**：待收尾填写
 - **交付方式**：待询问门确认
