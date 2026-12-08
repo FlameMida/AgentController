@@ -3889,5 +3889,56 @@ enum SelfTest {
                    "终端运行 Claude Code 进入层 2 时 HUD 与提示条展示 Claude Code 专属映射",
                    "hud=\(hudTexts) hints=\(hintTexts) snaps=\(snapNames) names=(\(profileDisplayName(SceneCatalog.claudeCodeID)),\(profileDisplayName(SceneCatalog.antigravityCLIID)),\(profileDisplayName(SceneCatalog.youtubeMusicID)))")
         }
+
+        // ===== Subproject #5 T02: AppModel 按 profile 解耦读写、自动跟随范围、预设重置与 Dock 防孤儿锁 =====
+        do {
+            let tmpDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-s5-t02-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+            let cfgURL = tmpDir.appendingPathComponent("config.json")
+            let d = UserDefaults.standard
+            let savedHideDock = d.object(forKey: Prefs.hideDockIcon)
+            let savedStatusItem = d.object(forKey: Prefs.showStatusItem)
+            defer {
+                if let savedHideDock { d.set(savedHideDock, forKey: Prefs.hideDockIcon) } else { d.removeObject(forKey: Prefs.hideDockIcon) }
+                if let savedStatusItem { d.set(savedStatusItem, forKey: Prefs.showStatusItem) } else { d.removeObject(forKey: Prefs.showStatusItem) }
+            }
+            d.removeObject(forKey: Prefs.hideDockIcon)
+            d.removeObject(forKey: Prefs.showStatusItem)
+
+            let ok = MainActor.assumeIsolated { () -> Bool in
+                let am = AppModel(configURL: cfgURL, services: nil)
+                let defaultHideDockOK = am.hideDockIcon && am.showStatusItem
+                am.showStatusItem = false
+                let orphanLockOK = am.showStatusItem == true
+
+                am.noteActiveScene(ResolvedScene(profileID: SceneCatalog.claudeCodeID,
+                                                 matchedSceneID: SceneCatalog.claudeCodeID,
+                                                 displayName: "Claude Code",
+                                                 bundleID: "com.mitchellh.ghostty"))
+                let followOK = am.mappingViewScope == .activeScene
+                    && am.displayedProfileID == SceneCatalog.claudeCodeID
+                    && am.currentProfile == SceneCatalog.claudeCodeID
+
+                am.selectedKey = .ok
+                am.updateBinding(for: .right, in: SceneCatalog.spotifyID) {
+                    $0.layers = ($0.layers ?? [:]).merging(["2": .system("spotify_next")]) { _, new in new }
+                }
+                let isolatedEditOK = am.binding(for: .right, in: SceneCatalog.spotifyID).layers?["2"] == .system("spotify_next")
+                    && am.mappingViewScope == .activeScene
+                    && am.selectedKey == .ok
+                    && am.activeSceneID == SceneCatalog.claudeCodeID
+
+                let resetBuiltIn = am.resetProfileToPreset(SceneCatalog.spotifyID)
+                let resetCustom = am.resetProfileToPreset("com.example.custom")
+                let presetOK = resetBuiltIn && !resetCustom && am.config.profiles["com.example.custom"] == nil
+
+                am.mappingViewScope = .global
+                let globalScopeOK = am.displayedProfileID == "global" && am.currentProfile == "global"
+                return defaultHideDockOK && orphanLockOK && followOK && isolatedEditOK && presetOK && globalScopeOK
+            }
+            expect(ok, "按 profile 解耦读写与重置预设不污染当前视图范围，且隐藏 Dock 锁死菜单栏")
+        }
     }
 }

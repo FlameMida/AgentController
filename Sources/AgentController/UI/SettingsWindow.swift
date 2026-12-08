@@ -16,7 +16,7 @@ final class SettingsNav: ObservableObject {
     @Published var showHealthCheck = false
     @Published var showReauth = false
     @Published var onboardingStep = 0
-    /// 原型 .win.narrow（窗宽不足标准 1120）：侧栏 176、问题行 11 号字且不显示前置图标
+    /// 窗宽低于 960px 断点时为 true：侧栏收窄至 184、映射页切独立窄窗全键矩阵。
     @Published var narrowWindow = false
     /// 展开组状态放在导航层：切换按键 / 页面时保持，检查器高度不因重建而跳变
     @Published var mappingLayerExpanded = false
@@ -28,24 +28,25 @@ final class SettingsNav: ObservableObject {
     @Published var showFullscreen3D = false
     /// 场景配置页分类筛选状态（跨视图切换保持，并支持 SnapshotRunner 确定性截屏）
     @Published var profileFilter: ProfileFilterTab = .all
+    /// 场景配置页非生效场景独立编辑弹窗目标 profileID（nil=关闭，支持快照确定性打开）
+    @Published var editingProfileModalID: String? = nil
 }
 
-/// 设置窗尺寸常量（定稿原型：窗 1120×700；侧栏 216 / 窄窗 176，玻璃开启时另加左右各 8 的外边距）。
+/// 设置窗尺寸常量（DESIGN.md V1 + 定稿 v16：宽窗 1160×744 / 窄窗 800×816；侧栏宽 224 / 窄 184，玻璃态加左右各 8 边距）。
 enum SettingsWindowLayout {
-    static let defaultSize = CGSize(width: 1120, height: 700)
-    static let minSize = CGSize(width: 760, height: 560)
-    /// 原型 .side 宽 216，.win.narrow .side 176
-    static let sidebarWidth: CGFloat = 216
-    static let narrowSidebarWidth: CGFloat = 176
+    static let defaultSize = CGSize(width: 1160, height: 744)
+    static let narrowTargetSize = CGSize(width: 800, height: 816)
+    static let minSize = CGSize(width: 780, height: 620)
+    static let sidebarWidth: CGFloat = 224
+    static let narrowSidebarWidth: CGFloat = 184
     /// 浮动玻璃卡片外边距（原型 glass-on .side margin 0 8px 8px）
     static let sidebarGlassMargin: CGFloat = 8
-    /// 侧栏分栏厚度（含浮动玻璃外边距）：标准 232、窄窗 192
+    /// 侧栏分栏厚度（含浮动玻璃外边距）：标准 240、窄窗 200
     static let sidebarThickness: CGFloat = sidebarWidth + sidebarGlassMargin * 2
     static let narrowSidebarThickness: CGFloat = narrowSidebarWidth + sidebarGlassMargin * 2
     static let sidebarMinThickness: CGFloat = narrowSidebarThickness
 
-    /// 窄态断点：原型宽版窗 1120、窄版窗 780/860；窗宽低于 960 才切窄版，
-    /// 默认窗（含小屏按可见区收缩后的 1024 等）始终是宽版布局。
+    /// 窄态断点：DESIGN.md narrow-breakpoint = 960；低于 960 切换独立窄窗布局。
     static let narrowBreakpoint: CGFloat = 960
     static func isNarrow(windowWidth: CGFloat) -> Bool { windowWidth < narrowBreakpoint }
 
@@ -74,15 +75,16 @@ enum SettingsWindowLayout {
                    && title(sidebarHidden: true, page: .mapping) == "按键映射",
                    "SettingsWindowLayout 标题随侧栏收起切换")
         ctx.expect(sidebarMinThickness <= sidebarThickness && sidebarThickness <= sidebarMaxThickness
-                   && sidebarThickness + detailMinThickness <= minSize.width + 20,
+                   && narrowSidebarThickness + detailMinThickness <= minSize.width,
                    "SettingsWindowLayout 分栏宽度约束")
-        ctx.expect(sidebarThicknessFor(windowWidth: 1120, glass: true) == 232
-                   && sidebarThicknessFor(windowWidth: 780, glass: true) == 192
-                   && sidebarThicknessFor(windowWidth: 780, glass: false) == 176,
+        ctx.expect(sidebarThicknessFor(windowWidth: 1160, glass: true) == 240
+                   && sidebarThicknessFor(windowWidth: 800, glass: true) == 200
+                   && sidebarThicknessFor(windowWidth: 800, glass: false) == 184,
                    "SettingsWindowLayout 宽窄侧栏与玻璃边距")
-        ctx.expect(!isNarrow(windowWidth: 1120) && !isNarrow(windowWidth: 1024)
-                   && !isNarrow(windowWidth: 960) && isNarrow(windowWidth: 959) && isNarrow(windowWidth: 780)
-                   && defaultSize == CGSize(width: 1120, height: 700),
+        ctx.expect(!isNarrow(windowWidth: 1160) && !isNarrow(windowWidth: 1024)
+                   && !isNarrow(windowWidth: 960) && isNarrow(windowWidth: 959) && isNarrow(windowWidth: 800)
+                   && defaultSize == CGSize(width: 1160, height: 744)
+                   && narrowTargetSize == CGSize(width: 800, height: 816),
                    "SettingsWindowLayout 窄窗断点与默认尺寸")
     }
 }
@@ -184,7 +186,7 @@ final class SettingsSplitViewController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        // 跨过 1120 断点时切换侧栏 216 / 176（不跨断点时保留用户拖拽的宽度）
+        // 跨过 960px 断点时切换侧栏 224 / 184（不跨断点时保留用户拖拽的宽度）
         let narrow = SettingsWindowLayout.isNarrow(windowWidth: view.bounds.width)
         if narrow != appliedNarrow, didApplyInitialWidth {
             DispatchQueue.main.async { [weak self] in self?.applySidebarWidth(force: false) }
@@ -449,29 +451,71 @@ struct SettingsSidebar: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var nav: SettingsNav
     @EnvironmentObject var permissions: PermissionStatus
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            SidebarHeader()
+            SidebarHeader(narrow: nav.narrowWindow)
                 .padding(.top, 4)
-                .padding(.horizontal, 6)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 2)
+                .padding(.bottom, 10)
             SidebarIssueRow(narrow: nav.narrowWindow)
                 .padding(.horizontal, 4)
-                .padding(.bottom, 8)
+                .padding(.bottom, 6)
             ForEach(SidebarItem.allCases) { item in
                 SidebarNavRow(item: item, selected: nav.page == item) {
                     nav.page = item
                 }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
+            sidebarActiveSceneFooter
         }
         .padding(.top, SidebarMetrics.topInset)
         .padding(.horizontal, 10)
-        .padding(.bottom, 14)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .modifier(SidebarGlassCard())
         .settingsStatusEnvironment(model: model, nav: nav, permissions: permissions)
+    }
+
+    /// 侧栏底栏（DESIGN.md Sidebar Footer）：当前实时生效场景官方品牌 Logo + 名称 + 实时连接点。
+    private var sidebarActiveSceneFooter: some View {
+        let dotColor: Color = {
+            if model.degraded { return Palette.error(colorScheme) }
+            if model.connected && !model.remoteSuspended { return Palette.success(colorScheme) }
+            return Color.secondary.opacity(0.45)
+        }()
+        let statusHelp: String = {
+            if model.degraded { return "按键通道异常" }
+            if model.remoteSuspended { return "已暂停" }
+            return model.connected ? "运行中" : "离线"
+        }()
+        return VStack(spacing: 8) {
+            Divider().opacity(0.6)
+            HStack(spacing: 7) {
+                SceneBrandLogoView(profileID: model.activeSceneID, size: 18)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.activeScene.displayName)
+                        .font(.system(size: nav.narrowWindow ? 11 : 11.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(model.activeSceneID == "global" ? "全局基线" : "当前生效场景")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
+                    .help(statusHelp)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("当前生效场景 \(model.activeScene.displayName)，\(statusHelp)")
     }
 }
 

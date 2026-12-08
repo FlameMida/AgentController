@@ -24,16 +24,27 @@ enum VoiceMode: String, CaseIterable {
     case remoteMic, macMic, off
 }
 
+/// 主映射页检视范围：当前实时生效场景（自动跟随前台）或全局默认基线。
+enum MappingViewScope: String, CaseIterable, Sendable {
+    case activeScene
+    case global
+}
+
 enum Prefs {
     static let voiceMode      = "com.agentcontroller.pref.voiceMode"
     static let voiceGainDb    = "com.agentcontroller.pref.voiceGainDb"
     static let showStatusItem = "com.agentcontroller.pref.showStatusItem"
     static let feedbackSound  = "com.agentcontroller.pref.feedbackSound"
-    static let seizeDevice    = "com.agentcontroller.pref.seizeDevice"
     static let exitConfirm    = "com.agentcontroller.pref.exitConfirm"
     static let showHintBar    = "com.agentcontroller.pref.showHintBar"
     static let statusItemCompact = "com.agentcontroller.pref.statusItemCompact"
     static let onboardingDone = "com.agentcontroller.pref.hasCompletedOnboarding"
+    /// 不在 Dock 栏常驻（默认开启，走 .accessory；开启时锁定菜单栏图标常驻杜绝孤儿进程）。
+    static let hideDockIcon = "com.agentcontroller.pref.hideDockIcon"
+    /// 多显示器浮层与 HUD 显示位置偏好（activeScreen / primaryScreen）。
+    static let hudDisplayMode = "com.agentcontroller.pref.hudDisplayMode"
+    /// 窗口选择器「屏幕录制」一次性提醒是否已确认关闭。
+    static let screenRecordingPromptDismissed = "com.agentcontroller.pref.screenRecordingPromptDismissed"
     /// 首次关窗「转后台不退出」说明是否已确认不再提示（N-10/25/27）
     static let closeNoticeAcknowledged = "com.agentcontroller.pref.closeNoticeAcknowledged"
     /// 上次运行结束时两项核心权限的授权快照（升级失权检测，ux-flows 旅程 7）
@@ -48,11 +59,13 @@ enum Prefs {
             voiceGainDb: 0.0,
             showStatusItem: true,
             feedbackSound: false,
-            seizeDevice: true,
             exitConfirm: true,
             showHintBar: true,
             statusItemCompact: false,
             onboardingDone: false,
+            hideDockIcon: true,
+            hudDisplayMode: HUDDisplayMode.activeScreen.rawValue,
+            screenRecordingPromptDismissed: false,
             closeNoticeAcknowledged: false,
             lastAxGranted: false,
             lastImGranted: false,
@@ -246,6 +259,22 @@ final class AppModel: ObservableObject {
     @Published var config: MappingConfig
     @Published var selectedKey: RemoteKey = .ok
     @Published var currentProfile: String = "global"
+    /// 主映射页检视范围：.activeScene 实时自动跟随前台生效场景，.global 固定检视全局基线。
+    @Published var mappingViewScope: MappingViewScope = .activeScene {
+        didSet { syncCurrentProfileWithScope() }
+    }
+
+    /// 主映射页当前正在展示的 profileID（由 mappingViewScope 与 activeSceneID 推导）。
+    var displayedProfileID: String {
+        mappingViewScope == .activeScene ? activeSceneID : "global"
+    }
+
+    private func syncCurrentProfileWithScope() {
+        let target = displayedProfileID
+        if currentProfile != target {
+            currentProfile = target
+        }
+    }
 
     // 运行时状态（服务回调镜像，主线程更新）
     @Published var connected = false
@@ -320,13 +349,49 @@ final class AppModel: ObservableObject {
     // App 级偏好（UserDefaults）
     @Published var voiceMode: VoiceMode { didSet { prefsChanged() } }
     @Published var voiceGainDb: Double { didSet { prefsChanged() } }
-    @Published var showStatusItem: Bool { didSet { prefsChanged() } }
+    @Published var showStatusItem: Bool {
+        didSet {
+            if hideDockIcon && !showStatusItem {
+                showStatusItem = true
+                return
+            }
+            prefsChanged()
+        }
+    }
     @Published var feedbackSound: Bool { didSet { prefsChanged() } }
-    @Published var seizeDevice: Bool { didSet { prefsChanged() } }
     @Published var exitConfirm: Bool { didSet { prefsChanged() } }
     @Published var showHintBar: Bool { didSet { prefsChanged() } }
     @Published var statusItemCompact: Bool { didSet { prefsChanged() } }
     @Published var hasCompletedOnboarding: Bool { didSet { prefsChanged() } }
+    @Published var hideDockIcon: Bool {
+        didSet {
+            if hideDockIcon && !showStatusItem {
+                showStatusItem = true
+            }
+            prefsChanged()
+        }
+    }
+    @Published var hudDisplayMode: HUDDisplayMode { didSet { prefsChanged() } }
+    @Published var screenRecordingPromptDismissed: Bool { didSet { prefsChanged() } }
+
+    /// Secure Input 混合安全接管与非抢焦提示开关（持久化于 MappingConfig.Settings，缺省为 true）。
+    var secureInputTakeoverEnabled: Bool {
+        get { config.settings.secureInputTakeoverEnabled ?? true }
+        set {
+            config.settings.secureInputTakeoverEnabled = newValue
+            if !newValue && secureInputActive { secureInputActive = false }
+            saveConfig()
+        }
+    }
+
+    /// AI Agent Hooks 审批联动开关（持久化于 MappingConfig.Settings，缺省为 true）。
+    var agentHooksEnabled: Bool {
+        get { config.settings.agentHooksEnabled ?? true }
+        set {
+            config.settings.agentHooksEnabled = newValue
+            saveConfig()
+        }
+    }
 
     // 依赖
     let configURL: URL
@@ -349,13 +414,17 @@ final class AppModel: ObservableObject {
         let d = UserDefaults.standard
         self.voiceMode = VoiceMode(rawValue: d.string(forKey: Prefs.voiceMode) ?? "") ?? .remoteMic
         self.voiceGainDb = VoiceBridgeApp.clampedGainDB(d.double(forKey: Prefs.voiceGainDb))
-        self.showStatusItem = d.bool(forKey: Prefs.showStatusItem)
+        let hideDock = d.object(forKey: Prefs.hideDockIcon) == nil ? true : d.bool(forKey: Prefs.hideDockIcon)
+        self.hideDockIcon = hideDock
+        let storedStatusItem = d.object(forKey: Prefs.showStatusItem) == nil ? true : d.bool(forKey: Prefs.showStatusItem)
+        self.showStatusItem = hideDock ? true : storedStatusItem
         self.feedbackSound = d.bool(forKey: Prefs.feedbackSound)
-        self.seizeDevice = d.bool(forKey: Prefs.seizeDevice)
         self.exitConfirm = d.bool(forKey: Prefs.exitConfirm)
         self.showHintBar = d.object(forKey: Prefs.showHintBar) == nil ? true : d.bool(forKey: Prefs.showHintBar)
         self.statusItemCompact = d.bool(forKey: Prefs.statusItemCompact)
         self.hasCompletedOnboarding = d.bool(forKey: Prefs.onboardingDone)
+        self.hudDisplayMode = HUDDisplayMode(rawValue: d.string(forKey: Prefs.hudDisplayMode) ?? "") ?? .activeScreen
+        self.screenRecordingPromptDismissed = d.bool(forKey: Prefs.screenRecordingPromptDismissed)
         let restoredModel: RemoteModel
         if let rawModel = d.string(forKey: Prefs.lastDetectedRemoteModel),
            let stored = RemoteModel(rawValue: rawModel),
@@ -407,11 +476,13 @@ final class AppModel: ObservableObject {
         d.set(safeGain, forKey: Prefs.voiceGainDb)
         d.set(showStatusItem, forKey: Prefs.showStatusItem)
         d.set(feedbackSound, forKey: Prefs.feedbackSound)
-        d.set(seizeDevice, forKey: Prefs.seizeDevice)
         d.set(exitConfirm, forKey: Prefs.exitConfirm)
         d.set(showHintBar, forKey: Prefs.showHintBar)
         d.set(statusItemCompact, forKey: Prefs.statusItemCompact)
         d.set(hasCompletedOnboarding, forKey: Prefs.onboardingDone)
+        d.set(hideDockIcon, forKey: Prefs.hideDockIcon)
+        d.set(hudDisplayMode.rawValue, forKey: Prefs.hudDisplayMode)
+        d.set(screenRecordingPromptDismissed, forKey: Prefs.screenRecordingPromptDismissed)
         applyVoiceMode()
     }
 
@@ -428,19 +499,29 @@ final class AppModel: ObservableObject {
 
     // MARK: 映射配置读写
 
+    /// 指定 profile 中某键的绑定（不存在返回空绑定）。
+    func binding(for key: RemoteKey, in profile: String) -> KeyBinding {
+        config.profiles[profile]?[key.rawValue] ?? KeyBinding()
+    }
+
     /// 当前 profile 中某键的绑定（不存在返回空绑定）。
     func binding(for key: RemoteKey) -> KeyBinding {
-        config.profiles[currentProfile]?[key.rawValue] ?? KeyBinding()
+        binding(for: key, in: currentProfile)
+    }
+
+    /// 修改指定 profile 中某键的绑定并立即写回 + 热加载（不污染 currentProfile / activeScene）。
+    func updateBinding(for key: RemoteKey, in profile: String, _ mutate: (inout KeyBinding) -> Void) {
+        var table = config.profiles[profile] ?? [:]
+        var b = table[key.rawValue] ?? KeyBinding()
+        mutate(&b)
+        table[key.rawValue] = b
+        config.profiles[profile] = table
+        saveConfig()
     }
 
     /// 修改当前 profile 中某键的绑定并立即写回 + 热加载。
     func updateBinding(for key: RemoteKey, _ mutate: (inout KeyBinding) -> Void) {
-        var profile = config.profiles[currentProfile] ?? [:]
-        var b = profile[key.rawValue] ?? KeyBinding()
-        mutate(&b)
-        profile[key.rawValue] = b
-        config.profiles[currentProfile] = profile
-        saveConfig()
+        updateBinding(for: key, in: currentProfile, mutate)
     }
 
     /// App 未单独配置语音快捷键时继承全局；全局缺失则使用安全默认值。
@@ -647,10 +728,41 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 指定场景某槽位「恢复继承」：移除该槽位的显式设置并落盘（不污染 currentProfile）。
+    func restoreInherited(_ key: RemoteKey, slot: MappingSlot, in profile: String) {
+        config = SlotResolver.removingOverride(config: config, profile: profile, key: key, slot: slot)
+        saveConfig()
+    }
+
     /// App 场景某槽位「恢复继承」：移除该槽位的显式设置并落盘（触发「已保存」）。
     func restoreInherited(_ key: RemoteKey, slot: MappingSlot) {
-        config = SlotResolver.removingOverride(config: config, profile: currentProfile, key: key, slot: slot)
+        restoreInherited(key, slot: slot, in: currentProfile)
+    }
+
+    /// 判断指定场景是否拥有官方/内置预设可供「重置为预设」。
+    nonisolated static func hasBuiltInPreset(for profile: String) -> Bool {
+        if profile == "global" { return true }
+        return Presets.officialScenes.contains(where: { $0.bundleID == profile })
+            || Presets.all.contains(where: { $0.bundleID == profile })
+    }
+
+    /// 将内置场景重置为其官方默认绑定并持久化；对无内置预设的自定义场景安全返回 false 且不改配置。
+    @discardableResult
+    func resetProfileToPreset(_ profile: String) -> Bool {
+        if profile == "global" {
+            let def = defaultConfig()
+            guard let globalBindings = def.profiles["global"] else { return false }
+            config.profiles["global"] = globalBindings
+            saveConfig()
+            return true
+        }
+        guard let preset = Presets.officialScenes.first(where: { $0.bundleID == profile })
+            ?? Presets.all.first(where: { $0.bundleID == profile }) else {
+            return false
+        }
+        config.profiles[profile] = preset.bindings
         saveConfig()
+        return true
     }
 
     /// 写回 config.json → 引擎热加载 → inline「已保存」提示。
@@ -739,9 +851,12 @@ final class AppModel: ObservableObject {
     func noteVoice(_ active: Bool) { voiceActive = active }
     func noteBattery(_ pct: Int) { batteryPercent = pct }
 
-    /// 权威生效场景回推（主线程）。
+    /// 权威生效场景回推（主线程）：当主映射页处于 .activeScene 模式时自动同步 currentProfile。
     func noteActiveScene(_ scene: ResolvedScene) {
         if activeScene != scene { activeScene = scene }
+        if mappingViewScope == .activeScene {
+            syncCurrentProfileWithScope()
+        }
     }
 
     /// 权威生效场景 ID（"global" / "scene:*" / 规范 Bundle ID）。

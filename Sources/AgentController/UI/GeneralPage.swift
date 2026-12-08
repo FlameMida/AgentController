@@ -53,11 +53,6 @@ struct GeneralPage: View {
                         Toggle("", isOn: $model.showHintBar).toggleStyle(.switch).controlSize(.small).tint(.green).labelsHidden()
                     }
                     RowDivider()
-                    SettingsRow(icon: "lock.shield", title: "独占按键（Seize）",
-                                subtitle: "失败时自动降级为监听 + 事件抑制") {
-                        Toggle("", isOn: $model.seizeDevice).toggleStyle(.switch).controlSize(.small).tint(.green).labelsHidden()
-                    }
-                    RowDivider()
                     SettingsRow(icon: "questionmark.circle", title: "退出确认",
                                 subtitle: "退出前提示「已恢复真实键盘」") {
                         Toggle("", isOn: $model.exitConfirm).toggleStyle(.switch).controlSize(.small).tint(.green).labelsHidden()

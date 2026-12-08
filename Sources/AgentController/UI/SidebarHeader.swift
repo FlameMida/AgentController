@@ -1,11 +1,21 @@
 import SwiftUI
 
-/// 侧栏头布局常量与电量规则（spec「侧栏头固定三行，电量固定在第 3 行」「电量图标连续填充」）。
+/// 侧栏硬件护照布局常量与电量规则（DESIGN.md Sidebar & Hardware Passport：跨断连/读电/已连接三态定高不跳变）。
 enum SidebarHeaderLayout {
-    static let rowHeights: [CGFloat] = [18, 14, 14]
-    static let rowSpacing: CGFloat = 8
-    static let headerHeight: CGFloat = 62
+    static let rowHeights: [CGFloat] = [17, 16, 15]
+    static let rowSpacing: CGFloat = 5
+    static let widePassportHeight: CGFloat = 76
+    static let narrowPassportHeight: CGFloat = 68
     static let iconSlotWidth: CGFloat = 20
+    static let autoDetectedTag = "自动识别"
+
+    static func passportHeight(narrow: Bool) -> CGFloat {
+        narrow ? narrowPassportHeight : widePassportHeight
+    }
+
+    static func thumbnailSize(narrow: Bool) -> CGSize {
+        narrow ? CGSize(width: 28, height: 50) : CGSize(width: 34, height: 58)
+    }
 
     /// 内芯填充比例：0…100 线性，无档位；未知为 nil。
     static func fillFraction(percent: Int?) -> CGFloat? {
@@ -76,7 +86,12 @@ enum SidebarHeaderLayout {
         check(batteryText(percent: 82, connected: true) == "82%", "text 82")
         check(batteryText(percent: nil, connected: true) == "正在读取电量…", "text reading")
         check(batteryText(percent: nil, connected: false) == "电量待连接", "text waiting")
-        check(headerHeight == rowHeights.reduce(0, +) + 2 * rowSpacing && headerHeight == 62, "height")
+        check(passportHeight(narrow: false) == 76 && passportHeight(narrow: true) == 68, "passport fixed heights")
+        check(thumbnailSize(narrow: false) == CGSize(width: 34, height: 58)
+              && thumbnailSize(narrow: true) == CGSize(width: 28, height: 50), "thumbnail vertical proportions")
+        let prodTexts = SidebarHeader.productionHeaderTexts(for: .rc003, batteryPercent: 86, connected: true)
+        check(prodTexts.contains("RC003-MS") && prodTexts.contains(autoDetectedTag) && prodTexts.contains("86%"),
+              "hardware passport texts include model code and auto-detected tag")
     }
 }
 
@@ -121,59 +136,74 @@ struct BatteryGlyph: View {
     }
 }
 
-/// 侧栏头：图标 + 固定三行（标题 / 设备名 / 电量），总高 62，连接过程中不跳变。
+/// 侧栏硬件自动识别护照卡：竖长真实缩略图 + 固定三行（型号名 / 型号码+自动识别 / 电量），宽 76px / 窄 68px 定高不跳变。
 struct SidebarHeader: View {
+    var narrow: Bool = false
     @EnvironmentObject var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
 
     nonisolated static func usesArtworkThumbnail(for model: RemoteModel) -> Bool {
         model.artworkDirectory != nil
     }
 
-    nonisolated static let consoleTitle = "遥控器控制台"
-
     nonisolated static func productionHeaderTexts(for model: RemoteModel,
                                                   batteryPercent: Int?,
                                                   connected: Bool) -> [String] {
-        [consoleTitle, model.displayName, SidebarHeaderLayout.batteryText(percent: batteryPercent, connected: connected)]
+        [model.displayName,
+         model.modelCode,
+         SidebarHeaderLayout.autoDetectedTag,
+         SidebarHeaderLayout.batteryText(percent: batteryPercent, connected: connected)]
     }
 
     var body: some View {
         let rows = SidebarHeaderLayout.rowHeights
+        let thumb = SidebarHeaderLayout.thumbnailSize(narrow: narrow)
         let reading = model.batteryPercent == nil && model.connected
-        HStack(spacing: Spacing.intra) {
+        let shape = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+        HStack(spacing: narrow ? 8 : 10) {
             ZStack {
                 if Self.usesArtworkThumbnail(for: model.displayRemoteModel) {
-                    RoundedRectangle(cornerRadius: Radius.badge, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                    RoundedRectangle(cornerRadius: Radius.badge, style: .continuous)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04))
                     RemoteArtwork2DView(model: model.displayRemoteModel,
                                         selected: .constant(.ok),
                                         interactive: false)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 2)
                 } else {
-                    RoundedRectangle(cornerRadius: Radius.badge)
-                        .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.04)],
+                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(white: 0.18), Color(white: 0.06)],
                                              startPoint: .top, endPoint: .bottom))
                     Image(systemName: "av.remote")
-                        .font(.title3.weight(.medium))
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.white)
                 }
             }
-            .frame(width: 36, height: 36)
+            .frame(width: thumb.width, height: thumb.height)
+
             VStack(alignment: .leading, spacing: SidebarHeaderLayout.rowSpacing) {
-                Text(Self.consoleTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(height: rows[0], alignment: .leading)
-                Text(model.displayDeviceName)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Text(narrow ? model.displayRemoteModel.shortName : model.displayDeviceName)
+                    .font(.system(size: narrow ? 12 : 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(model.displayDeviceName)
-                    .frame(height: rows[1], alignment: .leading)
+                    .frame(height: rows[0], alignment: .leading)
+
+                HStack(spacing: 4) {
+                    Text(model.displayRemoteModel.modelCode)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(SidebarHeaderLayout.autoDetectedTag)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Palette.success(colorScheme))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Palette.success(colorScheme).opacity(0.13), in: Capsule())
+                        .noWrap()
+                }
+                .frame(height: rows[1], alignment: .leading)
+
                 HStack(spacing: 4) {
                     ZStack {
                         if model.batteryPercent != nil {
@@ -187,13 +217,17 @@ struct SidebarHeader: View {
                     .frame(width: SidebarHeaderLayout.iconSlotWidth, height: rows[2])
                     Text(SidebarHeaderLayout.batteryText(percent: model.batteryPercent,
                                                          connected: model.connected))
-                        .font(.caption2)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(model.connected ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                         .noWrap()
                 }
                 .frame(height: rows[2], alignment: .leading)
             }
-            .frame(height: SidebarHeaderLayout.headerHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, narrow ? 7 : 9)
+        .frame(height: SidebarHeaderLayout.passportHeight(narrow: narrow))
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035), in: shape)
+        .overlay(shape.strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1))
     }
 }

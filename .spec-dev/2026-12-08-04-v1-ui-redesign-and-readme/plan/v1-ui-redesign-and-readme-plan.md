@@ -124,24 +124,24 @@
   - `SettingsWindowLayout`：`defaultSize == 1160×744`、`narrowTargetSize == 800×816`、`sidebarWidth == 224`、`narrowSidebarWidth == 184`、`narrowBreakpoint == 960`
   - `SidebarHeaderLayout`：`passportHeight(narrow:)`（`76` / `68`）、`thumbnailSize(narrow:)`（`34×58` / `28×50`）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SettingsWindowLayout.selfCheck`、`SidebarHeaderLayout.selfCheck` 与 `SelfTest.swift`（`ui` 套件）新增/更新断言：
   1. 「窗宽跨越 960px 断点切换宽/窄形态且窄窗全键矩阵零滚零溢出」：断言 `SettingsWindowLayout.defaultSize == CGSize(width: 1160, height: 744)`、`narrowTargetSize == CGSize(width: 800, height: 816)`、`sidebarThicknessFor(windowWidth: 1160, glass: true) == 240`（`224 + 16`）、`sidebarThicknessFor(windowWidth: 800, glass: true) == 200`（`184 + 16`）、`sidebarThicknessFor(windowWidth: 800, glass: false) == 184`、`isNarrow(windowWidth: 960) == false`、`isNarrow(windowWidth: 959) == true`。
   2. 「侧栏硬件护照在断连、读电与已连接态下保持固定高度并随生效场景刷新底栏」：断言 `SidebarHeaderLayout.passportHeight(narrow: false) == 76`、`passportHeight(narrow: true) == 68`，`productionHeaderTexts` 含 `modelCode` 与 `"自动识别"` 且无任何电池化学文案或 Emoji。
   3. 「按 profile 解耦读写与重置预设不污染当前视图范围」：断言 `updateBinding(for: .right, in: SceneCatalog.spotifyID)` 与 `resetProfileToPreset(SceneCatalog.spotifyID)` 返回 `true` 且不改写 `mappingViewScope` / `selectedKey`，`resetProfileToPreset("com.example.custom")` 返回 `false`；断言 `hideDockIcon` 默认 `true` 且开启时 `showStatusItem` 强制保持 `true`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检核对新增测试失败目标（当前 `defaultSize == 1120×700`、`sidebarWidth == 216`、无 `MappingViewScope` / `resetProfileToPreset`）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 扩展 `AppModel.swift`：更新 `Prefs`（新增 `hideDockIcon = true`、`hudDisplayMode = "activeScreen"`、`screenRecordingPromptDismissed = false`，删除 `seizeDevice`）；新增 `MappingViewScope`、`displayedProfileID`（与 `currentProfile` 同步且在 `.activeScene` 下跟随 `noteActiveScene`）；新增 `binding(for:in:)`、`updateBinding(for:in:_:)`、`restoreInherited(_:slot:in:)`、`resetProfileToPreset(_:)`；实现 `hideDockIcon == true` 时强制 `showStatusItem = true`；接入 `secureInputTakeoverEnabled` / `agentHooksEnabled` 读写与热同步至 `AppServices`。
   2. 升级 `SettingsWindow.swift`：`SettingsWindowLayout` 更新尺寸为 `1160×744` / `800×816` / `224` / `184`（`minSize = 780×620`），修复注释笔误；在 `SettingsSidebar` 底部新增分隔线 + 当前生效场景栏（`SceneBrandLogoView(profileID: model.activeSceneID, size: 16)` + `model.activeScene.displayName` + 绿/灰实时连接点，窄窗下优雅截断零溢出）；保留 `SidebarToggle`（`⌃⌘S` 与工具栏按钮）。
   3. 升级 `SidebarHeader.swift`：重构为 V1 硬件自动识别护照卡（竖长 `34×58` / 窄 `28×50` 真实遥控微缩图、3 行：型号显示名 / `modelCode` + 绿色 `自动识别` 胶囊 / `BatteryGlyph` + 百分比，宽 `76px` / 窄 `68px` 固定高零跳变）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
@@ -149,11 +149,11 @@
 
   本任务窗壳与侧栏将在 T08 `xcode-27` `--snapshot` 产出的 `mapping-wide-1160-light/dark` 与 `mapping-narrow-800-light` 中逐屏核对 `1160×744` / `800×816` 侧栏宽、竖缩略图护照与底部生效场景栏。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T02): 升级双形态窗体壳与侧栏硬件护照并解耦 AppModel 场景读写"`
 
-红转绿记录：
+红转绿记录：SettingsWindowLayout 1160×744/800×816/224/184 + SidebarHeaderLayout 76/68px 固定护照 + AppModel 按 profile 解耦与 hideDockIcon 防孤儿锁 | 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）+ `ZERO_EMOJI_OK`（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T02)`
 
 ---
 
