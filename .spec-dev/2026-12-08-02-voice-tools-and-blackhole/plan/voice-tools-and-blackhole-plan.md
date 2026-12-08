@@ -390,7 +390,7 @@
 
 ## 执行记录
 
-- **工作区与分支**：[开工时填写]
+- **工作区与分支**：`/Users/maverick/mi_remote_control/.worktrees/plan-2026-12-08-02-voice-tools-and-blackhole` · 分支 `plan/2026-12-08-02-voice-tools-and-blackhole`（基线 `2de7dc7`）
 - **偏差记录**：[无]
 - **任务外发现**：[无]
 - **还原自查记录**：[T06/T07 完成后填写]
