@@ -37,6 +37,18 @@ SOFTWARE.
 
 ---
 
+## Bundled Virtual Audio Driver: BlackHole 2ch (GPL-3.0)
+
+AgentController bundles the unmodified, Apple Developer ID signed and notarized
+**BlackHole 2ch** virtual audio driver installer (`Resources/AudioDrivers/BlackHole2ch.pkg`),
+created by **Existential Audio Inc.** and licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+- Upstream repository & source code: <https://github.com/ExistentialAudio/BlackHole>
+- Official homepage: <https://existential.audio/blackhole/>
+- Signed installer identity: `Developer ID Installer: Existential Audio Inc. (Q5C99V536K)`
+
+---
+
 ## Trademarks
 
 All third-party product names, hardware model identifiers, and brand logos referenced

@@ -28,6 +28,8 @@ chmod +x "$APP/Contents/MacOS/AgentController"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp -R Resources/RemoteModels "$APP/Contents/Resources/RemoteModels"
 cp -R Resources/RemoteArtwork "$APP/Contents/Resources/RemoteArtwork"
+cp -R Resources/AudioDrivers "$APP/Contents/Resources/AudioDrivers"
+cp -R Resources/BrandLogos "$APP/Contents/Resources/BrandLogos"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/THIRD_PARTY_LICENSES.md"
 find "$APP" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true

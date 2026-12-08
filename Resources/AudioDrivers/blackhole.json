@@ -1,0 +1,12 @@
+{
+  "version": "0.7.1",
+  "pkgFilename": "BlackHole2ch.pkg",
+  "sha256": "57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf",
+  "downloadURL": "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg",
+  "upstreamRepo": "ExistentialAudio/BlackHole",
+  "packageID": "audio.existential.BlackHole2ch",
+  "driverBundleID": "audio.existential.BlackHole2ch",
+  "deviceUID": "BlackHole2ch_UID",
+  "expectedDeveloperTeamID": "Q5C99V536K",
+  "expectedSignerPrefix": "Developer ID Installer: Existential Audio Inc. (Q5C99V536K)"
+}

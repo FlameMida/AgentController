@@ -105,6 +105,13 @@ else
     fail "遥控器 3D/2D 运行时资产不完整或含旁车污染"
 fi
 
+# 4c. 内置 BlackHole 2ch 原签安装包（SHA-256 + Apple Developer ID）与语音品牌图标
+if bash scripts/check-audio-assets.sh "$APP/Contents/Resources"; then
+    :
+else
+    fail "BlackHole 2ch 内置安装包或语音品牌图标校验失败"
+fi
+
 # 5. zip 往返后签名/身份仍有效
 ZIP="dist/AgentController-${EXPECTED_VERSION}.zip"
 if [ -f "$ZIP" ]; then

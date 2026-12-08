@@ -139,6 +139,19 @@ jobs:
             rm -rf "$TMP_RES"
             exit 1
           fi
+          # 负例自检：缺失或篡改 BlackHole2ch.pkg 时音频资产门禁必须硬失败退出
+          printf 'tampered' >> "$TMP_RES/AudioDrivers/BlackHole2ch.pkg"
+          if bash scripts/check-audio-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::篡改 BlackHole2ch.pkg 时门禁未返回非零退出码"
+            rm -rf "$TMP_RES"
+            exit 1
+          fi
+          rm -f "$TMP_RES/AudioDrivers/BlackHole2ch.pkg"
+          if bash scripts/check-audio-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::缺失 BlackHole2ch.pkg 时门禁未返回非零退出码"
+            rm -rf "$TMP_RES"
+            exit 1
+          fi
           rm -rf "$TMP_RES"
       - name: 构建实机测试包（AgentController-Test.zip）
         shell: bash

@@ -62,18 +62,18 @@
   - `scripts/check-audio-assets.sh <resources_dir>`（退出码 0 完整验签通过，非零失败）
   - `scripts/update-blackhole.sh [--check | --apply]`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`audio` 套件）新增断言「打包门禁拦截缺失或篡改的 BlackHole .pkg（资源定位与校验）」：
   1. `RemoteAssetBundle.audioDriverManifestURL()` 能找到 `Resources/AudioDrivers/blackhole.json` 并解出 `version == "0.7.1"`、`deviceUID == "BlackHole2ch_UID"`、`expectedDeveloperTeamID == "Q5C99V536K"`；
   2. `RemoteAssetBundle.blackHolePkgURL(fileName: "BlackHole2ch.pkg")` 存在且非空，SHA-256 与清单一致；
   3. `RemoteAssetBundle.brandLogoURL(fileName:)` 能找到 `chatterfly.png`、`doubao.png`、`bageshuo.png`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先补齐 `RemoteAssetBundle` 方法最小空壳返回 `nil`，运行 `./build.sh && .build/AgentController --self-test audio`，确认目标断言明确输出 `FAIL [audio]`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 下载官方 `https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg` 至 `Resources/AudioDrivers/BlackHole2ch.pkg`，现场验证 SHA-256 等于 `57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf` 且 `pkgutil --check-signature` 为 `Developer ID Installer: Existential Audio Inc. (Q5C99V536K)`；写入 `Resources/AudioDrivers/blackhole.json`。
   2. 生成/复制 `Resources/BrandLogos/chatterfly.png`（源 `.spec-dev/brand-logos/chatterfly.png`）、`bageshuo.png`（源 `.spec-dev/brand-logos/bageshuo_hr.png`）、`doubao.png`（由 `.spec-dev/brand-logos/doubao.svg` 光栅化为 256×256 RGBA PNG）。
@@ -82,15 +82,15 @@
   5. 编写 `scripts/check-audio-assets.sh`（校验清单 JSON、`.pkg` SHA-256、`pkgutil --check-signature` 含 `Q5C99V536K`、3 个品牌 PNG、零 `.DS_Store`/`._*`）；接入 `scripts/package.sh`、`scripts/package-test.sh`、`scripts/package-lint.sh` 及 `.github/workflows/ci.yml`（含篡改 `.pkg` 负例门禁）。
   6. 编写 `scripts/update-blackhole.sh` 与 `.github/workflows/blackhole-upstream.yml`（每周一及手动检测 `ExistentialAudio/BlackHole` 新 Release，校验官方签名与 SHA-256 后提 PR，不自动合并）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行 `./build.sh && .build/AgentController --self-test audio && bash -n scripts/*.sh && bash scripts/check-audio-assets.sh Resources` 并做临时目录篡改 `.pkg` 负例验证，预期正例全绿、篡改负例非零失败。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T01): 内置官方原签 BlackHole 2ch pkg、语音品牌 PNG 与打包验签上游检测"`
 
-红转绿记录：[执行时填写]
+红转绿记录：打包门禁拦截缺失或篡改的 BlackHole .pkg | `xcode-27` Run `47970143634` (`0c02e5b`) `FAIL [audio]` (`manifest=nil sha=nil logosOK=false`) | 见本次提交与后续 `xcode-27` CI 绿灯记录
 
 ---
 

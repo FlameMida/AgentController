@@ -70,6 +70,10 @@ fi
 cp -R Resources/RemoteModels "$APP/Contents/Resources/RemoteModels"
 cp -R Resources/RemoteArtwork "$APP/Contents/Resources/RemoteArtwork"
 
+# 内置官方原签 BlackHole 2ch 安装包与语音工具品牌图标
+cp -R Resources/AudioDrivers "$APP/Contents/Resources/AudioDrivers"
+cp -R Resources/BrandLogos "$APP/Contents/Resources/BrandLogos"
+
 # 开源协议与上游归属声明（随分发包附带，满足 GPL-3.0 与上游 MIT 保留条款）
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/THIRD_PARTY_LICENSES.md"
