@@ -20,6 +20,11 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         "voice-bh-missing-dark",
         "voice-narrow-light",
     ]
+    nonisolated static let sceneSnapshotNames: [String] = [
+        "profiles-all-light",
+        "profiles-agent-light",
+        "profiles-music-dark",
+    ]
     private let outDir: URL
     private var model: AppModel!
     private var nav: SettingsNav!
@@ -450,6 +455,41 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
                 gainDb: 6.0
             )
             openSettings(size: CGSize(width: 780, height: 580), page: .voice)
+        }
+        // 主流 AI Agent + 音乐播放器官方品牌场景确定性快照（子项目 #4 验收图集）
+        let sceneSnaps = Self.sceneSnapshotNames
+        win(sceneSnaps[0], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected()
+            model.noteActiveScene(ResolvedScene(
+                profileID: SceneCatalog.claudeCodeID,
+                matchedSceneID: SceneCatalog.claudeCodeID,
+                displayName: "Claude Code",
+                bundleID: "com.mitchellh.ghostty"
+            ))
+            nav.profileFilter = .all
+            openSettings(size: CGSize(width: 1120, height: 700), page: .profile)
+        }
+        win(sceneSnaps[1], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected()
+            model.noteActiveScene(ResolvedScene(
+                profileID: SceneCatalog.claudeCodeID,
+                matchedSceneID: SceneCatalog.claudeCodeID,
+                displayName: "Claude Code",
+                bundleID: "com.mitchellh.ghostty"
+            ))
+            nav.profileFilter = .agent
+            openSettings(size: CGSize(width: 1120, height: 700), page: .profile)
+        }
+        win(sceneSnaps[2], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected()
+            model.noteActiveScene(ResolvedScene(
+                profileID: SceneCatalog.spotifyID,
+                matchedSceneID: SceneCatalog.spotifyID,
+                displayName: "Spotify",
+                bundleID: SceneCatalog.spotifyID
+            ))
+            nav.profileFilter = .music
+            openSettings(size: CGSize(width: 1120, height: 700), page: .profile)
         }
         return steps
     }

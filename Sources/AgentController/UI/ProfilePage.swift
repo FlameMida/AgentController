@@ -5,38 +5,60 @@ import UniformTypeIdentifiers
 @MainActor
 struct ProfilePage: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var nav: SettingsNav
     @Binding var selection: SidebarItem
     @State private var showAddApp = false
     @State private var showPresets = false
     @State private var detailProfile: ProfileDetailSelection?
     @State private var hoveredProfile: String?
 
-    private var overlayProfiles: [String] {
-        model.config.profiles.keys.filter { $0 != "global" }.sorted()
+    private var filteredProfiles: [String] {
+        SceneBrandLogoResolver.filteredProfileIDs(in: model.config.profiles, tab: nav.profileFilter)
+    }
+
+    private var groupTitle: String {
+        switch nav.profileFilter {
+        case .all:   return "场景列表"
+        case .agent: return "主流 AI Agent（7 款内置）"
+        case .music: return "音乐播放器（4 款内置）"
+        case .work:  return "日常效率与自定义应用"
+        }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.section) {
                 PageHeader(title: "场景配置",
-                           subtitle: "按前台 App 自动切换按键映射。未单独配置的键继承全局默认。")
+                           subtitle: "按前台应用与终端 CLI 进程自动切换映射。采用本机原生图标与官网实采品牌 Logo，未覆盖槽位继承全局默认。")
                 PageStatusBanner(page: .profile)
 
-                SettingsGroup(title: "全局") {
-                    sceneRow(id: "global", title: "全局默认（Global）",
-                             subtitle: "适用于所有未单独配置的 App") {
-                        Image(systemName: "globe")
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 24, height: 24)
+                Picker("场景分类", selection: $nav.profileFilter) {
+                    ForEach(ProfileFilterTab.allCases) { tab in
+                        Text("\(tab.title) (\(SceneBrandLogoResolver.count(in: model.config.profiles, tab: tab)))")
+                            .tag(tab)
                     }
-                    .onTapGesture { detailProfile = ProfileDetailSelection(id: "global") }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                if nav.profileFilter == .all {
+                    SettingsGroup(title: "全局") {
+                        sceneRow(id: "global",
+                                 title: "全局默认（Global）",
+                                 subtitle: "所有未单独覆盖槽位的基线默认（V1 单手防误触语义）",
+                                 badge: nil,
+                                 hooksSupported: false) {
+                            SceneBrandLogoView(profileID: "global", size: 28)
+                        }
+                        .onTapGesture { detailProfile = ProfileDetailSelection(id: "global") }
+                    }
                 }
 
-                SettingsGroup(title: "按 App 覆盖") {
-                    if overlayProfiles.isEmpty {
+                SettingsGroup(title: groupTitle) {
+                    if filteredProfiles.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("还没有按 App 的覆盖").font(.callout.weight(.semibold))
-                            Text("未单独配置的 App 都使用全局默认。")
+                            Text("当前分类暂无专用场景").font(.callout.weight(.semibold))
+                            Text("未单独配置的应用都将继承全局默认。")
                                 .font(.caption).foregroundStyle(.secondary)
                             HStack(spacing: 8) {
                                 Button("从运行中的 App 添加") { showAddApp = true }.noWrap()
@@ -47,9 +69,9 @@ struct ProfilePage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
                     }
-                    ForEach(Array(overlayProfiles.enumerated()), id: \.element) { idx, bundle in
+                    ForEach(Array(filteredProfiles.enumerated()), id: \.element) { idx, profileID in
                         if idx != 0 { RowDivider() }
-                        profileRow(bundle)
+                        profileRow(profileID)
                     }
                 }
 
@@ -78,7 +100,6 @@ struct ProfilePage: View {
             .padding(.horizontal, Spacing.page)
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $showAddApp) { AddRunningAppSheet() }
         .sheet(isPresented: $showPresets) { PresetLibrarySheet() }
@@ -94,17 +115,31 @@ struct ProfilePage: View {
         }
     }
 
-    /// 全局行与 App 行共用：图标 + 名称 / 摘要 + 标签区（前台 / 正在编辑）+ 编辑映射 + hover 删除（仅 App 行）+ chevron。
-    private func sceneRow<Icon: View>(id: String, title: String, subtitle: String,
+    /// 全局行与场景行共用：品牌图标 + 名称/徽标/匹配说明 + 生效/编辑标签 + 编辑映射 + hover 删除 + chevron。
+    private func sceneRow<Icon: View>(id: String,
+                                      title: String,
+                                      subtitle: String,
+                                      badge: String?,
+                                      hooksSupported: Bool,
                                       @ViewBuilder icon: () -> Icon) -> some View {
         HStack(spacing: Spacing.intra) {
             icon()
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.body)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title).font(.body.weight(.medium)).lineLimit(1)
+                    if let badge, !badge.isEmpty {
+                        SceneMetaBadge(text: badge, style: .neutral)
+                    }
+                    if hooksSupported {
+                        SceneMetaBadge(text: "Hooks", style: .accent)
+                    }
+                }
                 Text(subtitle)
                     .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if id == model.frontAppBundleID {
                 RowTag(kind: .front)
             }
@@ -126,7 +161,7 @@ struct ProfilePage: View {
                     Image(systemName: "trash").foregroundStyle(.secondary).font(.caption)
                 }
                 .buttonStyle(.plain)
-                .help("删除该 App 专用方案")
+                .help("删除该场景专用方案")
                 .transition(.opacity)
             }
             Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption)
@@ -138,20 +173,26 @@ struct ProfilePage: View {
     }
 
     @ViewBuilder
-    private func profileRow(_ bundle: String) -> some View {
-        let overrides = model.config.profiles[bundle] ?? [:]
+    private func profileRow(_ profileID: String) -> some View {
+        let overrides = model.config.profiles[profileID] ?? [:]
+        let desc = SceneCatalog.descriptor(for: profileID)
+        let overrideText = overrides.isEmpty ? "全部继承全局" : "已覆盖 \(overrides.count) 个键 · 其余继承全局"
+        let subtitle = desc.map { "\($0.matchSummary) · \(overrideText)" } ?? overrideText
         // 整行可点进详情；删除只在 hover 时出现（系统设置语汇：行尾只留 chevron），也可右键删除
-        sceneRow(id: bundle, title: profileDisplayName(bundle),
-                 subtitle: overrides.isEmpty ? "全部继承全局" : "已覆盖 \(overrides.count) 个键 · 其余继承全局") {
-            appIcon(bundle)
+        sceneRow(id: profileID,
+                 title: profileDisplayName(profileID),
+                 subtitle: subtitle,
+                 badge: desc?.badge,
+                 hooksSupported: desc?.hooksSupported ?? false) {
+            SceneBrandLogoView(profileID: profileID, size: 28)
         }
-        .onTapGesture { detailProfile = ProfileDetailSelection(id: bundle) }
+        .onTapGesture { detailProfile = ProfileDetailSelection(id: profileID) }
         .onHover { hovering in
-            withAnimation(Motion.select) { hoveredProfile = hovering ? bundle : nil }
+            withAnimation(Motion.select) { hoveredProfile = hovering ? profileID : nil }
         }
         .contextMenu {
-            Button("查看详情") { detailProfile = ProfileDetailSelection(id: bundle) }
-            Button("删除该 App 专用方案", role: .destructive) { removeProfile(bundle) }
+            Button("查看详情") { detailProfile = ProfileDetailSelection(id: profileID) }
+            Button("删除该场景专用方案", role: .destructive) { removeProfile(profileID) }
         }
     }
 
@@ -159,22 +200,6 @@ struct ProfilePage: View {
         model.config.profiles.removeValue(forKey: bundle)
         if model.currentProfile == bundle { model.currentProfile = "global" }
         model.saveConfig()
-    }
-
-    private func appIcon(_ bundle: String) -> some View {
-        Group {
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                    .resizable().frame(width: 24, height: 24)
-            } else {
-                Text(String(profileDisplayName(bundle).prefix(2)))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 24, height: 24)
-                    .background(Color.gray)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.small))
-            }
-        }
     }
 
     private func importJSON() {
@@ -223,7 +248,7 @@ private struct ProfileDetailSelection: Identifiable {
     let id: String
 }
 
-/// 场景行标签：「前台」带绿点、「正在编辑」强调色胶囊。
+/// 场景行标签：「当前生效」带绿点、「正在编辑」强调色胶囊。
 private struct RowTag: View {
     enum Kind { case front, editing }
     let kind: Kind
@@ -233,7 +258,7 @@ private struct RowTag: View {
         case .front:
             HStack(spacing: 4) {
                 Circle().fill(Color.green).frame(width: 6, height: 6)
-                Text("前台").font(.caption2).foregroundStyle(.secondary).noWrap()
+                Text("当前生效").font(.caption2).foregroundStyle(.secondary).noWrap()
             }
         case .editing:
             // 原型 .tag.edit：实心强调色、白字、圆角 5
@@ -245,6 +270,26 @@ private struct RowTag: View {
                 .padding(.vertical, 1)
                 .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5))
         }
+    }
+}
+
+/// 场景类型与 Hooks 轻量胶囊标签（遵循统一配色原则：克制中性底，避免多余蓝/杂色）。
+private struct SceneMetaBadge: View {
+    enum Style { case neutral, accent }
+    let text: String
+    let style: Style
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(style == .accent ? Color.accentColor : Color.secondary)
+            .noWrap()
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(
+                style == .accent ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.12),
+                in: RoundedRectangle(cornerRadius: 4)
+            )
     }
 }
 
@@ -324,7 +369,10 @@ struct PresetLibrarySheet: View {
     @ViewBuilder
     private func presetCard(_ preset: Preset) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
+                if let bundle = preset.bundleID {
+                    SceneBrandLogoView(profileID: bundle, size: 24)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(preset.displayName).font(.headline)
                     if let bundle = preset.bundleID {

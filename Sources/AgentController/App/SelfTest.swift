@@ -3788,6 +3788,7 @@ enum SelfTest {
         }
 
         // ===== Subproject #4 T05: 权威 activeSceneID 全链路接线与 HUD/提示条一致 =====
+        SceneBrandLogoResolver.selfCheck(into: ctx)
         do {
             let defCfg = defaultConfig()
             let hudRows = OverlayCenter.controlModeRows(config: defCfg, profile: SceneCatalog.claudeCodeID, model: .rc003)

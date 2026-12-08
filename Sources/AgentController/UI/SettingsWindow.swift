@@ -26,6 +26,8 @@ final class SettingsNav: ObservableObject {
     @Published var remoteViewMode: RemoteViewMode = .threeD
     @Published var remoteAnnotationLayer: AnnotationLayer = .base
     @Published var showFullscreen3D = false
+    /// 场景配置页分类筛选状态（跨视图切换保持，并支持 SnapshotRunner 确定性截屏）
+    @Published var profileFilter: ProfileFilterTab = .all
 }
 
 /// 设置窗尺寸常量（定稿原型：窗 1120×700；侧栏 216 / 窄窗 176，玻璃开启时另加左右各 8 的外边距）。
