@@ -333,7 +333,7 @@
 
 ## 执行记录
 
-- **工作区与分支**：待开工登记
+- **工作区与分支**：`.worktrees/plan/2026-12-08-03-agent-music-scenes` · 分支 `plan/2026-12-08-03-agent-music-scenes`（基线 `1a4c004`）
 - **偏差记录**：无
 - **任务外发现**：无
 - **Requirement 对账**：待收尾填写
