@@ -160,7 +160,7 @@
   - `enum BlackHoleUpstreamStatus: Equatable, Sendable`（`.idle`, `.checking`, `.upToDate(bundledVersion: String)`, `.upstreamNewer(latestVersion: String, bundledVersion: String, releaseURL: URL)`, `.failed(String)`）
   - `enum BlackHoleManager`：`loadBundledManifest()`, `inspect(...) -> BlackHoleStatus`, `verifyBundledPackage(...) -> Result<URL, BlackHoleVerificationError>`, `installBundled(completion:)` / `reloadCoreAudio(completion:)`, `parseUpstreamRelease(data:bundledVersion:) -> BlackHoleUpstreamStatus`, `checkUpstreamRelease(completion:)`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `Sources/AgentController/App/SelfTest.swift`（`audio` 与 `health` 套件）新增测试：
   1. 「语义版本比对准确区分四态」：测 `SemVer("0.6.1")! < SemVer("0.7.1")!`、`SemVer("0.10.0")! > SemVer("0.7.1")!`、`SemVer("v0.7.1") == SemVer("0.7.1")`，并用注入状态测试 `BlackHoleManager.inspect` 四种组合精准产出 `.notInstalled` / `.updateAvailable` / `.needsReload` / `.ready`；
@@ -168,24 +168,24 @@
   3. 「只读检查上游更新不静默下载二进制」：给 `parseUpstreamRelease(data:bundledVersion:)` 传入模拟 GitHub API JSON `{"tag_name":"v0.8.0","html_url":"https://github.com/ExistentialAudio/BlackHole/releases/tag/v0.8.0"}` 与 `"0.7.1"`，验证产出 `.upstreamNewer("0.8.0", "0.7.1", url)`；传入 `"v0.7.1"` 返回 `.upToDate("0.7.1")`；
   4. `HealthMonitor.computeOverall` 辅助功能缺失文案不再包含「豆包」。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   先放最小空壳符号，运行 `./build.sh && .build/AgentController --self-test audio && .build/AgentController --self-test health`，确认目标断言明确输出 `FAIL`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 实现 `Sources/AgentController/Audio/BlackHoleManager.swift`（`CryptoKit.SHA256`、`pkgutil --check-signature` 解析、单引号安全转义 shell 路径、`osascript` 单次提权安装 + `coreaudiod` 重载 + 6 秒 CoreAudio UID 轮询、只读 `URLSession` 上游检查）。
   2. 更新 `EnvironmentCheck.blackHole()` 改为反映 `BlackHoleManager.inspect()` 就绪态（仅 `.ready` 为 `.granted`）；更新 `HealthMonitor` 体检报告显示 BlackHole 精确版本/UID 状态并清除豆包硬编码。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行 `./build.sh && .build/AgentController --self-test audio && .build/AgentController --self-test health && bash -n scripts/*.sh`，预期全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T03): 实现 BlackHoleManager 四态检测、双验签一键安装与只读上游版本检查"`
 
-红转绿记录：[执行时填写]
+红转绿记录：四态语义版本 + 双验签拒绝提权 + 只读上游检测 + HealthMonitor 去豆包 | 本地 swiftc 红灯 `T03_RED_FAILED=4`（4 条全部 `FAIL [audio]`） | 见本次 T03 提交（5 项 `ok [audio]` 含实机随仓 `.pkg` 双验签，`T03_GREEN_FAILED=0`）
 
 ---
 

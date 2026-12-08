@@ -66,16 +66,12 @@ enum EnvironmentCheck {
 
     static let blackHoleDriverPath = "/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver"
 
-    /// 检测 BlackHole 2ch 驱动是否已安装（语音模式 A 依赖）。
-    ///
-    /// v1 不内嵌 BlackHole 安装包（避免 GPLv3 随包分发的打包合规复杂度），
-    /// 只做检测 + 提供官方下载页 URL 由用户自行安装。
-    /// DESIGN §7 的"内置安装包 + 重启 coreaudiod"一键安装方案留 v2 实现。
+    /// 检测 BlackHole 2ch 驱动是否已安装且 CoreAudio `BlackHole2ch_UID` 双向流就绪（遥控器麦克风模式依赖）。
     static func blackHole() -> EnvCheckResult {
-        let installed = FileManager.default.fileExists(atPath: blackHoleDriverPath)
+        let status = BlackHoleManager.inspect()
         return EnvCheckResult(
-            state: installed ? .granted : .denied,
-            guideURL: URL(string: "https://existential.audio/blackhole/"))
+            state: status.isReady ? .granted : .denied,
+            guideURL: BlackHoleManager.fallbackHomepageURL)
     }
 
     // MARK: - 遥控器连接

@@ -476,6 +476,9 @@ enum SelfTest {
         CoreAudioDevices.selfCheck(into: ctx)
         AudioBridge.selfCheck(into: ctx)
         VoiceBridgeApp.selfCheck(into: ctx)
+
+        // ===== Subproject #3 T03: BlackHoleManager 四态检测、双验签与只读上游更新 =====
+        BlackHoleManager.selfCheck(into: ctx)
     }
 
     private static func runConfig(_ ctx: TestContext) {

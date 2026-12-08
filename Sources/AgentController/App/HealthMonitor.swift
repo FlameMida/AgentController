@@ -225,7 +225,7 @@ final class HealthMonitor: @unchecked Sendable {
         var broken: [String] = []
         var degraded: [String] = []
         if !s.accessibilityGranted {
-            broken.append("辅助功能权限被撤销（按键映射与豆包触发不可用）")
+            broken.append("辅助功能权限被撤销（按键映射与语音快捷键触发不可用）")
         }
         if s.keysEnabled && s.suspended {
             // 用户主动暂停：遥控按键全部吞弃，不算故障，仅提示。
@@ -404,12 +404,25 @@ final class HealthMonitor: @unchecked Sendable {
                          message: "未检测到遥控器。检查遥控器电量，或在 系统设置 → 蓝牙 中重新连接",
                          guideURL: rc.guideURL))
 
-        let bh = EnvironmentCheck.blackHole()
-        items.append(bh.state == .granted
-            ? RepairItem(name: "BlackHole 声卡驱动", status: .ok, message: "已安装", guideURL: nil)
-            : RepairItem(name: "BlackHole 声卡驱动", status: .needsUser,
-                         message: "未安装。仅语音出字功能需要（按键映射不受影响），请到官网下载 BlackHole 2ch 安装",
-                         guideURL: bh.guideURL))
+        let bhStatus = BlackHoleManager.inspect()
+        switch bhStatus {
+        case .ready(let installed, _):
+            items.append(RepairItem(name: "BlackHole 2ch 虚拟声卡", status: .ok,
+                                    message: "已安装 v\(installed)（\(CoreAudioDevices.blackHole2chUID) 已加载）",
+                                    guideURL: nil))
+        case .updateAvailable(let installed, let bundled):
+            items.append(RepairItem(name: "BlackHole 2ch 虚拟声卡", status: .info,
+                                    message: "当前 v\(installed)，随包内置 v\(bundled) 可在设置 → 语音页一键升级",
+                                    guideURL: nil))
+        case .needsReload(let installed, _):
+            items.append(RepairItem(name: "BlackHole 2ch 虚拟声卡", status: .needsUser,
+                                    message: "已装 v\(installed) 但音频服务尚未加载 \(CoreAudioDevices.blackHole2chUID)，请在设置 → 语音页点击「重载音频服务」",
+                                    guideURL: nil))
+        case .notInstalled(let bundled):
+            items.append(RepairItem(name: "BlackHole 2ch 虚拟声卡", status: .needsUser,
+                                    message: "未安装。仅遥控器麦克风模式需要（按键映射不受影响），可在设置 → 语音页一键安装随包内置 v\(bundled)",
+                                    guideURL: BlackHoleManager.fallbackHomepageURL))
+        }
 
         // hidutil 残留/在位：运行中且 tap 存活 → 映射在用（暂停期间同样在用，靠它吞掉遥控键），
         // 做「在位校验」（缺失触发重装）；否则做「残留清理」。
