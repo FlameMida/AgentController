@@ -278,17 +278,9 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.overlayCenter?.noteActiveScene(scene)
             }
         }
-        // show_ui 事件（第二实例经 events.sock 请求弹设置窗口）：start() 里会重设 onEvent，
-        // 延后一拍再包一层，拦截 show_ui、其余事件照旧走通知。
-        DispatchQueue.main.async { [weak self] in
-            let previous = services.eventListener.onEvent
-            services.eventListener.onEvent = { [weak self] event in
-                if event.kind == .showUI {
-                    DispatchQueue.main.async { self?.showWindow() }
-                    return
-                }
-                previous?(event)
-            }
+        // show_ui 事件（第二实例经 events.sock 请求弹设置窗口）：在 services.start() 前一次性接线，消除并发竞态。
+        services.onShowUI = { [weak self] in
+            DispatchQueue.main.async { self?.showWindow() }
         }
         // keys 链路的钩子要等 start() 建好 keyMapper 才能挂——start 是同步的，这里延后一拍挂。
         DispatchQueue.main.async { [weak self] in
@@ -314,7 +306,7 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 里已接到 health.setTapAlive，这里不再叠加一层直接覆盖 degraded 的旁路，
             // 否则两个写者互相打架：tap 一恢复就把「映射仍缺失」的真实故障态错误地清成正常。
             // 前台 App 切换不弹提示条（规格：提示条只在模式/浮层激活时出现，t55u）；
-            // km.onActiveApplication 只保留 AppServices 的语音规则切换。
+            // 权威场景变化由 services.onActiveSceneChanged 统一同步至 VoiceRuleStore、AppModel 与 OverlayCenter。
             km.onButtonEvent = { [weak self] ev in
                 DispatchQueue.main.async { self?.model.noteButton(ev) }
             }

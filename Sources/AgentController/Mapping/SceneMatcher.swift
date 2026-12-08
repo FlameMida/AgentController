@@ -70,17 +70,29 @@ enum SceneMatcher {
         return browserBundles.contains(bundleID)
     }
 
+    static func isWebAppBundle(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return bundleID.contains(".app.") || bundleID.localizedCaseInsensitiveContains("webapp")
+    }
+
     static func needsLivePolling(bundleID: String?) -> Bool {
         FocusInput.isTerminalApp(bundleID) || isBrowserApp(bundleID)
+    }
+
+    /// 终端、浏览器及 WebApp 均需异步探测窗口标题（仅终端/浏览器需要持续 500ms 轻轮询）。
+    static func needsAsyncProbe(bundleID: String?) -> Bool {
+        needsLivePolling(bundleID: bundleID) || isWebAppBundle(bundleID)
     }
 
     static func resolve(snapshot: SceneProbeSnapshot,
                         configuredProfiles: Set<String>,
                         recentClaudeHookAt: Date? = nil,
+                        recentClaudeHookBundleID: String? = nil,
                         now: Date = Date()) -> ResolvedScene {
         let bundleID = snapshot.bundleID
         let matchedComposite = detectCompositeScene(snapshot: snapshot,
                                                     recentClaudeHookAt: recentClaudeHookAt,
+                                                    recentClaudeHookBundleID: recentClaudeHookBundleID,
                                                     now: now)
         let canonicalFromBundle = bundleID.flatMap { SceneCatalog.canonicalProfileID(forBundleID: $0) }
 
@@ -116,6 +128,7 @@ enum SceneMatcher {
     /// 识别复合场景：终端内 CLI Agent（进程优先 + 标题消歧 + Claude Hooks 兜底）或 YouTube Music（PWA / 浏览器标签）。
     private static func detectCompositeScene(snapshot: SceneProbeSnapshot,
                                              recentClaudeHookAt: Date?,
+                                             recentClaudeHookBundleID: String?,
                                              now: Date) -> String? {
         let bundleID = snapshot.bundleID
         let lowerTitle = snapshot.windowTitle?.lowercased() ?? ""
@@ -136,7 +149,9 @@ enum SceneMatcher {
             if let titleMatch {
                 return titleMatch
             }
-            if let hookAt = recentClaudeHookAt,
+            let hookMatchesTerminal = recentClaudeHookBundleID == nil || recentClaudeHookBundleID == bundleID
+            if hookMatchesTerminal,
+               let hookAt = recentClaudeHookAt,
                now.timeIntervalSince(hookAt) >= 0,
                now.timeIntervalSince(hookAt) <= claudeHookWindowSeconds {
                 return SceneCatalog.claudeCodeID
@@ -148,10 +163,7 @@ enum SceneMatcher {
         if let bid = bundleID, SceneCatalog.canonicalProfileID(forBundleID: bid) == SceneCatalog.youtubeMusicID {
             return SceneCatalog.youtubeMusicID
         }
-        let isWebAppBundle = bundleID.map {
-            $0.contains(".app.") || $0.localizedCaseInsensitiveContains("webapp")
-        } ?? false
-        if isWebAppBundle && (lowerApp.contains("youtube music") || lowerTitle.contains("youtube music")) {
+        if isWebAppBundle(bundleID) && (lowerApp.contains("youtube music") || lowerTitle.contains("youtube music")) {
             return SceneCatalog.youtubeMusicID
         }
         if isBrowserApp(bundleID) && lowerTitle.contains("youtube music") {
@@ -171,27 +183,77 @@ enum SceneMatcher {
         return result
     }
 
-    private static let runtimeWrappers: Set<String> = [
-        "node", "nodejs", "bun", "deno", "python", "python3", "env", "npx", "uvx", "pnpm", "yarn",
+    private static let scriptInterpreters: Set<String> = [
+        "node", "nodejs", "bun", "deno", "python", "python3",
+    ]
+    private static let packageRunners: Set<String> = [
+        "npx", "uvx",
+    ]
+    private static let subcommandRunners: Set<String> = [
+        "pnpm", "yarn", "bun",
+    ]
+    private static let runnerSubcommands: Set<String> = [
+        "exec", "dlx", "x",
     ]
 
-    /// 从完整命令行识别 CLI Agent 可执行名（精确匹配命令基名，避免把 pip/api 误判为 pi）。
+    /// 从完整命令行识别 CLI Agent 可执行名（精确拆解入口命令，避免把 `python3 calc.py pi` / `yarn test claude` 误判）。
     static func matchAgentCommand(_ commandLine: String) -> String? {
         let tokens = commandLine.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard let first = tokens.first else { return nil }
+        return matchAgentTokens(tokens, depth: 0)
+    }
+
+    private static func matchAgentTokens(_ tokens: [String], depth: Int) -> String? {
+        guard depth <= 2, let first = tokens.first else { return nil }
         let execName = normalizedCommandToken(first)
+        guard !execName.isEmpty else { return nil }
         if let hit = sceneIDForCommandToken(execName) { return hit }
 
-        // 通过 node/bun/env/npx 启动的 CLI，顺延检查前几个非参数脚本路径。
-        if runtimeWrappers.contains(execName) {
-            var inspected = 0
-            for raw in tokens.dropFirst() {
-                if raw.hasPrefix("-") { continue }
-                let norm = normalizedCommandToken(raw)
-                if let hit = sceneIDForCommandToken(norm) { return hit }
-                inspected += 1
-                if inspected >= 3 { break }
+        let rest = Array(tokens.dropFirst())
+        if execName == "env" {
+            // 跳过选项与 KEY=VALUE 环境变量，仅将首个实际命令交给下层解析。
+            var idx = 0
+            while idx < rest.count {
+                let tok = rest[idx]
+                if tok.hasPrefix("-") || (tok.contains("=") && !tok.hasPrefix("/")) {
+                    idx += 1
+                    continue
+                }
+                return matchAgentTokens(Array(rest[idx...]), depth: depth + 1)
             }
+            return nil
+        }
+
+        if packageRunners.contains(execName) {
+            if let pkg = firstNonFlagToken(in: rest) {
+                return sceneIDForCommandToken(normalizedCommandToken(pkg))
+            }
+            return nil
+        }
+
+        if subcommandRunners.contains(execName), let firstArg = firstNonFlagToken(in: rest) {
+            let normArg = normalizedCommandToken(firstArg)
+            if runnerSubcommands.contains(normArg),
+               let subIdx = rest.firstIndex(of: firstArg),
+               let target = firstNonFlagToken(in: Array(rest[(subIdx + 1)...])) {
+                return sceneIDForCommandToken(normalizedCommandToken(target))
+            }
+            if scriptInterpreters.contains(execName) {
+                return sceneIDForCommandToken(normArg)
+            }
+            return nil
+        }
+
+        if scriptInterpreters.contains(execName) {
+            if let entry = firstNonFlagToken(in: rest) {
+                return sceneIDForCommandToken(normalizedCommandToken(entry))
+            }
+        }
+        return nil
+    }
+
+    private static func firstNonFlagToken(in tokens: [String]) -> String? {
+        for tok in tokens where !tok.hasPrefix("-") {
+            return tok
         }
         return nil
     }
@@ -199,12 +261,21 @@ enum SceneMatcher {
     private static func normalizedCommandToken(_ raw: String) -> String {
         var token = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
         if token.hasPrefix("-") { token.removeFirst() }
-        // 处理 @openai/codex 等 scoped 包名
+        guard !token.isEmpty else { return "" }
+        // 处理 @openai/codex@latest 等 scoped 包名与版本后缀
         if token.hasPrefix("@"), let slash = token.lastIndex(of: "/") {
-            return String(token[token.index(after: slash)...]).lowercased()
+            let pkgPart = String(token[token.index(after: slash)...]).lowercased()
+            return stripVersionSuffix(pkgPart)
         }
         let base = URL(fileURLWithPath: token).lastPathComponent.lowercased()
-        return base
+        return stripVersionSuffix(base)
+    }
+
+    private static func stripVersionSuffix(_ token: String) -> String {
+        if let at = token.firstIndex(of: "@"), at > token.startIndex {
+            return String(token[..<at])
+        }
+        return token
     }
 
     private static func sceneIDForCommandToken(_ token: String) -> String? {
@@ -239,7 +310,6 @@ enum SceneMatcher {
 
     /// 解析 `ps -axo pid=,ppid=,stat=,command=` 输出，仅保留 `rootPID` 的后代进程（不含 root 自身及无关进程）。
     static func parsePSOutput(_ output: String, rootPID: Int32) -> [TerminalProcessInfo] {
-        var all: [TerminalProcessInfo] = []
         var childrenByParent: [Int32: [TerminalProcessInfo]] = [:]
         for line in output.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -255,10 +325,9 @@ enum SceneMatcher {
                 stat: String(parts[2]),
                 command: String(parts[3])
             )
-            all.append(info)
             childrenByParent[ppid, default: []].append(info)
         }
-        guard !all.isEmpty else { return [] }
+        guard !childrenByParent.isEmpty else { return [] }
 
         var descendants: [TerminalProcessInfo] = []
         var queue: [Int32] = [rootPID]
@@ -390,6 +459,71 @@ enum SceneMatcher {
                        "用户手动删除某官方场景后自动降级不空转",
                        detail: "host=\(rFallbackHost.profileID) glob=\(rFallbackGlobal.profileID) ps=\(pids) poll=\(pollOK)")
         }
+
+        // Scenario 5: 负例边界、多标签标题消歧、Hook 过期/跨终端隔离与探测超时/非 UTF-8 容错
+        do {
+            let fpOK = matchAgentCommand("python3 calc.py pi") == nil
+                && matchAgentCommand("yarn test claude") == nil
+                && matchAgentCommand("pip install codex") == nil
+                && matchAgentCommand("npx -y @openai/codex@latest") == SceneCatalog.codexCLIID
+                && matchAgentCommand("env NODE_ENV=prod node /opt/homebrew/bin/claude") == SceneCatalog.claudeCodeID
+                && matchAgentCommand("pnpm dlx @anthropic-ai/claude-code") == SceneCatalog.claudeCodeID
+                && matchAgentCommand("\"\"") == nil
+
+            // 非前台进程组（无 +）不触发场景；api/pip 窗口标题不误触发 pi
+            let bgClaude = TerminalProcessInfo(pid: 210, ppid: 100, stat: "S", command: "claude")
+            let rBg = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.mitchellh.ghostty", appName: "Ghostty", windowTitle: "api - pip install", terminalProcesses: [bgClaude]),
+                              configuredProfiles: allConfigured)
+
+            // 多标签并存 claude 与 codex，聚焦窗口标题为 claude code 时消歧为 claude_code
+            let fgClaude = TerminalProcessInfo(pid: 211, ppid: 100, stat: "S+", command: "claude")
+            let fgCodex = TerminalProcessInfo(pid: 299, ppid: 100, stat: "S+", command: "codex")
+            let rMultiTab = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.mitchellh.ghostty", appName: "Ghostty", windowTitle: "Claude Code - ~/repo", terminalProcesses: [fgClaude, fgCodex]),
+                                    configuredProfiles: allConfigured)
+
+            // 过期/未来 Hook 不生效；Ghostty 的 Hook 不得劫持 iTerm2
+            let now = Date(timeIntervalSince1970: 1_500_000)
+            let pZsh = TerminalProcessInfo(pid: 212, ppid: 100, stat: "S+", command: "-zsh")
+            let rExpired = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.mitchellh.ghostty", appName: "Ghostty", terminalProcesses: [pZsh]),
+                                   configuredProfiles: allConfigured,
+                                   recentClaudeHookAt: now.addingTimeInterval(-121),
+                                   recentClaudeHookBundleID: "com.mitchellh.ghostty",
+                                   now: now)
+            let rFuture = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.mitchellh.ghostty", appName: "Ghostty", terminalProcesses: [pZsh]),
+                                  configuredProfiles: allConfigured,
+                                  recentClaudeHookAt: now.addingTimeInterval(5),
+                                  recentClaudeHookBundleID: "com.mitchellh.ghostty",
+                                  now: now)
+            let rCrossTerm = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.googlecode.iterm2", appName: "iTerm2", terminalProcesses: [pZsh]),
+                                     configuredProfiles: allConfigured,
+                                     recentClaudeHookAt: now.addingTimeInterval(-10),
+                                     recentClaudeHookBundleID: "com.mitchellh.ghostty",
+                                     now: now)
+
+            // WebApp 需单次异步标题探测，但不开 500ms 持续轮询
+            let webProbeOK = needsAsyncProbe(bundleID: "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod")
+                && !needsLivePolling(bundleID: "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod")
+
+            // LiveSceneProber 子进程硬超时 + 非 UTF-8 字节容错
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            let timeoutData = LiveSceneProber.runProcessCapture(executable: "/bin/sleep", arguments: ["5"], timeoutSeconds: 0.15)
+            let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)
+            let mixedBytes = Data("  100 1 S ghostty\n  202 100 S+ codex\n  300 1 S bad-".utf8) + Data([0xFF, 0xFE]) + Data("\n".utf8)
+            let decodedText = String(decoding: mixedBytes, as: UTF8.self)
+            let nonUTF8Parsed = parsePSOutput(decodedText, rootPID: 100)
+            let proberOK = timeoutData == nil && elapsedMs < 1500 && nonUTF8Parsed.contains(where: { $0.pid == 202 })
+
+            ctx.expect(fpOK
+                       && rBg.profileID == "com.mitchellh.ghostty"
+                       && rMultiTab.profileID == SceneCatalog.claudeCodeID
+                       && rExpired.profileID == "com.mitchellh.ghostty"
+                       && rFuture.profileID == "com.mitchellh.ghostty"
+                       && rCrossTerm.profileID == "global"
+                       && webProbeOK
+                       && proberOK,
+                       "复合场景负例边界、多标签消歧、Hook 跨终端隔离与探测硬超时容错",
+                       detail: "fp=\(fpOK) bg=\(rBg.profileID) multi=\(rMultiTab.profileID) exp=\(rExpired.profileID) fut=\(rFuture.profileID) cross=\(rCrossTerm.profileID) web=\(webProbeOK) prober=\(proberOK)(ms=\(elapsedMs))")
+        }
     }
 }
 
@@ -399,10 +533,7 @@ enum LiveSceneProber {
         let bid = app.bundleIdentifier
         let name = app.localizedName
         let pid = app.processIdentifier
-        let needTitle = SceneMatcher.needsLivePolling(bundleID: bid)
-            || (bid?.contains(".app.") == true)
-            || (bid?.localizedCaseInsensitiveContains("webapp") == true)
-        let title = needTitle ? focusedWindowTitle(pid: pid) : nil
+        let title = SceneMatcher.needsAsyncProbe(bundleID: bid) ? focusedWindowTitle(pid: pid) : nil
         let procs = FocusInput.isTerminalApp(bid) ? terminalDescendants(rootPID: pid) : []
         return SceneProbeSnapshot(bundleID: bid, appName: name, windowTitle: title, terminalProcesses: procs)
     }
@@ -412,10 +543,11 @@ enum LiveSceneProber {
         AXUIElementSetMessagingTimeout(appEl, 0.2)
         var winRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
-              let winRef else {
+              let winRef,
+              CFGetTypeID(winRef) == AXUIElementGetTypeID() else {
             return nil
         }
-        let winEl = winRef as! AXUIElement
+        let winEl = unsafeBitCast(winRef, to: AXUIElement.self)
         AXUIElementSetMessagingTimeout(winEl, 0.2)
         var titleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(winEl, kAXTitleAttribute as CFString, &titleRef) == .success,
@@ -425,29 +557,57 @@ enum LiveSceneProber {
         return title
     }
 
-    private static func terminalDescendants(rootPID: Int32) -> [TerminalProcessInfo] {
+    /// 有界超时抓取子进程 stdout：异步消费管道防死锁，超时先 SIGTERM 再 SIGKILL，绝不挂死 probeQueue。
+    static func runProcessCapture(executable: String, arguments: [String], timeoutSeconds: TimeInterval) -> Data? {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-axo", "pid=,ppid=,stat=,command="]
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
+
+        let procDone = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in procDone.signal() }
         do {
             try p.run()
         } catch {
-            return []
+            return nil
         }
-        let done = DispatchSemaphore(value: 0)
-        p.terminationHandler = { _ in done.signal() }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        if done.wait(timeout: .now() + 0.4) == .timedOut {
+
+        let readLock = NSLock()
+        var captured = Data()
+        let readDone = DispatchSemaphore(value: 0)
+        let readerHandle = pipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            let chunk = readerHandle.readDataToEndOfFile()
+            readLock.withLock { captured = chunk }
+            readDone.signal()
+        }
+
+        let budget = max(0.05, timeoutSeconds)
+        if procDone.wait(timeout: .now() + budget) == .timedOut {
+            let pid = p.processIdentifier
             p.terminate()
+            if procDone.wait(timeout: .now() + 0.15) == .timedOut, p.isRunning, pid > 0 {
+                kill(pid, SIGKILL)
+                _ = procDone.wait(timeout: .now() + 0.15)
+            }
+            return nil
+        }
+        _ = readDone.wait(timeout: .now() + 0.15)
+        guard p.terminationStatus == 0 else { return nil }
+        return readLock.withLock { captured }
+    }
+
+    private static func terminalDescendants(rootPID: Int32) -> [TerminalProcessInfo] {
+        guard let data = runProcessCapture(executable: "/bin/ps",
+                                           arguments: ["-axo", "pid=,ppid=,stat=,command="],
+                                           timeoutSeconds: 0.4) else {
             return []
         }
-        guard p.terminationStatus == 0,
-              let text = String(data: data, encoding: .utf8) else {
-            return []
-        }
+        // 整机进程命令行可能含非 UTF-8 字节：有损解码保证目标终端进程树仍可正常解析。
+        let text = String(decoding: data, as: UTF8.self)
         return SceneMatcher.parsePSOutput(text, rootPID: rootPID)
     }
 }

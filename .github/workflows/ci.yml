@@ -161,20 +161,43 @@ jobs:
             rm -rf "$TMP_RES"
             exit 1
           fi
-          # 负例自检：缺失或伪造非 PNG 品牌图标时，16 项品牌门禁必须硬失败退出
+          # 负例自检（逐项隔离校验）：非 PNG / 缺失 / .DS_Store 旁车 / 符号链接均必须被 16 项品牌门禁拦截
+          BRAND_BAK="$(mktemp -d)"
+          cp -R dist/AgentController.app/Contents/Resources/BrandLogos "$BRAND_BAK/BrandLogos"
           printf 'not-a-png' > "$TMP_RES/BrandLogos/agy_cli.png"
           if bash scripts/check-brand-assets.sh "$TMP_RES" >/dev/null 2>&1; then
             echo "::error::伪造非 PNG 的 agy_cli.png 未被品牌门禁拦截"
-            rm -rf "$TMP_RES"
+            rm -rf "$TMP_RES" "$BRAND_BAK"
             exit 1
           fi
           rm -f "$TMP_RES/BrandLogos/agy_cli.png"
           if bash scripts/check-brand-assets.sh "$TMP_RES" >/dev/null 2>&1; then
             echo "::error::缺失 agy_cli.png 时品牌门禁未返回非零退出码"
-            rm -rf "$TMP_RES"
+            rm -rf "$TMP_RES" "$BRAND_BAK"
             exit 1
           fi
-          rm -rf "$TMP_RES"
+          cp "$BRAND_BAK/BrandLogos/agy_cli.png" "$TMP_RES/BrandLogos/agy_cli.png"
+          touch "$TMP_RES/BrandLogos/.DS_Store"
+          if bash scripts/check-brand-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::BrandLogos 含 .DS_Store 旁车文件未被品牌门禁拦截"
+            rm -rf "$TMP_RES" "$BRAND_BAK"
+            exit 1
+          fi
+          rm -f "$TMP_RES/BrandLogos/.DS_Store"
+          ln -sf "$BRAND_BAK/BrandLogos/agy_cli.png" "$TMP_RES/BrandLogos/agy_cli.png"
+          if bash scripts/check-brand-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::符号链接品牌图标未被品牌门禁拦截"
+            rm -rf "$TMP_RES" "$BRAND_BAK"
+            exit 1
+          fi
+          rm -rf "$TMP_RES/BrandLogos"
+          ln -s "$BRAND_BAK/BrandLogos" "$TMP_RES/BrandLogos"
+          if bash scripts/check-brand-assets.sh "$TMP_RES" >/dev/null 2>&1; then
+            echo "::error::符号链接 BrandLogos 目录未被品牌门禁拦截"
+            rm -rf "$TMP_RES" "$BRAND_BAK"
+            exit 1
+          fi
+          rm -rf "$TMP_RES" "$BRAND_BAK"
       - name: 构建实机测试包（AgentController-Test.zip）
         shell: bash
         run: |

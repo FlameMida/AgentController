@@ -24,8 +24,11 @@ enum SpotifyCommand: String, CaseIterable, Sendable {
 enum SpotifyControl {
 
     static let bundleID = "com.spotify.client"
-    /// 专用后台串行队列：绝不阻塞主线程或 MappingEngine 按键分发。
+    /// 专用后台串行队列 + 折叠状态：连续按键期间最多保留 1 个待执行最新命令，防 Spotify 卡顿时队列积压。
     private static let queue = DispatchQueue(label: "com.agentcontroller.spotify", qos: .utility)
+    private static let pendingLock = NSLock()
+    private static var isDraining = false
+    private static var pendingRequest: (command: SpotifyCommand, onLog: (@Sendable (String) -> Void)?)?
 
     static func script(for command: SpotifyCommand) -> String {
         switch command {
@@ -80,8 +83,26 @@ enum SpotifyControl {
     }
 
     static func dispatch(_ command: SpotifyCommand, onLog: (@Sendable (String) -> Void)? = nil) {
+        let shouldStart: Bool = pendingLock.withLock {
+            pendingRequest = (command, onLog)
+            if isDraining { return false }
+            isDraining = true
+            return true
+        }
+        guard shouldStart else { return }
         queue.async {
-            _ = execute(command, onLog: onLog)
+            while true {
+                let next: (command: SpotifyCommand, onLog: (@Sendable (String) -> Void)?)? = pendingLock.withLock {
+                    if let req = pendingRequest {
+                        pendingRequest = nil
+                        return req
+                    }
+                    isDraining = false
+                    return nil
+                }
+                guard let next else { break }
+                _ = execute(next.command, onLog: next.onLog)
+            }
         }
     }
 
@@ -90,6 +111,7 @@ enum SpotifyControl {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executable)
         p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         let done = DispatchSemaphore(value: 0)
@@ -103,7 +125,7 @@ enum SpotifyControl {
         if done.wait(timeout: .now() + budget) == .timedOut {
             let pid = p.processIdentifier
             p.terminate()
-            if done.wait(timeout: .now() + 0.15) == .timedOut, pid > 0 {
+            if done.wait(timeout: .now() + 0.15) == .timedOut, p.isRunning, pid > 0 {
                 kill(pid, SIGKILL)
                 _ = done.wait(timeout: .now() + 0.15)
             }

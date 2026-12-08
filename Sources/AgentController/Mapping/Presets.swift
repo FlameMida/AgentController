@@ -189,19 +189,14 @@ enum Presets {
     static let chrome = Preset(
         id: "browser_chrome",
         displayName: "Google Chrome",
-        note: "控制模式内：左右=切换标签页、Home=聚焦地址栏(⌘L)、菜单=搜索标签页(⌘K)。",
+        note: "OK=确认(Return)；控制模式内左右=切换标签页、Home=聚焦地址栏(⌘L)、菜单=搜索标签页(⌘K)。",
         bundleID: SceneCatalog.chromeID,
         bindings: [
-            "left": KeyBinding(tap: .tabJump(dir: -1, index: nil),
-                               layers: ["2": .tabJump(dir: -1, index: nil)]),
-            "right": KeyBinding(tap: .tabJump(dir: 1, index: nil),
-                                layers: ["2": .tabJump(dir: 1, index: nil)]),
-            "up": KeyBinding(tap: ks("page_up")),
-            "down": KeyBinding(tap: ks("page_down")),
-            "ok": KeyBinding(tap: ks("return")),
-            "back": KeyBinding(tap: ks("left_bracket", ["left_cmd"])),
-            "home": KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
-            "menu": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "left":  KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right": KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
+            "ok":    KeyBinding(tap: ks("return")),
+            "home":  KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "menu":  KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
         ]
     )
 
@@ -223,16 +218,13 @@ enum Presets {
     static let claudeCode = Preset(
         id: "scene_claude_code",
         displayName: "Claude Code",
-        note: "命中终端前台 claude 子进程或 Hooks 联动；返回长按=清空输入行(⌃U)，控制模式内 OK=批准(Return)、返回=拒绝/打断(Esc)、菜单=权限模式(⇧Tab)、Home=展开推理(⌃O)。",
+        note: "命中终端前台 claude 子进程或 Hooks 联动；控制模式内 OK=批准(Return)、返回=拒绝/打断(Esc)、菜单=权限模式(⇧Tab)、Home=展开推理(⌃O)。",
         bundleID: SceneCatalog.claudeCodeID,
         bindings: [
             "ok":   KeyBinding(layers: ["2": ks("return")]),
-            "back": KeyBinding(hold: ks("u", ["left_ctrl"]),
-                               layers: ["2": ks("escape")]),
+            "back": KeyBinding(layers: ["2": ks("escape")]),
             "menu": KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
             "home": KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
-            "up":   KeyBinding(layers: ["2": ks("up_arrow")]),
-            "down": KeyBinding(layers: ["2": ks("down_arrow")]),
         ]
     )
 
@@ -417,9 +409,7 @@ enum Presets {
     /// 13 个 V1 官方内置场景（与 SceneCatalog.all 一一对应，新装与 v11 -> v12 迁移自动无损补齐）。
     static let officialScenes: [Preset] = agentPresets + musicPresets + [chrome, feishu]
 
-    static let workPresets: [Preset] = [
-        claudeCode, claudeDesktop, codexCLI, chatGPT, antigravity, antigravityCLI, piAgent,
-        spotify, youtubeMusic, qqMusic, neteaseMusic,
+    static let workPresets: [Preset] = agentPresets + musicPresets + [
         ghosttyAI, codexDesktop, chrome, safari, weChat,
     ]
 

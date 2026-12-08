@@ -84,7 +84,7 @@ enum SceneCatalog {
             profileID: claudeCodeID,
             category: .agent,
             displayName: "Claude Code",
-            badge: "终端 CLI + Hooks",
+            badge: "终端 CLI",
             matchSummary: "终端前台子进程 claude 或 Hooks 活跃联动",
             bundleIDs: [],
             terminalCommands: ["claude", "claude-code"],

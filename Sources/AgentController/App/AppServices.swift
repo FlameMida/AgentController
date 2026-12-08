@@ -965,8 +965,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     var onSeizeState: ((Bool) -> Void)?
     /// 引擎路径上的每个按键事件（GUI「按下即亮」）。回调线程=事件来源线程。
     var onButtonEvent: ((ButtonEvent) -> Void)?
-    var onActiveApplication: ((String?) -> Void)?
-    /// 权威生效场景变化钩子（跨线程安全，消费方如需改 UI 自行切主线程）。
+    /// 权威生效场景变化钩子（按状态序号严格保序回调，消费方如需改 UI 自行切主线程）。
     var onActiveSceneChanged: ((ResolvedScene) -> Void)?
 
     /// 最近一个「非本进程」的前台应用（防止本 App 自己的设置窗口污染 per-app profile）。
@@ -974,10 +973,17 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
 
     /// 权威生效场景状态锁（NSWorkspace 主线程、终端/浏览器后台探测队列与 Hook 线程共享）。
     private let sceneLock = NSLock()
+    /// 回调串行锁（仅包覆下发，与 sceneLock 解耦避免重入死锁，并保证并发切场景不乱序倒挂）。
+    private let deliveryLock = NSRecursiveLock()
     private var _activeScene: ResolvedScene = .global
     private var configuredProfileIDs: Set<String>
     private var recentClaudeHookAt: Date?
+    private var recentClaudeHookBundleID: String?
+    private var lastSawClaudeProcess = false
     private var lastSnapshot: SceneProbeSnapshot?
+    private var activationGeneration: UInt64 = 0
+    private var stateSequence: UInt64 = 0
+    private var lastDeliveredSequence: UInt64 = 0
     private let probeQueue = DispatchQueue(label: "com.agentcontroller.scene.probe", qos: .utility)
     private var pollTimer: DispatchSourceTimer?
     private var isInvalidated = false
@@ -985,6 +991,19 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     /// 当前权威生效场景（贯穿 MappingEngine / VoiceRuleStore / AppModel / OverlayCenter）。
     var activeScene: ResolvedScene {
         sceneLock.withLock { _activeScene }
+    }
+
+    /// 当前激活代际号（供自测模拟旧异步探测迟到被丢弃）。
+    var currentActivationGeneration: UInt64 {
+        sceneLock.withLock { activationGeneration }
+    }
+
+    @discardableResult
+    func bumpActivationGeneration() -> UInt64 {
+        sceneLock.withLock {
+            activationGeneration &+= 1
+            return activationGeneration
+        }
     }
 
     /// 外部 App 的 MRU 栈（最新在前，最多 3 个；[0]=当前前台，[1]=上一个）。
@@ -1035,13 +1054,18 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
         self.verbose = verbose
         self.configuredProfileIDs = Set(config.profiles.keys)
         engine = MappingEngine(config: config, runner: runner, delegate: self)
-        guard observeWorkspace else { return }
-        // 启动时用当前前台 app seed（忽略自己）。
+        if observeWorkspace {
+            startWorkspaceObservation()
+        }
+    }
+
+    /// 幂等开启前台应用监听与首轮场景探测（推荐先挂好 onActiveSceneChanged 再调用，避免竞态与漏回调）。
+    func startWorkspaceObservation() {
+        guard activateObserver == nil else { return }
         let myPid = ProcessInfo.processInfo.processIdentifier
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != myPid {
             handleActivatedExternalApp(front)
         }
-        // 前台 app 变化 → 自动切场景。忽略本进程（设置窗口拿到前台不改场景）。
         activateObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { [weak self] note in
             guard let self,
@@ -1054,95 +1078,141 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     private func handleActivatedExternalApp(_ app: NSRunningApplication) {
         lastExternalApplication = app
         pushMRU(app)
-        // 先用轻量 Bundle ID / 名称立即切换，消除桌面 App 切换延迟；终端/浏览器再异步做内容探测。
+        let gen = bumpActivationGeneration()
+        // 先用轻量 Bundle ID / 名称立即切换，消除桌面 App 切换延迟；终端/浏览器/WebApp 再异步做内容探测。
         let quick = SceneProbeSnapshot(bundleID: app.bundleIdentifier, appName: app.localizedName)
-        _ = resolveAndApply(snapshot: quick)
+        _ = resolveAndApply(snapshot: quick, expectedGeneration: gen)
         if SceneMatcher.needsLivePolling(bundleID: app.bundleIdentifier) {
-            scheduleAsyncProbe(for: app)
-            startLivePolling(for: app)
+            scheduleAsyncProbe(for: app, generation: gen)
+            startLivePolling(for: app, generation: gen)
+        } else if SceneMatcher.isWebAppBundle(app.bundleIdentifier) {
+            stopLivePolling()
+            scheduleAsyncProbe(for: app, generation: gen)
         } else {
             stopLivePolling()
         }
     }
 
-    /// 纯逻辑解析并应用权威场景（可供自测直接驱动快照与配置热更新）。
+    /// 纯逻辑解析并应用权威场景（可供自测直接驱动快照、代际防倒灌与配置热更新）。
     @discardableResult
-    func resolveAndApply(snapshot: SceneProbeSnapshot, now: Date = Date()) -> ResolvedScene {
-        let (resolved, changed): (ResolvedScene, Bool) = sceneLock.withLock {
+    func resolveAndApply(snapshot: SceneProbeSnapshot,
+                         expectedGeneration: UInt64? = nil,
+                         now: Date = Date()) -> ResolvedScene {
+        let outcome: (scene: ResolvedScene, changed: Bool, seq: UInt64) = sceneLock.withLock {
+            guard !isInvalidated else { return (_activeScene, false, 0) }
+            if let expectedGeneration, expectedGeneration != activationGeneration {
+                return (_activeScene, false, 0)
+            }
+            // 若终端进程树从包含 claude 变为不含 claude（用户已退出 CLI），立即清零旧 Hook 窗口防粘滞。
+            if FocusInput.isTerminalApp(snapshot.bundleID) {
+                if !snapshot.terminalProcesses.isEmpty {
+                    let hasClaude = snapshot.terminalProcesses.contains {
+                        $0.isForegroundProcessGroup && SceneMatcher.matchAgentCommand($0.command) == SceneCatalog.claudeCodeID
+                    }
+                    if lastSawClaudeProcess && !hasClaude {
+                        recentClaudeHookAt = nil
+                        recentClaudeHookBundleID = nil
+                    }
+                    lastSawClaudeProcess = hasClaude
+                }
+            } else {
+                lastSawClaudeProcess = false
+            }
+
             lastSnapshot = snapshot
             let next = SceneMatcher.resolve(
                 snapshot: snapshot,
                 configuredProfiles: configuredProfileIDs,
                 recentClaudeHookAt: recentClaudeHookAt,
+                recentClaudeHookBundleID: recentClaudeHookBundleID,
                 now: now
             )
             let diff = next != _activeScene
             _activeScene = next
-            return (next, diff)
+            guard diff else { return (next, false, 0) }
+            stateSequence &+= 1
+            return (next, true, stateSequence)
         }
-        if changed {
-            applyResolvedScene(resolved)
+        if outcome.changed {
+            deliverResolvedScene(outcome.scene, sequence: outcome.seq)
         }
-        return resolved
+        return outcome.scene
     }
 
-    private func applyResolvedScene(_ scene: ResolvedScene) {
+    private func deliverResolvedScene(_ scene: ResolvedScene, sequence: UInt64) {
+        deliveryLock.lock()
+        defer { deliveryLock.unlock() }
+        guard sequence > lastDeliveredSequence else { return }
+        let invalidated = sceneLock.withLock { isInvalidated }
+        guard !invalidated else { return }
+        lastDeliveredSequence = sequence
         engine.setActiveProfile(scene.profileID == "global" ? nil : scene.profileID)
-        onActiveApplication?(scene.profileID == "global" ? scene.bundleID : scene.profileID)
         onActiveSceneChanged?(scene)
     }
 
     /// 配置热更新：同步引擎与可用场景集合，立即按最近快照重算当前权威场景（如删除官方场景后即时降级）。
     func updateConfig(_ config: MappingConfig, now: Date = Date()) {
         engine.setConfig(config)
-        let (resolved, shouldApply): (ResolvedScene?, Bool) = sceneLock.withLock {
+        let outcome: (scene: ResolvedScene?, seq: UInt64) = sceneLock.withLock {
             configuredProfileIDs = Set(config.profiles.keys)
-            guard let snap = lastSnapshot else { return (nil, false) }
+            guard !isInvalidated, let snap = lastSnapshot else { return (nil, 0) }
             let next = SceneMatcher.resolve(
                 snapshot: snap,
                 configuredProfiles: configuredProfileIDs,
                 recentClaudeHookAt: recentClaudeHookAt,
+                recentClaudeHookBundleID: recentClaudeHookBundleID,
                 now: now
             )
-            let diff = next != _activeScene
+            guard next != _activeScene else { return (nil, 0) }
             _activeScene = next
-            return (next, diff)
+            stateSequence &+= 1
+            return (next, stateSequence)
         }
-        if shouldApply, let resolved {
-            applyResolvedScene(resolved)
+        if let scene = outcome.scene {
+            deliverResolvedScene(scene, sequence: outcome.seq)
         }
     }
 
-    /// 接收外部 Agent Hook 事件（如 Claude Code events.sock）：刷新活跃时间戳并即时复查前台终端。
+    /// 接收外部 Agent Hook 事件（如 Claude Code events.sock）：活跃态刷新加权窗口，agentDone 清零防粘滞。
     func noteAgentHookEvent(_ event: AgentEvent, now: Date = Date()) {
         guard event.kind != .showUI else { return }
-        if event.source.lowercased().contains("claude") {
-            let recheckSnap: SceneProbeSnapshot? = sceneLock.withLock {
+        guard event.source.lowercased().contains("claude") else { return }
+        let recheck: (snap: SceneProbeSnapshot?, gen: UInt64) = sceneLock.withLock {
+            guard !isInvalidated else { return (nil, 0) }
+            if event.kind == .agentDone {
+                recentClaudeHookAt = nil
+                recentClaudeHookBundleID = nil
+            } else {
                 recentClaudeHookAt = now
-                return lastSnapshot
+                if let snap = lastSnapshot, FocusInput.isTerminalApp(snap.bundleID) {
+                    recentClaudeHookBundleID = snap.bundleID
+                } else {
+                    recentClaudeHookBundleID = nil
+                }
             }
-            if let snap = recheckSnap, FocusInput.isTerminalApp(snap.bundleID) {
-                _ = resolveAndApply(snapshot: snap, now: now)
-            }
+            return (lastSnapshot, activationGeneration)
+        }
+        if let snap = recheck.snap, FocusInput.isTerminalApp(snap.bundleID) {
+            _ = resolveAndApply(snapshot: snap, expectedGeneration: recheck.gen, now: now)
         }
     }
 
-    private func scheduleAsyncProbe(for app: NSRunningApplication) {
+    private func scheduleAsyncProbe(for app: NSRunningApplication, generation: UInt64) {
         probeQueue.async { [weak self] in
             guard let self else { return }
-            let invalidated = self.sceneLock.withLock { self.isInvalidated }
-            guard !invalidated, !app.isTerminated else { return }
+            let valid = self.sceneLock.withLock { !self.isInvalidated && self.activationGeneration == generation }
+            guard valid, !app.isTerminated else { return }
             let snap = LiveSceneProber.probe(app: app)
-            _ = self.resolveAndApply(snapshot: snap)
+            _ = self.resolveAndApply(snapshot: snap, expectedGeneration: generation)
         }
     }
 
     /// 仅在前台为终端或浏览器时启用 500ms 后台轻探测，切离后立即停表（零空转）。
-    private func startLivePolling(for app: NSRunningApplication) {
+    private func startLivePolling(for app: NSRunningApplication, generation: UInt64) {
         sceneLock.withLock {
             pollTimer?.cancel()
             pollTimer = nil
-            guard !isInvalidated else { return }
+            guard !isInvalidated, activationGeneration == generation else { return }
             let timer = DispatchSource.makeTimerSource(queue: probeQueue)
             timer.schedule(deadline: .now() + .milliseconds(500),
                            repeating: .milliseconds(500),
@@ -1152,8 +1222,13 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                     self?.stopLivePolling()
                     return
                 }
+                let valid = self.sceneLock.withLock { !self.isInvalidated && self.activationGeneration == generation }
+                guard valid else {
+                    self.stopLivePolling()
+                    return
+                }
                 let snap = LiveSceneProber.probe(app: app)
-                _ = self.resolveAndApply(snapshot: snap)
+                _ = self.resolveAndApply(snapshot: snap, expectedGeneration: generation)
             }
             pollTimer = timer
             timer.resume()
@@ -1171,6 +1246,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     func invalidate() {
         sceneLock.withLock {
             isInvalidated = true
+            activationGeneration &+= 1
             pollTimer?.cancel()
             pollTimer = nil
         }
@@ -1219,10 +1295,6 @@ private final class VoiceRuleStore: @unchecked Sendable {
         self.sceneProfileID = scene.profileID == "global" ? nil : scene.profileID
         self.bundleID = scene.bundleID
         lock.unlock()
-    }
-
-    func update(bundleID: String?) {
-        lock.lock(); self.bundleID = bundleID; lock.unlock()
     }
 
     func update(probes: [VoiceToolID: VoiceProbeResult]) {
@@ -1439,12 +1511,13 @@ final class AppServices {
             let config = loadOrCreateConfig(at: options.configPath)
             voiceRuleStore.update(config: config)
             voiceRuleStore.update(probes: VoiceHotkeyProber.probeAll())
-            let km = KeyMapperApp(config: config, verbose: options.verbose)
-            voiceRuleStore.update(scene: km.activeScene)
+            let km = KeyMapperApp(config: config, verbose: options.verbose, observeWorkspace: false)
             km.onActiveSceneChanged = { [weak self, weak voiceRuleStore] scene in
                 voiceRuleStore?.update(scene: scene)
                 self?.onActiveSceneChanged?(scene)
             }
+            km.startWorkspaceObservation()
+            voiceRuleStore.update(scene: km.activeScene)
             if options.perAppVoiceRouting {
                 voiceApp.resolveTriggerConfig = { [weak voiceRuleStore] in
                     voiceRuleStore?.resolve() ?? VoiceTriggerConfig()
@@ -1523,6 +1596,10 @@ final class AppServices {
         }
         eventListener.log = { log("EVENT \($0)") }
         eventListener.onEvent = { [weak self] event in
+            if event.kind == .showUI {
+                self?.onShowUI?()
+                return
+            }
             self?.keyMapper?.noteAgentHookEvent(event)
             AgentNotifier.notify(event) { log("EVENT \($0)") }
         }
@@ -1638,6 +1715,8 @@ final class AppServices {
 
     /// 权威生效场景变化通知（终端/浏览器/前台 App 切换后回调，接线方自行切主线程）。
     var onActiveSceneChanged: ((ResolvedScene) -> Void)?
+    /// 第二实例通过 events.sock 请求弹出设置窗口回调（start() 前一次性接线，消除并发竞态）。
+    var onShowUI: (() -> Void)?
 
     /// 体检「重建通道」：重装 hidutil 映射（TapEngine 内部含 tap 健康自愈）。
     /// 暂停/恢复遥控（UI 菜单栏面板的暂停 toggle 入口）。幂等。

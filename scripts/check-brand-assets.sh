@@ -14,6 +14,10 @@ RES_DIR="$1"
 BRAND_DIR="$RES_DIR/BrandLogos"
 FAIL=0
 
+if [ -L "$BRAND_DIR" ]; then
+    echo "FAIL  拒绝符号链接品牌资源目录: $BRAND_DIR" >&2
+    exit 1
+fi
 if [ ! -d "$BRAND_DIR" ]; then
     echo "FAIL  缺少品牌资源目录: $BRAND_DIR" >&2
     exit 1
@@ -46,13 +50,13 @@ for logo in "${EXPECTED_LOGOS[@]}"; do
     elif [ ! -f "$LOGO_PATH" ] || [ ! -s "$LOGO_PATH" ]; then
         echo "FAIL  缺少或空文件官方品牌图标: $LOGO_PATH" >&2
         FAIL=1
-    elif ! file "$LOGO_PATH" | grep -q "PNG image data"; then
+    elif ! file -b -- "$LOGO_PATH" | grep -q "^PNG image data"; then
         echo "FAIL  官方品牌图标非 PNG 格式: $LOGO_PATH" >&2
         FAIL=1
     fi
 done
 
-JUNK="$(find "$BRAND_DIR" \( -name '.DS_Store' -o -name '._*' \) 2>/dev/null || true)"
+JUNK="$(find "$BRAND_DIR/" \( -name '.DS_Store' -o -name '._*' \))"
 if [ -n "$JUNK" ]; then
     echo "FAIL  品牌资源目录发现旁车污染文件: $JUNK" >&2
     FAIL=1

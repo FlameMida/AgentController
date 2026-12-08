@@ -1392,15 +1392,19 @@ enum SelfTest {
 
             let defCfg = defaultConfig()
             let missingDef = expectedOfficialIDs.filter { defCfg.profiles[$0] == nil }
-            let agentIDs = Array(expectedOfficialIDs.prefix(7))
             let protectedBaseKeys = ["up", "down", "left", "right", "back"]
-            let baseTapViolations = agentIDs.flatMap { pid -> [String] in
+            let baseViolations = expectedOfficialIDs.flatMap { pid -> [String] in
                 let p = defCfg.profiles[pid] ?? [:]
-                return protectedBaseKeys.compactMap { k in p[k]?.tap != nil ? "\(pid).\(k).tap" : nil }
+                return protectedBaseKeys.flatMap { k -> [String] in
+                    var items: [String] = []
+                    if p[k]?.tap != nil { items.append("\(pid).\(k).tap") }
+                    if p[k]?.hold != nil { items.append("\(pid).\(k).hold") }
+                    return items
+                }
             }
-            expect(missingDef.isEmpty && baseTapViolations.isEmpty,
+            expect(missingDef.isEmpty && baseViolations.isEmpty,
                    "新装默认配置预装全部 13 个官方场景且严守层 0 保护",
-                   "missingDef=\(missingDef) violations=\(baseTapViolations)")
+                   "missingDef=\(missingDef) violations=\(baseViolations)")
         }
     }
 
@@ -1446,14 +1450,49 @@ enum SelfTest {
             km.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "ok"), now: t0.addingTimeInterval(5))
             let afterHook = km.activeScene.profileID
 
+            // 审查回归 1：Hook 跨终端不劫持（Ghostty 的 Hook 不得把 iTerm2 普通 zsh 误判为 claude_code）
+            let snapITerm = SceneProbeSnapshot(
+                bundleID: "com.googlecode.iterm2",
+                appName: "iTerm2",
+                terminalProcesses: [TerminalProcessInfo(pid: 503, ppid: 200, stat: "S+", command: "-zsh")]
+            )
+            let iTermScene = km.resolveAndApply(snapshot: snapITerm, now: t0.addingTimeInterval(8))
+
+            // 审查回归 2：运行 claude -> 收到 agentDone / 进程退出回到 zsh 时立即切回宿主 Ghostty，绝不粘滞 120s
+            _ = km.resolveAndApply(snapshot: snapClaude, now: t0.addingTimeInterval(10))
+            km.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "wait"), now: t0.addingTimeInterval(11))
+            km.noteAgentHookEvent(AgentEvent(kind: .agentDone, source: "claude-code", session: "s1", cwd: "/tmp", message: "done"), now: t0.addingTimeInterval(12))
+            let afterExitDone = km.resolveAndApply(snapshot: snapShell, now: t0.addingTimeInterval(13))
+
+            // 即使未发 agentDone，仅凭 claude 进程退出为 zsh 也必须清零旧 Hook 窗口即时切回
+            _ = km.resolveAndApply(snapshot: snapClaude, now: t0.addingTimeInterval(20))
+            km.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "wait2"), now: t0.addingTimeInterval(21))
+            let afterExitProc = km.resolveAndApply(snapshot: snapShell, now: t0.addingTimeInterval(22))
+
+            // 审查回归 3：旧代际在途异步探测迟到返回，绝不可反写覆盖新前台场景（Spotify）
+            let oldGen = km.currentActivationGeneration
+            let newGen = km.bumpActivationGeneration()
+            let snapSpotify = SceneProbeSnapshot(bundleID: SceneCatalog.spotifyID, appName: "Spotify")
+            let spotifyScene = km.resolveAndApply(snapshot: snapSpotify, expectedGeneration: newGen, now: t0.addingTimeInterval(30))
+            let staleResult = km.resolveAndApply(snapshot: snapClaude, expectedGeneration: oldGen, now: t0.addingTimeInterval(31))
+
             km.invalidate()
+            // 审查回归 4：invalidate 后在途探测不再改写状态
+            let afterInvalidate = km.resolveAndApply(snapshot: snapClaude, now: t0.addingTimeInterval(40))
+
             expect(s1.profileID == SceneCatalog.claudeCodeID
                    && sAfterDelete.profileID == "com.mitchellh.ghostty"
                    && beforeHook == "com.mitchellh.ghostty"
                    && afterHook == SceneCatalog.claudeCodeID
+                   && iTermScene.profileID == "global"
+                   && afterExitDone.profileID == "com.mitchellh.ghostty"
+                   && afterExitProc.profileID == "com.mitchellh.ghostty"
+                   && spotifyScene.profileID == SceneCatalog.spotifyID
+                   && staleResult.profileID == SceneCatalog.spotifyID
+                   && afterInvalidate.profileID == SceneCatalog.spotifyID
                    && history.contains(SceneCatalog.claudeCodeID),
-                   "KeyMapperApp 复合场景切换、Hooks 联动与配置热更新降级",
-                   "s1=\(s1.profileID) afterDel=\(sAfterDelete.profileID) beforeHook=\(beforeHook) afterHook=\(afterHook) hist=\(history)")
+                   "KeyMapperApp 复合场景切换、Hooks 防粘滞/跨终端隔离、旧探测代际防倒灌与配置热更新降级",
+                   "s1=\(s1.profileID) afterDel=\(sAfterDelete.profileID) beforeHook=\(beforeHook) afterHook=\(afterHook) iterm=\(iTermScene.profileID) exitDone=\(afterExitDone.profileID) exitProc=\(afterExitProc.profileID) stale=\(staleResult.profileID) afterInv=\(afterInvalidate.profileID)")
         }
         MappingEngine.uiCaptureSelfCheck(into: ctx)
         MappingEngine.baseOverrideSelfCheck(into: ctx)
@@ -3796,14 +3835,22 @@ enum SelfTest {
             let hasClaudeCodeHUD = hudTexts.contains { $0.contains("⌃O") }
                 && hudTexts.contains { $0.contains("⇧Tab") || $0.contains("Tab") }
             let hints = HintBarCatalog.hints(forLayer: 2, config: defCfg, profile: SceneCatalog.claudeCodeID, model: .rc003)
-            let hintsOK = !hints.isEmpty && hints.allSatisfy { !SecureInputTips.containsEmoji($0.text) }
+            let hintTexts = hints.map(\.text)
+            let hintsOK = !hints.isEmpty
+                && hintTexts.contains { $0.contains("⌃O") }
+                && hintTexts.contains { $0.contains("⇧Tab") || $0.contains("Tab") }
+                && hints.allSatisfy { !SecureInputTips.containsEmoji($0.text) }
+            let snapNames = SnapshotRunner.sceneSnapshotNames
+            let snapOK = snapNames.contains("profiles-all-light")
+                && snapNames.contains("profiles-agent-light")
+                && snapNames.contains("profiles-music-dark")
             let namesOK = profileDisplayName(SceneCatalog.claudeCodeID) == "Claude Code"
                 && profileDisplayName(SceneCatalog.antigravityCLIID) == "Antigravity CLI"
                 && profileDisplayName(SceneCatalog.youtubeMusicID) == "YouTube Music"
                 && profileDisplayName(SceneCatalog.piAgentID) == "Pi Coding Agent"
-            expect(hasClaudeCodeHUD && hintsOK && namesOK,
+            expect(hasClaudeCodeHUD && hintsOK && snapOK && namesOK,
                    "终端运行 Claude Code 进入层 2 时 HUD 与提示条展示 Claude Code 专属映射",
-                   "hud=\(hudTexts) hints=\(hints.count) names=(\(profileDisplayName(SceneCatalog.claudeCodeID)),\(profileDisplayName(SceneCatalog.antigravityCLIID)),\(profileDisplayName(SceneCatalog.youtubeMusicID)))")
+                   "hud=\(hudTexts) hints=\(hintTexts) snaps=\(snapNames) names=(\(profileDisplayName(SceneCatalog.claudeCodeID)),\(profileDisplayName(SceneCatalog.antigravityCLIID)),\(profileDisplayName(SceneCatalog.youtubeMusicID)))")
         }
     }
 }

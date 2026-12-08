@@ -13,15 +13,15 @@ struct ProfilePage: View {
     @State private var hoveredProfile: String?
 
     private var filteredProfiles: [String] {
-        SceneBrandLogoResolver.filteredProfileIDs(in: model.config.profiles, tab: nav.profileFilter)
+        ProfileSceneFilter.filteredProfileIDs(in: model.config.profiles, tab: nav.profileFilter)
     }
 
     private var groupTitle: String {
         switch nav.profileFilter {
         case .all:   return "场景列表"
-        case .agent: return "主流 AI Agent（7 款内置）"
-        case .music: return "音乐播放器（4 款内置）"
-        case .work:  return "日常效率与自定义应用"
+        case .agent: return "主流 AI Agent（\(filteredProfiles.count)）"
+        case .music: return "音乐播放器（\(filteredProfiles.count)）"
+        case .work:  return "日常效率与自定义应用（\(filteredProfiles.count)）"
         }
     }
 
@@ -34,7 +34,7 @@ struct ProfilePage: View {
 
                 Picker("场景分类", selection: $nav.profileFilter) {
                     ForEach(ProfileFilterTab.allCases) { tab in
-                        Text("\(tab.title) (\(SceneBrandLogoResolver.count(in: model.config.profiles, tab: tab)))")
+                        Text("\(tab.title) (\(ProfileSceneFilter.count(in: model.config.profiles, tab: tab)))")
                             .tag(tab)
                     }
                 }
@@ -128,10 +128,10 @@ struct ProfilePage: View {
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(.medium)).lineLimit(1)
                     if let badge, !badge.isEmpty {
-                        SceneMetaBadge(text: badge, style: .neutral)
+                        SceneMetaBadge(text: badge)
                     }
                     if hooksSupported {
-                        SceneMetaBadge(text: "Hooks", style: .accent)
+                        SceneMetaBadge(text: "Hooks")
                     }
                 }
                 Text(subtitle)
@@ -140,7 +140,7 @@ struct ProfilePage: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 8)
-            if id == model.frontAppBundleID {
+            if id == model.activeSceneID {
                 RowTag(kind: .front)
             }
             if id == model.currentProfile {
@@ -273,21 +273,19 @@ private struct RowTag: View {
     }
 }
 
-/// 场景类型与 Hooks 轻量胶囊标签（遵循统一配色原则：克制中性底，避免多余蓝/杂色）。
+/// 场景类型与 Hooks 轻量胶囊标签（严守统一配色原则：静态标签一律中性灰底，系统蓝仅留给选中项与主按钮）。
 private struct SceneMetaBadge: View {
-    enum Style { case neutral, accent }
     let text: String
-    let style: Style
 
     var body: some View {
         Text(text)
             .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(style == .accent ? Color.accentColor : Color.secondary)
+            .foregroundStyle(Color.secondary)
             .noWrap()
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(
-                style == .accent ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.12),
+                Color.secondary.opacity(0.12),
                 in: RoundedRectangle(cornerRadius: 4)
             )
     }

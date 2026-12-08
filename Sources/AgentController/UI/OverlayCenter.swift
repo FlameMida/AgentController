@@ -210,23 +210,23 @@ final class OverlayCenter {
     private var engine: MappingEngine? { services?.keyMapper?.engine }
     private var frontApp: NSRunningApplication? { services?.keyMapper?.lastExternalApplication }
 
+    /// 运行态优先同步读取 KeyMapperApp 的权威场景（消除主线程异步镜像空窗），预览/快照模式再读 model.activeScene。
+    private var authoritativeScene: ResolvedScene? {
+        if let km = services?.keyMapper { return km.activeScene }
+        return model?.activeScene
+    }
+
     /// 权威生效场景主键与显示名（优先 SceneMatcher 解析出的复合/官方场景，再回退前台 App）。
     private var activeSceneProfileID: String {
-        if let model, model.activeSceneID != "global" {
-            return model.activeSceneID
-        }
-        if let kmScene = services?.keyMapper?.activeScene, kmScene.profileID != "global" {
-            return kmScene.profileID
+        if let scene = authoritativeScene, scene.profileID != "global" {
+            return scene.profileID
         }
         return frontApp?.bundleIdentifier ?? "global"
     }
 
     private var activeSceneDisplayName: String {
-        if let model, model.activeSceneID != "global" {
-            return model.activeScene.displayName
-        }
-        if let kmScene = services?.keyMapper?.activeScene, kmScene.profileID != "global" {
-            return kmScene.displayName
+        if let scene = authoritativeScene, scene.profileID != "global" {
+            return scene.displayName
         }
         return frontApp?.localizedName ?? "当前 App"
     }
@@ -801,12 +801,22 @@ enum HintBarCatalog {
             .ok, .back, .up, .down, .left, .right, .volUp, .volDown,
             .menu, .youtube, .netflix, .home, .mute, .playPause, .power,
         ]
-        let order = candidateOrder.filter { supported.contains($0) }
+        let baseOrder = candidateOrder.filter { supported.contains($0) }
+        let layerKey = "\(layer)"
+        let order: [RemoteKey]
+        if profile != "global", let overrides = config.profiles[profile] {
+            // 非全局场景优先展示该场景显式覆盖的层绑定（如 Claude Code 的 ⇧Tab / ⌃O），其余槽位再由全局继承补齐。
+            let sceneSpecific = baseOrder.filter { overrides[$0.rawValue]?.layers?[layerKey] != nil }
+            let inherited = baseOrder.filter { overrides[$0.rawValue]?.layers?[layerKey] == nil }
+            order = sceneSpecific + inherited
+        } else {
+            order = baseOrder
+        }
         var result: [Hint] = []
         for key in order {
             guard result.count < 5,
                   let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
-                  let action = binding.layers?["\(layer)"] else { continue }
+                  let action = binding.layers?[layerKey] else { continue }
             // 全文显示，不截断：提示条按内容自动加宽，超出屏宽时换行（HintBarView）
             result.append(Hint(keys: [key], text: ActionSummary.describe(action)))
         }

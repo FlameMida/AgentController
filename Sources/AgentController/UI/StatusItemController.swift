@@ -661,9 +661,9 @@ final class FloatingBadgeController {
     private var panel: NSPanel?
     private let model: AppModel
     private var cancellables: Set<AnyCancellable> = []
-    /// 场景切换闪现（gamepad-ux C2：前台 App 变化致 per-app 覆盖生效时提示「XX 布局」）
+    /// 场景切换闪现（gamepad-ux C2：权威生效场景切至专用场景时提示「XX 布局」）
     private var flashUntil: Date?
-    private var lastProfileBundle: String?
+    private var lastSceneProfileID: String?
 
     init(model: AppModel) {
         self.model = model
@@ -671,23 +671,23 @@ final class FloatingBadgeController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil, queue: .main
-        ) { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            Task { @MainActor in self?.noteFrontApp(app) }
-        }
+        model.$activeScene
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] scene in self?.noteActiveScene(scene) }
+            .store(in: &cancellables)
     }
 
-    /// 前台 App 变化：切进有专用场景的 App 时闪现「<App名> 布局」1.2s（复用本角标，不新造浮窗）。
-    private func noteFrontApp(_ app: NSRunningApplication?) {
-        guard let app, let bundleID = app.bundleIdentifier,
-              bundleID != Bundle.main.bundleIdentifier else { return }
-        let hasOverlay = model.config.profiles[bundleID] != nil
-        defer { lastProfileBundle = hasOverlay ? bundleID : nil }
-        guard hasOverlay, bundleID != lastProfileBundle else { return }
-        flash(text: "\(app.localizedName ?? bundleID) 布局")
+    /// 权威生效场景变化：切进非全局专用场景（含终端 CLI Agent、YouTube Music 与别名桌面 App）时闪现「<场景名> 布局」1.2s。
+    private func noteActiveScene(_ scene: ResolvedScene) {
+        guard scene.profileID != "global" else {
+            lastSceneProfileID = nil
+            return
+        }
+        guard scene.profileID != lastSceneProfileID else { return }
+        lastSceneProfileID = scene.profileID
+        flash(text: "\(scene.displayName) 布局")
     }
 
     private func flash(text: String, duration: TimeInterval = 1.2) {

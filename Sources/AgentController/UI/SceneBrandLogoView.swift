@@ -57,6 +57,70 @@ enum SceneBrandLogoResolver {
         return .monogramFallback(String(rawTail.prefix(2)).uppercased())
     }
 
+    static func selfCheck(into ctx: TestContext) {
+        // Scenario: 桌面 App 原生图标优先、别名与 PWA 规则、CLI 官方 PNG 与未知 App 首字回退
+        do {
+            let spotifyURL = URL(fileURLWithPath: "/Applications/Spotify.app")
+            let agyURL = URL(fileURLWithPath: "/Applications/Antigravity.app")
+            let ytmShellURL = URL(fileURLWithPath: "/Applications/YouTube Music.app")
+            let mockResolver: (String) -> URL? = { bid in
+                switch bid {
+                case SceneCatalog.spotifyID: return spotifyURL
+                case "com.google.antigravity-ide": return agyURL
+                case "com.github.th-ch.youtube-music": return ytmShellURL
+                default: return nil
+                }
+            }
+            let rSpotify = resolve(profileID: SceneCatalog.spotifyID, appURLResolver: mockResolver)
+            let rAgyAlias = resolve(profileID: "com.google.antigravity-ide", appURLResolver: mockResolver)
+            let rYTM = resolve(profileID: SceneCatalog.youtubeMusicID, appURLResolver: mockResolver)
+            let rClaudeDesktop = resolve(profileID: SceneCatalog.claudeDesktopID, appURLResolver: mockResolver)
+            let rAgyCLI = resolve(profileID: SceneCatalog.antigravityCLIID, appURLResolver: mockResolver)
+            let rGlobal = resolve(profileID: "global", appURLResolver: mockResolver)
+            let rUnknown = resolve(profileID: "com.example.uninstalled", appURLResolver: mockResolver)
+
+            let agySpec = SceneCatalog.descriptor(for: SceneCatalog.antigravityCLIID)?.brandLogo
+            let claudeDeskSpec = SceneCatalog.descriptor(for: SceneCatalog.claudeDesktopID)?.brandLogo
+            let ytmSpec = SceneCatalog.descriptor(for: SceneCatalog.youtubeMusicID)?.brandLogo
+
+            ctx.expect(rSpotify == .nativeApp(spotifyURL)
+                       && rAgyAlias == .nativeApp(agyURL)
+                       && rYTM == ytmSpec.map(SceneIconSource.bundledPNG)
+                       && rClaudeDesktop == claudeDeskSpec.map(SceneIconSource.bundledPNG)
+                       && rAgyCLI == agySpec.map(SceneIconSource.bundledPNG)
+                       && agySpec?.crispPixel == true
+                       && rGlobal == .globeFallback
+                       && rUnknown == .monogramFallback("UN"),
+                       "桌面 App 原生图标优先与 CLI 官方 PNG 回退",
+                       detail: "spotify=\(rSpotify) agyAlias=\(rAgyAlias) ytm=\(rYTM) claude=\(rClaudeDesktop) agyCLI=\(rAgyCLI) global=\(rGlobal) unk=\(rUnknown)")
+        }
+
+        // Scenario: ProfilePage 分类筛选计数（7 Agent + 4 音乐 + 日常效率）与零 Emoji
+        do {
+            var cfg = defaultConfig()
+            cfg.profiles["com.example.custom"] = [:]
+            let agents = ProfileSceneFilter.filteredProfileIDs(in: cfg.profiles, tab: .agent)
+            let musics = ProfileSceneFilter.filteredProfileIDs(in: cfg.profiles, tab: .music)
+            let works = ProfileSceneFilter.filteredProfileIDs(in: cfg.profiles, tab: .work)
+            let all = ProfileSceneFilter.filteredProfileIDs(in: cfg.profiles, tab: .all)
+            let allCount = ProfileSceneFilter.count(in: cfg.profiles, tab: .all)
+            let tabTitlesNoEmoji = ProfileFilterTab.allCases.allSatisfy { !SecureInputTips.containsEmoji($0.title) }
+            ctx.expect(agents.count == 7
+                       && musics.count == 4
+                       && works.contains(SceneCatalog.chromeID)
+                       && works.contains(SceneCatalog.feishuID)
+                       && works.contains("com.example.custom")
+                       && all.count == agents.count + musics.count + works.count
+                       && allCount == all.count + 1
+                       && tabTitlesNoEmoji,
+                       "场景页分类筛选准确覆盖 7 Agent、4 音乐、日常效率与零 Emoji",
+                       detail: "a=\(agents.count) m=\(musics.count) w=\(works.count) all=\(all.count) allCount=\(allCount)")
+        }
+    }
+}
+
+/// 场景页分类过滤与排序（独立于图标解析器，保持职责单一）。
+enum ProfileSceneFilter {
     /// 按分类过滤与排序场景列表（不含 "global"）：官方场景按 SceneCatalog 规范顺序排列，用户自建场景排在后面。
     static func filteredProfileIDs(in profiles: [String: [String: KeyBinding]],
                                    tab: ProfileFilterTab) -> [String] {
@@ -81,79 +145,28 @@ enum SceneBrandLogoResolver {
         let items = filteredProfileIDs(in: profiles, tab: tab)
         return tab == .all ? items.count + (profiles["global"] != nil ? 1 : 0) : items.count
     }
-
-    static func selfCheck(into ctx: TestContext) {
-        // Scenario: 桌面 App 原生图标优先与 CLI 官方 PNG 回退
-        do {
-            let spotifyURL = URL(fileURLWithPath: "/Applications/Spotify.app")
-            let mockResolver: (String) -> URL? = { bid in
-                bid == SceneCatalog.spotifyID ? spotifyURL : nil
-            }
-            let rSpotify = resolve(profileID: SceneCatalog.spotifyID, appURLResolver: mockResolver)
-            let rClaudeDesktop = resolve(profileID: SceneCatalog.claudeDesktopID, appURLResolver: mockResolver)
-            let rAgyCLI = resolve(profileID: SceneCatalog.antigravityCLIID, appURLResolver: mockResolver)
-            let rGlobal = resolve(profileID: "global", appURLResolver: mockResolver)
-            let rUnknown = resolve(profileID: "com.example.uninstalled", appURLResolver: mockResolver)
-
-            let agySpec = SceneCatalog.descriptor(for: SceneCatalog.antigravityCLIID)?.brandLogo
-            let claudeDeskSpec = SceneCatalog.descriptor(for: SceneCatalog.claudeDesktopID)?.brandLogo
-
-            ctx.expect(rSpotify == .nativeApp(spotifyURL)
-                       && rClaudeDesktop == claudeDeskSpec.map(SceneIconSource.bundledPNG)
-                       && rAgyCLI == agySpec.map(SceneIconSource.bundledPNG)
-                       && agySpec?.crispPixel == true
-                       && rGlobal == .globeFallback
-                       && rUnknown != .globeFallback,
-                       "桌面 App 原生图标优先与 CLI 官方 PNG 回退",
-                       detail: "spotify=\(rSpotify) claude=\(rClaudeDesktop) agyCLI=\(rAgyCLI) global=\(rGlobal)")
-        }
-
-        // Scenario: ProfilePage 分类筛选计数（7 Agent + 4 音乐 + 日常效率）与零 Emoji
-        do {
-            var cfg = defaultConfig()
-            cfg.profiles["com.example.custom"] = [:]
-            let agents = filteredProfileIDs(in: cfg.profiles, tab: .agent)
-            let musics = filteredProfileIDs(in: cfg.profiles, tab: .music)
-            let works = filteredProfileIDs(in: cfg.profiles, tab: .work)
-            let all = filteredProfileIDs(in: cfg.profiles, tab: .all)
-            let tabTitlesNoEmoji = ProfileFilterTab.allCases.allSatisfy { !SecureInputTips.containsEmoji($0.title) }
-            let snapNames = SnapshotRunner.sceneSnapshotNames
-            let snapOK = snapNames.contains("profiles-all-light")
-                && snapNames.contains("profiles-agent-light")
-                && snapNames.contains("profiles-music-dark")
-            ctx.expect(agents.count == 7
-                       && musics.count == 4
-                       && works.contains(SceneCatalog.chromeID)
-                       && works.contains(SceneCatalog.feishuID)
-                       && works.contains("com.example.custom")
-                       && all.count == agents.count + musics.count + works.count
-                       && tabTitlesNoEmoji
-                       && snapOK,
-                       "场景页分类筛选准确覆盖 7 Agent、4 音乐、日常效率与零 Emoji",
-                       detail: "a=\(agents.count) m=\(musics.count) w=\(works.count) all=\(all.count) snap=\(snapNames)")
-        }
-    }
 }
 
-// MARK: - 官方场景品牌图标容器（22% macOS Squircle + 进程级 PNG 解码缓存）
+// MARK: - 官方场景品牌图标容器（22% macOS Squircle + 进程级 PNG 与本机图标缓存）
 
-@MainActor
 struct SceneBrandLogoView: View {
     let profileID: String
     var size: CGFloat = 28
 
-    /// 进程级解码缓存：滚动场景列表或刷新前台状态时避免主线程重复读盘解码 PNG。
-    private static var imageCache: [String: NSImage] = [:]
+    /// 进程级解码与 LaunchServices 查询缓存：避免列表滚动或 hover 重绘时反复读盘与查询系统。
+    @MainActor private static var pngCache: [String: NSImage] = [:]
+    @MainActor private static var sourceCache: [String: SceneIconSource] = [:]
+    @MainActor private static var nativeIconCache: [String: NSImage] = [:]
 
     var body: some View {
         let radius = size * 0.22
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let source = SceneBrandLogoResolver.resolve(profileID: profileID)
+        let source = cachedResolve(profileID: profileID)
 
         Group {
             switch source {
             case .nativeApp(let url):
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                Image(nsImage: loadNativeIcon(for: url))
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
@@ -210,15 +223,36 @@ struct SceneBrandLogoView: View {
             .foregroundStyle(.secondary)
     }
 
+    @MainActor
+    private func cachedResolve(profileID: String) -> SceneIconSource {
+        if let cached = Self.sourceCache[profileID] {
+            return cached
+        }
+        let resolved = SceneBrandLogoResolver.resolve(profileID: profileID)
+        Self.sourceCache[profileID] = resolved
+        return resolved
+    }
+
+    @MainActor
+    private func loadNativeIcon(for url: URL) -> NSImage {
+        if let cached = Self.nativeIconCache[url.path] {
+            return cached
+        }
+        let img = NSWorkspace.shared.icon(forFile: url.path)
+        Self.nativeIconCache[url.path] = img
+        return img
+    }
+
+    @MainActor
     private func loadPNG(fileName: String) -> NSImage? {
-        if let cached = Self.imageCache[fileName] {
+        if let cached = Self.pngCache[fileName] {
             return cached
         }
         guard let url = RemoteAssetBundle.brandLogoURL(fileName: fileName),
               let img = NSImage(contentsOf: url) else {
             return nil
         }
-        Self.imageCache[fileName] = img
+        Self.pngCache[fileName] = img
         return img
     }
 

@@ -203,16 +203,7 @@ struct MappingDetailView: View {
     }
 
     @ViewBuilder private var appIcon: some View {
-        if profile == "global" {
-            Image(systemName: "globe").font(.title2).foregroundStyle(Color.accentColor)
-                .frame(width: 38, height: 38)
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: profile) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-                .frame(width: 38, height: 38)
-        } else {
-            Image(systemName: "app").font(.title2).foregroundStyle(.secondary)
-                .frame(width: 38, height: 38)
-        }
+        SceneBrandLogoView(profileID: profile, size: 38)
     }
 }
 
