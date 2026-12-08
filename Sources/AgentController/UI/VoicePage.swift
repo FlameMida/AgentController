@@ -10,6 +10,19 @@ func currentInputSourceID() -> String? {
 
 @MainActor
 struct VoicePage: View {
+    nonisolated static func signalChainSummary(voiceMode: VoiceMode,
+                                             remote: RemoteModel,
+                                             toolID: VoiceToolID,
+                                             blackHole: BlackHoleStatus)
+        -> (source: String, blackHole: String, tool: String) {
+        ("豆包", "未实现", "豆包输入法")
+    }
+
+    nonisolated static func toolPresentationTexts(for toolID: VoiceToolID,
+                                                  probe: VoiceProbeResult?) -> [String] {
+        ["豆包麦克风设置"]
+    }
+
     @EnvironmentObject var model: AppModel
     /// 打开首次引导到指定步（0 起：BlackHole 为 1，配对为 2）。
     let onOpenOnboarding: (Int) -> Void

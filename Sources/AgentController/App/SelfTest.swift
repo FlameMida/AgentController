@@ -3500,5 +3500,34 @@ enum SelfTest {
                    "四款 56 键 hotspots 全命中、角落 HUD 多型号适配、3D 悬停独立保持与 HID 断连恢复",
                    "keys=\(totalHotspotKeys) hit=\(allPressPointsHit) rows=\(rowsOK) hover=\(hoverPreserved)/\(hoverCleared) man=\(manifestCachedOK) disc=\(hidDisconnectRestoresOK)")
         }
+
+        // ===== Subproject #3 T06: 语音页四工具联动、键帽符号与零豆包硬编码/零 Emoji =====
+        do {
+            let bhReady = BlackHoleStatus.ready(installedVersion: "0.7.1", bundledVersion: "0.7.1")
+            var allLinkedOK = true
+            var noDoubaoLeak = true
+            var zeroEmoji = true
+            for tool in VoiceToolID.allCases {
+                let desc = VoiceToolRegistry.descriptor(for: tool)
+                let chain = VoicePage.signalChainSummary(voiceMode: .remoteMic, remote: .rc003, toolID: tool, blackHole: bhReady)
+                if chain.tool != desc.name || !chain.blackHole.contains("0.7.1") || chain.source != RemoteModel.rc003.shortName {
+                    allLinkedOK = false
+                }
+                let texts = VoicePage.toolPresentationTexts(for: tool, probe: nil)
+                if texts.count < 3 { allLinkedOK = false }
+                for t in texts + [chain.source, chain.blackHole, chain.tool] {
+                    if SecureInputTips.containsEmoji(t) { zeroEmoji = false }
+                    if tool != .doubao && t.contains("豆包") { noDoubaoLeak = false }
+                }
+                if let logo = desc.logoFileName, RemoteAssetBundle.brandLogoURL(fileName: logo) == nil {
+                    allLinkedOK = false
+                }
+            }
+            let macChain = VoicePage.signalChainSummary(voiceMode: .macMic, remote: .rc003, toolID: .chatterfly, blackHole: bhReady)
+            let macSourceOK = macChain.source == "Mac 内置麦克风"
+            expect(allLinkedOK && noDoubaoLeak && zeroEmoji && macSourceOK,
+                   "切换语音工具卡片联动信号链、键帽与对齐说明",
+                   "linked=\(allLinkedOK) noDoubao=\(noDoubaoLeak) zeroEmoji=\(zeroEmoji) macSrc=\(macChain.source)")
+        }
     }
 }
