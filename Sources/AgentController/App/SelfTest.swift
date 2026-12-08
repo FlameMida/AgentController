@@ -1,6 +1,7 @@
 import Foundation
 import CoreBluetooth
 import CoreGraphics
+import CryptoKit
 
 // ponytail: CLT 不带 XCTest/Swift Testing，测试编进二进制用 --self-test 跑；装了 Xcode 后可迁回 testTarget
 
@@ -440,6 +441,35 @@ enum SelfTest {
             expect(fusionCleanOK && stoppedExtendMidStream && capNotResetOK,
                    "BLE/HID 断连清缓存不跨设备误判、流中途停保活即时生效且 v0.4 二次 0x04 不重置 300s 上限",
                    "fusion=\(fusionCleanOK) midStop=\(stoppedExtendMidStream) cap=\(capNotResetOK) cmds4=\(cmds4)")
+        }
+
+        // ===== Subproject #3 T01: BlackHole 官方原签 .pkg、锁定清单与语音品牌 PNG 资源定位 =====
+        do {
+            struct ManifestProbe: Decodable {
+                let version: String
+                let pkgFilename: String
+                let sha256: String
+                let deviceUID: String
+                let expectedDeveloperTeamID: String
+            }
+            let manifestURL = RemoteAssetBundle.audioDriverManifestURL()
+            let manifestData = manifestURL.flatMap { try? Data(contentsOf: $0) }
+            let manifest = manifestData.flatMap { try? JSONDecoder().decode(ManifestProbe.self, from: $0) }
+            let pkgURL = manifest.flatMap { RemoteAssetBundle.blackHolePkgURL(fileName: $0.pkgFilename) }
+            let pkgData = pkgURL.flatMap { try? Data(contentsOf: $0) }
+            let actualSHA256 = pkgData.map { data in
+                SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            }
+            let logos = ["chatterfly.png", "doubao.png", "bageshuo.png"]
+            let logosOK = logos.allSatisfy { RemoteAssetBundle.brandLogoURL(fileName: $0) != nil }
+            expect(manifest?.version == "0.7.1"
+                   && manifest?.deviceUID == "BlackHole2ch_UID"
+                   && manifest?.expectedDeveloperTeamID == "Q5C99V536K"
+                   && pkgData != nil && !(pkgData?.isEmpty ?? true)
+                   && actualSHA256 == manifest?.sha256
+                   && logosOK,
+                   "打包门禁拦截缺失或篡改的 BlackHole .pkg（资源定位与校验）",
+                   "manifest=\(String(describing: manifest?.version)) sha=\(actualSHA256 ?? "nil") logosOK=\(logosOK)")
         }
     }
 

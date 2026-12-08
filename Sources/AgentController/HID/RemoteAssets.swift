@@ -181,6 +181,12 @@ enum RemoteAssetBundle {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    static func audioDriverManifestURL() -> URL? { nil }
+
+    static func blackHolePkgURL(fileName: String = "BlackHole2ch.pkg") -> URL? { nil }
+
+    static func brandLogoURL(fileName: String) -> URL? { nil }
+
     private static let manifestLock = NSLock()
     nonisolated(unsafe) private static var cachedManifest: [String: Remote3DManifestEntry]?
 
