@@ -58,9 +58,9 @@ const names = { move: '方向环', voice: '语音键', follow: 'OK 键' };
 // 与正面图对应的毫米坐标，用于没有 WebGL 的设备。
 const measures = {
     'RC003-MS': [35, 138, 31.16, 9.01, 9.36, 11.01],
-    'RC001-MS': [37, 146.5, 34.36, 8.81, 10.46, 11.71],
-    'G9N9N': [38, 122, 18.76, 9.335, 43.77, 10.53],
-    'GY3LE': [38, 137, 18.72, -9.38, 59.18, 10.55],
+    'RC001-MS': [37, 146.5, 34.36, 8.81, 10.46, 11.54],
+    'G9N9N': [38, 122, 18.76, 9.335, 43.77, 11.5625],
+    'GY3LE': [38, 137, 18.72, -9.38, 59.18, 11.4195],
 };
 let model = 'RC003-MS';
 let mode = 'move';
@@ -84,9 +84,10 @@ function fallbackPoint() {
     const x = mode === 'move' ? keyX : mode === 'voice' ? speechX : 0;
     const y = (mode === 'voice' ? speechY : pad) - length / 2;
     const r = 16 * Math.PI / 180;
-    const size = view.clientHeight * 0.81 / length;
-    point(view.clientWidth / 2 + size * (x * Math.cos(r) - y * Math.sin(r)),
-        view.clientHeight / 2 + size * (x * Math.sin(r) + y * Math.cos(r)), true);
+    const { width, height } = view.getBoundingClientRect();
+    const size = height * 0.81 / length;
+    point(width / 2 + size * (x * Math.cos(r) - y * Math.sin(r)),
+        height / 2 + size * (x * Math.sin(r) + y * Math.cos(r)), true);
 }
 function restore() {
     spin.hidden = true;
