@@ -2,7 +2,7 @@
 spec_dev:
   version: 1
   feature: xiaoyao-site
-  status: draft
+  status: active
   covers:
     - "docs/**"
     - "viewer/**"
