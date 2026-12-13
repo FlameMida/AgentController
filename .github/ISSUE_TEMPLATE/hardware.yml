@@ -1,0 +1,51 @@
+name: 机型适配 / Remote support
+description: 请求适配新型号，或补充已有机型的按键和语音兼容情况。
+title: '[Remote] '
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: 请先[搜索已有问题](https://github.com/FlameMida/AgentController/issues?q=is%3Aissue)。请仅填写公开型号，不需要序列号、MAC 地址或蓝牙抓包。 公开前请脱敏，移除账号、令牌、设备地址、私人对话和语音。安全问题请通过[私密报告](https://github.com/FlameMida/AgentController/security/advisories/new)提交。
+  - type: input
+    id: model
+    attributes:
+      label: 品牌与型号 / Make and model
+      description: 例如 Xiaomi RC003-MS。
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本 / macOS version
+      description: 请注明系统版本和芯片，如 macOS 15.5 · Apple M3。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本 / App version
+      description: 请填写版本号或源码提交号。
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 当前表现 / What works today
+      description: 能否配对？应用如何识别？哪些键生效？如果尚未测试，请注明。
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 需要支持的操作 / Desired behavior
+      description: 请说明按键位置、操作方式和希望触发的动作。
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: 公开参考资料 / Reference
+      description: 帮助页面或遮挡了身份信息的正面照片。
+    validations:
+      required: false

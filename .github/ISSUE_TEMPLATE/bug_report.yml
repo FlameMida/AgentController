@@ -1,88 +1,84 @@
-name: Bug 报告
-description: 报告一个可复现的问题
-title: "[Bug] "
-labels: ["bug"]
+name: 应用故障 / App bug
+description: 连接、按键映射、语音、界面或构建出现异常。
+title: '[Bug] '
+labels:
+  - bug
 body:
   - type: markdown
     attributes:
-      value: |
-        感谢反馈。这个项目大量行为只能在真机上复现，请尽量附上你的遥控器型号、macOS 版本与实机现象。
-        提交前请先搜索是否已有相同 Issue。
-
-  - type: textarea
-    id: what-happened
+      value: 请先[搜索已有问题](https://github.com/FlameMida/AgentController/issues?q=is%3Aissue)。官网或机型适配问题请选对应表单。 公开前请脱敏，移除账号、令牌、设备地址、私人对话和语音。安全问题请通过[私密报告](https://github.com/FlameMida/AgentController/security/advisories/new)提交。
+  - type: dropdown
+    id: area
     attributes:
-      label: 问题现象
-      description: 发生了什么？你期望发生什么？
-      placeholder: 例如：按住语音键说话后没有出字，菜单栏图标没有变红。
+      label: 受影响的功能 / Area
+      options:
+        - 蓝牙连接与识别
+        - 按键与应用场景
+        - 语音与输入法
+        - 界面与系统浮层
+        - 安装、构建或权限
+        - 其他
     validations:
       required: true
-
   - type: textarea
     id: steps
     attributes:
-      label: 复现步骤
-      description: 一步步写清如何复现
-      placeholder: |
-        1. 启动 AgentController，授予三项权限
-        2. 打开豆包输入法，麦克风选 BlackHole 2ch
-        3. 按住语音键说「你好」
-        4. 观察到 ...
+      label: 复现步骤 / Steps to reproduce
+      description: 从打开应用或页面开始，用最少步骤描述操作顺序。
+      placeholder: '1. 打开…
+
+        2. 选择…
+
+        3. 点击…'
     validations:
       required: true
-
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果 / Actual behavior
+      description: 看到了什么？是否每次出现？
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果 / Expected behavior
+      description: 同样的操作原本应该发生什么？
+    validations:
+      required: true
   - type: input
     id: macos
     attributes:
-      label: macOS 版本
-      placeholder: 例如 15.5 / 26.0
+      label: macOS 版本 / macOS version
+      description: 请注明系统版本和芯片，如 macOS 15.5 · Apple M3。
     validations:
       required: true
-
-  - type: input
-    id: remote
-    attributes:
-      label: 遥控器型号
-      placeholder: 例如 小米蓝牙遥控器 2 Pro
-    validations:
-      required: true
-
   - type: input
     id: version
     attributes:
-      label: AgentController 版本
-      description: 菜单栏「关于」里可见，或从源码构建时的 git commit
-      placeholder: 例如 v1.0.0 / 源码构建 dddb047
+      label: 应用版本 / App version
+      description: 请填写版本号或源码提交号。
     validations:
       required: true
-
   - type: dropdown
-    id: install
+    id: remote
     attributes:
-      label: 安装方式
+      label: 遥控器型号 / Remote
+      description: 机型无关时可选「不涉及或未知」。
       options:
-        - Release 里的 DMG / zip（未公证包）
-        - 自己从源码构建
+        - 小米蓝牙遥控器 2 Pro · RC003-MS
+        - 小米蓝牙遥控器 2 · RC001-MS
+        - Chromecast · G9N9N
+        - Google TV Streamer · GY3LE
+        - 其他型号（请在复现步骤中注明）
+        - 不涉及或未知
     validations:
       required: true
-
   - type: textarea
     id: logs
     attributes:
-      label: 日志 / 自检输出
-      description: |
-        尽量附上 `.build/AgentController --self-test` 与 `.build/AgentController --doctor` 的输出；
-        复现时可用 `.build/AgentController --verbose --keys` 或 `--doubao` 抓日志。此栏会自动按代码块渲染。
-      render: shell
-
-  - type: checkboxes
-    id: checks
-    attributes:
-      label: 提交前确认
-      options:
-        - label: 我已搜索过现有 Issue，没有重复
-          required: true
-        - label: 我没有同时运行官方「小米遥控器助手」（会抢占设备）
-          required: false
-        - label: 我已跑过 `--doctor` 且已按提示处理权限 / BlackHole 问题
-          required: false
+      label: 诊断片段 / Diagnostics
+      description: 只粘贴相关的已脱敏错误行。可以摘录 .build/AgentController --self-test 的输出。请勿上传完整日志或音频。
+      render: text
+    validations:
+      required: false

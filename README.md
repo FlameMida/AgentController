@@ -1,5 +1,7 @@
 # AgentController
 
+[项目官网](https://flamemida.github.io/AgentController/) · [English website](https://flamemida.github.io/AgentController/en/) · [反馈问题](https://github.com/FlameMida/AgentController/issues/new/choose)
+
 蓝牙遥控器驱动的 macOS AI Agent 控制台（v1.0.0）。原生 Swift 6 / SwiftUI / AppKit / SceneKit，零第三方依赖。
 
 > 注：本文件为 V1 工程重写前的过渡说明；待 V1 全部子项目实机界面完工并采集真机截图后，将按最终 V1 视觉素材重写完整版 README。

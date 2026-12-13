@@ -2,7 +2,7 @@
 spec_dev:
   version: 1
   feature: community
-  status: draft
+  status: active
   covers:
     - ".github/ISSUE_TEMPLATE/**"
     - ".github/PULL_REQUEST_TEMPLATE.md"

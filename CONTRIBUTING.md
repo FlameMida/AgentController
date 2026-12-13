@@ -34,3 +34,15 @@ Xcode。CLT 自带的 Swift 6 就能编译。
 2. 本地或 CI `./build.sh && .build/AgentController --self-test` 通过。
 3. 若改了打包/签名，跑 `bash -n scripts/*.sh` 确认脚本语法无误。
 4. 描述里写清动机和实机或 CI 验证方式。
+
+## 反馈和自动审查
+
+[新建 Issue](https://github.com/FlameMida/AgentController/issues/new/choose) 时按实际情况选择应用故障、机型适配、功能建议、官网与文档或使用求助。日志只截取与问题有关的部分，移除个人信息、账号、令牌和音频。安全问题请使用[私密报告](https://github.com/FlameMida/AgentController/security/advisories/new)。
+
+当 GitHub 为待审 PR 请求 CI 时，[自动审查](.github/workflows/pr-review.yml) 会读取本次补丁，在标准 Ubuntu 运行器上用 [Qwen2.5-Coder 7B Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF) 生成建议。模型由 [llama.cpp](https://github.com/ggml-org/llama.cpp) 在本机运行，使用固定版本并核对 SHA-256。贡献者不用提供推理密钥。自动审查不批准、不合并 PR，不改变原有 CI 的要求。
+
+- 模型只读补丁文本。审查工作流使用默认分支的脚本，不运行贡献者的代码或复用 PR 工作流产物。模型所在的任务没有评论写权限。
+- 每次审查最多读取前 100 个文件中的 6,500 字节文本，针对新增行给出最多三条定位建议。二进制、超长行、部分凭据文件和缺失的补丁会被跳过。大改动请尽量拆分并人工检查未覆盖部分。
+- 若有新提交或 PR 已关闭，旧版本不会继续发布。若推理失败，请查看工作流状态。维护者可以在 Actions 中手动运行固定的 Swift 样例检查推理，不会向实际 PR 留言。
+
+表单结构参考 [Vite 的复现说明](https://github.com/vitejs/vite/blob/main/.github/ISSUE_TEMPLATE/bug_report.yml) 和 [Homebrew 的环境诊断](https://github.com/Homebrew/brew/blob/main/.github/ISSUE_TEMPLATE/bug.yml)。权限拆分参考 [PyTorch 的分阶段审查](https://github.com/pytorch/pytorch/blob/main/.github/workflows/hardened-pr-review-run.yml)。

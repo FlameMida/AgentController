@@ -1,0 +1,31 @@
+name: 使用求助 / Help
+description: 不知道如何配对、授权、配置输入法或设置按键时使用。
+title: '[Help] '
+labels:
+  - question
+body:
+  - type: markdown
+    attributes:
+      value: 请先[搜索已有问题](https://github.com/FlameMida/AgentController/issues?q=is%3Aissue)。先阅读[快速上手](https://flamemida.github.io/AgentController/#start)。
+        公开前请脱敏，移除账号、令牌、设备地址、私人对话和语音。安全问题请通过[私密报告](https://github.com/FlameMida/AgentController/security/advisories/new)提交。
+  - type: textarea
+    id: question
+    attributes:
+      label: 希望完成的操作 / Question
+      description: 你想做什么？卡在了哪一步？
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 使用环境 / Environment
+      description: 请填写相关的 macOS 版本、机型、应用版本或输入法。
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已经尝试的操作 / What you tried
+      description: 简述试过的步骤与结果。
+    validations:
+      required: false
