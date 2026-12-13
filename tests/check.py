@@ -92,6 +92,25 @@ class Site(unittest.TestCase):
             matches = [tag for tag, a in entries if a.get("id") == key]
             self.assertEqual(matches, ["span" if key == "drag" else "button"])
 
+    def test_buttons(self):
+        for file in [SITE / "index.html", SITE / "en/index.html"]:
+            page = Tags(file)
+            self.assertTrue(any(a.get("id") == "response" and a.get("aria-live") == "polite"
+                                for tag, a in page.elements), "点击按键后需要可见反馈")
+            self.assertEqual(sum(tag == "button" and "data-action" in a for tag,a in page.elements), 3)
+            self.assertTrue(any(tag == "button" and a.get("id") == "keyname" for tag,a in page.elements))
+        layout = json.loads((SITE / "key-layout.js").read_text().split(" = ",1)[1].rstrip(";\n"))
+        self.assertEqual(sum(len(shape["keys"]) for shape in layout.values()), 56)
+        for name, shape in layout.items():
+            raw = (SITE / "models" / (name + ".glb")).read_bytes()
+            n = struct.unpack("<I", raw[12:16])[0]
+            keys = {o["name"][4:]: o["extras"] for o in json.loads(raw[20:20+n])["nodes"]
+                    if o["name"].startswith("Key_")}
+            self.assertEqual(set(keys), set(shape["keys"]))
+            for key, ref in keys.items():
+                for got, expected in zip(shape["keys"][key], ref["center_mm"]):
+                    self.assertAlmostEqual(got, expected, places=3)
+
     def test_models(self):
         nodes = Tags().elements
         models = {a["data-model"] for tag,a in nodes if tag == "button" and "data-model" in a}

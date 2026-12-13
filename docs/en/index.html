@@ -14,8 +14,9 @@
     <link rel="alternate" hreflang="en" href="https://flamemida.github.io/AgentController/en/">
     <link rel="icon" href="../art/icon.png">
     <link rel="apple-touch-icon" href="../art/icon.png">
-    <link rel="stylesheet" href="../style.css?v=local3">
-    <script defer src="../site.js?v=local3"></script>
+    <link rel="stylesheet" href="../style.css?v=press4">
+    <script defer src="../key-layout.js?v=press4"></script>
+    <script defer src="../site.js?v=press4"></script>
 </head>
 <body id="top">
     <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -78,40 +79,43 @@
         <section id="demo" class="wrap demo" aria-labelledby="demo-title">
             <div class="lineup">
                 <h2 id="demo-title">Try the buttons.</h2>
-                <p>Pick a feature to see which button to press.</p>
+                <p>Press a button on the remote, or drag to rotate it.</p>
             </div>
             <div class="workbench">
-                <div class="showcase" id="stage">
-                    <div class="halftone"></div><div class="spot"></div>
-                    <div class="type-id"><b id="sku">RC003-MS</b> <span id="format">Front view</span></div>
-                    <div class="viewport" role="group" id="view" tabindex="0" aria-label="Remote model. Drag or use arrow keys to rotate. Press Home to reset.">
-                        <img id="fallback" src="../models/RC003-MS.webp" width="280" height="1100" alt="Xiaomi Remote 2 Pro, front view">
-                        <div id="spin" hidden></div>
-                        <div id="target" hidden><i></i><b id="keyname">D-pad</b></div>
+                <div class="console">
+                    <div class="showcase" id="stage">
+                        <div class="halftone"></div><div class="spot"></div>
+                        <div class="type-id"><b id="sku">RC003-MS</b> <span id="format">Front view</span></div>
+                        <div class="viewport" role="group" id="view" tabindex="0" aria-label="Remote model. Tap a key, drag or use arrows to rotate, press Enter to try the highlighted key or Home to reset.">
+                            <img id="fallback" src="../models/RC003-MS.webp" width="280" height="1100" alt="Xiaomi Remote 2 Pro, front view">
+                            <div id="spin" hidden></div>
+                            <div id="target" hidden><i></i><button type="button" id="keyname">D-pad</button></div>
+                        </div>
+                        <button id="reset" title="Reset view" aria-label="Reset view" hidden><svg><use href="#ico-reset"/></svg></button>
+                        <div class="stage-foot"><strong id="current">Xiaomi Remote 2 Pro</strong><span id="drag"><svg><use href="#ico-drag"/></svg>Drag to rotate</span></div>
                     </div>
-                    <button id="reset" title="Reset view" aria-label="Reset view" hidden><svg><use href="#ico-reset"/></svg></button>
-                    <div class="stage-foot"><strong id="current">Xiaomi Remote 2 Pro</strong><span id="drag"><svg><use href="#ico-drag"/></svg>Drag to rotate</span></div>
+                    <div class="readout"><img alt="" src="../art/wink.svg" width="31" height="31"><output id="response" aria-live="polite" aria-atomic="true">Tap any button to try it.</output></div>
                 </div>
                 <div class="features" aria-label="Live demo">
                     <article class="active">
                         <h3><button data-feature="move" aria-expanded="true" aria-controls="feat-move"><i>01</i>Button mapping<svg><use href="#ico-plus"/></svg></button></h3>
                         <div id="feat-move" class="detail">
                             <p>Move with the D-pad and press OK to confirm. Assign shortcuts to long presses, double taps and button combinations.</p>
-                            <div class="example pointer-demo" aria-hidden="true"><span>Edit</span><span>Explain</span><span>Send</span></div>
+                            <div class="example pointer-demo"><button type="button" data-action="0" aria-pressed="true">Edit</button><button type="button" data-action="1" aria-pressed="false">Explain</button><button type="button" data-action="2" aria-pressed="false">Send</button></div>
                         </div>
                     </article>
                     <article>
                         <h3><button data-feature="voice" aria-expanded="false" aria-controls="feat-voice"><i>02</i>Voice input<svg><use href="#ico-plus"/></svg></button></h3>
                         <div id="feat-voice" class="detail" hidden>
                             <p>Hold the voice button and ask a question. BlackHole 2ch routes the remote’s microphone to the dictation tool on your Mac.</p>
-                            <div class="example dictation"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Review this code for me.</span></div>
+                            <button type="button" class="example dictation"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="phrase">Review this code for me.</span></button>
                         </div>
                     </article>
                     <article>
                         <h3><button data-feature="follow" aria-expanded="false" aria-controls="feat-follow"><i>03</i>App profiles<svg><use href="#ico-plus"/></svg></button></h3>
                         <div id="feat-follow" class="detail" hidden>
                             <p>Give the same button different jobs. Use OK to send a message to your AI assistant, then switch to a music app to play or pause.</p>
-                            <div class="example scenes"><span>AI assistant</span><kbd>OK</kbd><span>Music</span></div>
+                            <div class="example scenes"><button type="button" data-profile="ai" aria-pressed="true">AI assistant</button><button type="button" id="ok">OK</button><button type="button" data-profile="music" aria-pressed="false">Music</button></div>
                         </div>
                     </article>
                 </div>

@@ -165,13 +165,27 @@ const modelButtons = Array.from(document.querySelectorAll('button[data-model]'))
 const features = Array.from(document.querySelectorAll('button[data-feature]'));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const names = { move: text('方向环', 'D-pad'), voice: text('语音键', 'Voice'), follow: text('OK 键', 'OK') };
-// 与正面图对应的毫米坐标，用于没有 WebGL 的设备。
-const measures = {
-    'RC003-MS': [35, 138, 31.16, 9.01, 9.36, 11.01],
-    'RC001-MS': [37, 146.5, 34.36, 8.81, 10.46, 11.54],
-    'G9N9N': [38, 122, 18.76, 9.335, 43.77, 11.5625],
-    'GY3LE': [38, 137, 18.72, -9.38, 59.18, 11.4195],
+const keyNames = {
+    right: text('向右','Right'), left: text('向左','Left'), up: text('向上','Up'), down: text('向下','Down'),
+    voice: names.voice, assistant: names.voice, select: names.follow,
+    menu: text('菜单','Menu'), tv: 'TV', power: text('电源','Power'),
+    vol_up: text('音量 +','Volume +'), vol_down: text('音量 −','Volume −'),
+    back: text('返回','Back'), home: text('主页','Home'), mute: text('静音','Mute'),
+    star: text('收藏','Favorite'), input: text('输入源','Input'),
+    netflix: 'Netflix', youtube: 'YouTube'
 };
+const directions = ['left','right','up','down'];
+const actions = [...document.querySelectorAll('[data-action]')];
+const profiles = [...document.querySelectorAll('[data-profile]')];
+const response = byId('response');
+const keyname = byId('keyname');
+const phrase = byId('phrase');
+const sample = phrase.textContent;
+let selected = 0;
+let profile = 'ai';
+let lastKey = null;
+let volume = 50, muted = false, playing = false;
+let typing;
 let model = 'RC003-MS';
 let mode = 'move';
 let active = false;
@@ -182,22 +196,57 @@ let spriteIndex = 15;
 let loadedSprite = '';
 let dragging;
 
+function voiceKey() {
+    return keyLayout[model].keys.voice ? 'voice' : 'assistant';
+}
+function activeKey() {
+    return lastKey || ({ move:'right', voice:voiceKey(), follow:'select' })[mode];
+}
+
 function point(x, y, visible) {
     target.hidden = !visible;
     if (!visible) return;
     target.style.transform = 'translate(' + x + 'px,' + y + 'px)';
-    target.classList.toggle('left', x > view.clientWidth - 127);
+    target.classList.toggle('left', x > view.clientWidth - Math.max(125, keyname.offsetWidth + 56));
+}
+
+// 正面图及 25 帧转台沿用 Blender 的正交相机与轴向。
+function projection(key) {
+    const shape = keyLayout[model];
+    let [x, y, z, radius] = shape.keys[key];
+    const { width, height } = view.getBoundingClientRect();
+    let scale = height * .81 / shape.length;
+    if (!spin.hidden) {
+        const n = model === 'RC003-MS' ? 113 : 69;
+        const t = Math.round(n * (.04 + .96 * Math.round(spriteIndex)/24)) / n;
+        const a = ((1-t)**2*112 - 26*t*(1-t) - 27*t*t) * Math.PI/180;
+        const d = .1 + .155*Math.sin(t*Math.PI);
+        z += 4;
+        y = (y + (Math.sin(a)*x+Math.cos(a)*z)*d) / Math.hypot(1,d);
+        x = Math.cos(a)*x - Math.sin(a)*z;
+        scale = height * .81 / Math.round(shape.length + 10.9);
+    }
+    const r = 16 * Math.PI/180;
+    return [width/2 + scale*(x*Math.cos(r)+y*Math.sin(r)),
+            height/2 + scale*(x*Math.sin(r)-y*Math.cos(r)), radius*scale];
 }
 function fallbackPoint() {
-    if (viewer?.ready || !spin.hidden) return;
-    const [, length, pad, speechX, speechY, keyX] = measures[model];
-    const x = mode === 'move' ? keyX : mode === 'voice' ? speechX : 0;
-    const y = (mode === 'voice' ? speechY : pad) - length / 2;
-    const r = 16 * Math.PI / 180;
-    const { width, height } = view.getBoundingClientRect();
-    const size = height * 0.81 / length;
-    point(width / 2 + size * (x * Math.cos(r) - y * Math.sin(r)),
-        height / 2 + size * (x * Math.sin(r) + y * Math.cos(r)), true);
+    if (viewer?.ready) return;
+    const [x,y] = projection(activeKey());
+    point(x,y,true);
+}
+function pick(x, y) {
+    if (viewer?.ready) return viewer.pick(x,y);
+    let match, nearest = Infinity;
+    for (const key of Object.keys(keyLayout[model].keys)) {
+        const [kx,ky,r] = projection(key);
+        const distance = Math.hypot(kx-x,ky-y);
+        if (distance <= Math.max(13,r+4) && distance < nearest) {
+            match = key;
+            nearest = distance;
+        }
+    }
+    return match;
 }
 function restore() {
     spin.hidden = true;
@@ -238,35 +287,123 @@ async function showModel() {
     label.textContent = text('加载 3D…', 'Loading 3D…');
     reset.hidden = drag.hidden = true;
     try {
-        engine ??= import('./viewer.js');
+        engine ??= import('./viewer.js?v=press4');
         const module = await engine;
         if (ticket !== revision) return;
         viewer ??= module.createViewer(view, point, () => stills(revision));
         const shown = await viewer.load(model, () => ticket === revision);
         if (ticket !== revision || !shown) return;
         fallback.hidden = spin.hidden = true;
-        viewer.focus(mode);
+        viewer.focus(mode, lastKey);
         label.textContent = '3D';
         reset.hidden = drag.hidden = false;
     } catch {
         stills(ticket);
     }
 }
-function focusKey() {
+function display(key = null) {
+    lastKey = key;
     stage.dataset.mode = mode;
-    byId('keyname').textContent = names[mode];
-    if (viewer?.ready) viewer.focus(mode);
+    keyname.textContent = key ? keyNames[key] : names[mode];
+    if (viewer?.ready) viewer.focus(mode, key);
+    else if (key) fallbackPoint();
     else restore();
 }
+function notify(message) {
+    response.textContent = message;
+    if (!reduced.matches) {
+        response.animate([{opacity:.48, transform:'translateY(3px)'},{opacity:1,transform:'none'}], {duration:225});
+        target.querySelector('i').animate([{scale:1.8},{scale:1}],{duration:210});
+    }
+}
+function panel(feature) {
+    mode = feature;
+    features.forEach(b => {
+        const on = b.dataset.feature === mode;
+        b.setAttribute('aria-expanded', String(on));
+        b.closest('article').classList.toggle('active', on);
+        byId(b.getAttribute('aria-controls')).hidden = !on;
+    });
+}
+function choose(n) {
+    selected = (n + actions.length) % actions.length;
+    actions.forEach((b,i) => b.setAttribute('aria-pressed',String(i === selected)));
+    return actions[selected].textContent;
+}
+function press(key) {
+    if (!key || !(key in keyLayout[model].keys)) return;
+    let result;
+    if (directions.includes(key)) {
+        panel('move');
+        const next = choose(selected + (key === 'right' || key === 'down' ? 1 : -1));
+        result = text('选中「'+next+'」', 'Selected '+next);
+    } else if (key === voiceKey()) {
+        panel('voice');
+        clearInterval(typing);
+        let i = 0;
+        phrase.textContent = reduced.matches ? sample : '';
+        if (!reduced.matches) {
+            typing = setInterval(() => {
+                phrase.textContent = sample.slice(0,++i);
+                if (i >= sample.length) clearInterval(typing);
+            }, 900/sample.length);
+        }
+        result = sample;
+    } else if (key === 'select') {
+        if (mode === 'move') {
+            const value = actions[selected].textContent;
+            result = text('确认「'+value+'」', 'Confirmed '+value);
+        } else {
+            panel('follow');
+            if (profile === 'music') {
+                playing = !playing;
+                result = playing ? text('播放音乐','Play music') : text('暂停音乐','Pause music');
+            } else result = text('发送消息','Send message');
+        }
+    } else if (key === 'vol_up' || key === 'vol_down' || key === 'mute') {
+        if (key === 'mute') muted = !muted;
+        else {
+            muted = false;
+            volume = Math.max(0,Math.min(100,volume + (key === 'vol_up' ? 10 : -10)));
+        }
+        result = muted ? text('已静音','Muted') : text('音量 ','Volume ') + volume + '%';
+    } else {
+        const examples = {
+            power: text('显示系统菜单','Show system menu'), back: text('返回上一步','Go back'),
+            home: text('显示桌面','Show desktop'), menu: text('切换窗口','Switch windows'),
+            tv: text('切换控制模式','Toggle control mode'), input: text('切换输入源','Switch input'),
+            star: text('打开收藏','Open favorites'), netflix: text('打开 Netflix','Open Netflix'),
+            youtube: text('打开 YouTube','Open YouTube')
+        };
+        result = examples[key];
+    }
+    display(key);
+    notify(keyNames[key] + ' · ' + result);
+}
+actions.forEach((b,i) => b.onclick = () => {
+    choose(i);
+    press('select');
+});
+document.querySelector('.dictation').onclick = () => press(voiceKey());
+profiles.forEach(b => b.onclick = () => {
+    profile = b.dataset.profile;
+    profiles.forEach(p => p.setAttribute('aria-pressed',String(p === b)));
+    display();
+    notify(b.textContent + text(' · 按 OK 试试',' · Press OK to try it'));
+});
+byId('ok').onclick = () => press('select');
+keyname.onclick = () => press(activeKey());
 features.forEach(button => {
     button.addEventListener('click', () => {
-        mode = button.dataset.feature;
-        features.forEach(b => {
-            b.setAttribute('aria-expanded', String(b === button));
-            b.closest('article').classList.toggle('active', b === button);
-            byId(b.getAttribute('aria-controls')).hidden = b !== button;
-        });
-        focusKey();
+        if (button.getAttribute('aria-expanded') === 'true') {
+            button.setAttribute('aria-expanded','false');
+            button.closest('article').classList.remove('active');
+            byId(button.getAttribute('aria-controls')).hidden = true;
+            return;
+        }
+        panel(button.dataset.feature);
+        display();
+        notify(text('试试高亮按键 · ', 'Try the highlighted button · ') + names[mode]);
         if (matchMedia('(max-width:700px)').matches) {
             stage.scrollIntoView({ block: 'start', behavior: reduced.matches ? 'instant' : 'smooth' });
         }
@@ -275,37 +412,61 @@ features.forEach(button => {
 modelButtons.forEach(button => {
     button.addEventListener('click', () => {
         modelButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
-        const selected = button.dataset.model;
-        if (model !== selected) {
-            model = selected;
+        const selectedModel = button.dataset.model;
+        lastKey = null;
+        keyname.textContent = names[mode];
+        if (model !== selectedModel) {
+            model = selectedModel;
             byId('sku').textContent = model;
             byId('current').textContent = button.querySelector('strong').textContent;
             fallback.src = modelBase.href + model + '.webp';
             fallback.alt = byId('current').textContent + text(' 正面', ', front view');
             showModel();
-        } else {
-            focusKey();
-        }
-        byId('feedback').textContent = text('当前机型为 ', 'Selected remote: ') + byId('current').textContent + text('。网页演示无需连接设备。', '. No device connection required.');
+        } else display();
+        panel(mode);
+        notify(text('已切换至 ', 'Selected ') + byId('current').textContent);
         stage.scrollIntoView({ block: 'center', behavior: reduced.matches ? 'instant' : 'smooth' });
     });
 });
 view.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || !e.isPrimary) return;
-    dragging = { x: e.clientX, y: e.clientY, pointer: e.pointerId };
+    if (e.button !== 0 || !e.isPrimary || e.target.closest('button')) return;
+    dragging = { x: e.clientX, y: e.clientY, pointer: e.pointerId, moved: false };
     view.setPointerCapture(e.pointerId);
 });
 view.addEventListener('pointermove', e => {
-    if (!dragging || e.pointerId !== dragging.pointer) return;
+    if (!dragging) {
+        if (e.pointerType === 'mouse') {
+            const bounds = view.getBoundingClientRect();
+            view.toggleAttribute('data-over', Boolean(pick(e.clientX-bounds.left,e.clientY-bounds.top)));
+        }
+        return;
+    }
+    if (e.pointerId !== dragging.pointer) return;
     const x = e.clientX - dragging.x, y = e.clientY - dragging.y;
+    if (!dragging.moved && Math.hypot(x,y) < 6) return;
+    dragging.moved = true;
     if (viewer?.ready) viewer.rotate(x * 0.013, y * 0.009);
     else rotatePreview(x / 9);
     dragging.x = e.clientX;
     dragging.y = e.clientY;
 });
+view.addEventListener('pointerup', e => {
+    if (!dragging || e.pointerId !== dragging.pointer) return;
+    const tap = !dragging.moved && Math.hypot(e.clientX-dragging.x,e.clientY-dragging.y) < 6;
+    dragging = null;
+    if (!tap) return;
+    const bounds = view.getBoundingClientRect();
+    const x = e.clientX-bounds.left, y = e.clientY-bounds.top;
+    press(pick(x,y));
+});
 view.addEventListener('lostpointercapture', () => { dragging = null; });
 view.addEventListener('keydown', e => {
-    if (e.key === 'Home') { e.preventDefault(); focusKey(); return; }
+    if (e.key === 'Home') { e.preventDefault(); display(); return; }
+    if (e.target === view && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        press(activeKey());
+        return;
+    }
     if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
     e.preventDefault();
     const x = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
@@ -313,9 +474,12 @@ view.addEventListener('keydown', e => {
     if (viewer?.ready) viewer.rotate(.28 * x, .15 * y);
     else rotatePreview((x || y) * 2);
 });
-reset.onclick = focusKey;
+reset.onclick = () => {
+    display();
+    notify(text('视角已复位，点击按键试试。','View reset. Tap a button.'));
+};
 new ResizeObserver(fallbackPoint).observe(view);
-focusKey();
+display();
 if ('IntersectionObserver' in window) {
     const lazy = new IntersectionObserver(items => {
         if (!items.some(i => i.isIntersecting)) return;

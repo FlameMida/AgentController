@@ -1,6 +1,6 @@
 import {
     AmbientLight, Box3, Color, DirectionalLight, Group, OrthographicCamera,
-    PMREMGenerator, Scene, Vector3, WebGLRenderer
+    PMREMGenerator, Raycaster, Scene, Vector2, Vector3, WebGLRenderer
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -41,16 +41,50 @@ export function createViewer(host, point, onLost) {
     let width, height;
     let cameraPose = [.1,-.34,-.25];
     const v = new Vector3();
+    const ray = new Raycaster();
+    const pointer = new Vector2();
+    let keyNodes = [];
+
+    function centerOf(node) {
+        const [x,y,z] = node.userData.center_mm;
+        return current.localToWorld(v.set(x/1000, z/1000, -y/1000)).project(camera);
+    }
+
+    // 先取最前面的表面，避免从背面点穿机身。缝隙处只吸附到邻近的键心。
+    function pick(x, y) {
+        if (!ready) return;
+        pointer.set(x / width * 2 - 1, 1 - y / height * 2);
+        ray.setFromCamera(pointer, camera);
+        const face = ray.intersectObject(current, true)[0];
+        for (let obj = face?.object; obj && obj !== current; obj = obj.parent) {
+            if (obj.name.startsWith('Key_')) return obj.name.slice(4);
+        }
+        let closest = 13;
+        let picked;
+        for (const node of keyNodes) {
+            const angle = cameraPose[1];
+            if (node.userData.face === 'right' ? -Math.sin(angle) < .12 : Math.cos(angle) < .3) continue;
+            const pos = centerOf(node);
+            const distance = Math.hypot((pos.x-pointer.x)*width/2, (pos.y-pointer.y)*height/2);
+            if (distance < closest) {
+                closest = distance;
+                picked = node.name.slice(4);
+            }
+        }
+        return picked;
+    }
 
     function draw() {
         if (!ready || !width || !height) return;
         pivot.rotation.set(...cameraPose, 'ZXY');
         renderer.render(scene,camera);
         if (!marker) return;
-        marker.node.localToWorld(v.set(0,marker.z,0)).project(camera);
+        centerOf(marker);
         const x = (1 + v.x) * width / 2;
         const y = (1 - v.y) * height / 2;
-        const front = Math.cos(cameraPose[1]) > .22;
+        const front = marker.userData.face === 'right'
+            ? -Math.sin(cameraPose[1]) > .05
+            : Math.cos(cameraPose[1]) > .22;
         point(x, y, front && x > 5 && x < width - 5 && y > 25 && y < height - 15);
     }
     function resize() {
@@ -89,6 +123,7 @@ export function createViewer(host, point, onLost) {
         canvas.hidden = true;
         ready = false;
         marker = null;
+        keyNodes = [];
         restoreColor();
         if (current) {
             pivot.remove(current);
@@ -96,16 +131,16 @@ export function createViewer(host, point, onLost) {
             current = null;
         }
     }
-    function focus(mode) {
+    function focus(mode, pressed) {
         if (!ready) return;
         restoreColor();
         const voice = current.getObjectByName('Key_voice') ? 'voice' : 'assistant';
-        const keys = mode === 'move' ? ['right','left','up','down'] :
+        const keys = pressed ? [pressed] : mode === 'move' ? ['right','left','up','down'] :
             [mode === 'voice' ? voice : 'select'];
         for (const name of keys) {
             const node = current.getObjectByName('Key_' + name);
             if (!node) continue;
-            if (name === keys[0]) marker = { node, z: (node.userData.center_mm?.[2] || 0) / 1000 };
+            if (name === keys[0]) marker = node;
             node.traverse(obj => {
                 if (!obj.isMesh || !obj.material.emissive || /print|cavity|recess/i.test(obj.material.name)) return;
                 markers.push([obj, obj.material]);
@@ -114,6 +149,12 @@ export function createViewer(host, point, onLost) {
                 obj.material.emissive.set(0x9a1a0a);
                 obj.material.emissiveIntensity = .36;
             });
+        }
+        // 连续点击时保持角度，按键始终停在用户手指下方。
+        if (pressed) {
+            cancelAnimationFrame(raf);
+            draw();
+            return;
         }
         const pose = mode === 'voice' ? [.10,.19,.16] :
             mode === 'move' ? [.10,-.34,-.28] : [-.1,.28,-.09];
@@ -150,6 +191,9 @@ export function createViewer(host, point, onLost) {
             return false;
         }
         current = gltf.scene;
+        current.traverse(node => {
+            if (node.name.startsWith('Key_') && node.userData.center_mm) keyNodes.push(node);
+        });
         current.rotation.x = Math.PI / 2;
         current.updateMatrixWorld(true);
         const box = new Box3().setFromObject(current, true);
@@ -175,5 +219,5 @@ export function createViewer(host, point, onLost) {
     host.prepend(canvas);
     const sizing = new ResizeObserver(resize);
     sizing.observe(host);
-    return { get ready() { return ready; }, focus, load, rotate, hide };
+    return { get ready() { return ready; }, focus, load, rotate, hide, pick };
 }

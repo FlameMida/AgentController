@@ -14,8 +14,9 @@
     <link rel="alternate" hreflang="en" href="https://flamemida.github.io/AgentController/en/">
     <link rel="icon" href="art/icon.png">
     <link rel="apple-touch-icon" href="art/icon.png">
-    <link rel="stylesheet" href="style.css?v=local3">
-    <script defer src="site.js?v=local3"></script>
+    <link rel="stylesheet" href="style.css?v=press4">
+    <script defer src="key-layout.js?v=press4"></script>
+    <script defer src="site.js?v=press4"></script>
 </head>
 <body id="top">
     <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -78,40 +79,43 @@
         <section id="demo" class="wrap demo" aria-labelledby="demo-title">
             <div class="lineup">
                 <h2 id="demo-title">按一下，试试看。</h2>
-                <p>选个功能，在遥控器上找到对应的按键。</p>
+                <p>点击机身按键看效果，拖动可旋转。</p>
             </div>
             <div class="workbench">
-                <div class="showcase" id="stage">
-                    <div class="halftone"></div><div class="spot"></div>
-                    <div class="type-id"><b id="sku">RC003-MS</b> <span id="format">正视图</span></div>
-                    <div class="viewport" role="group" id="view" tabindex="0" aria-label="遥控器模型，拖动或使用方向键旋转，按 Home 复位">
-                        <img id="fallback" src="models/RC003-MS.webp" width="280" height="1100" alt="小米蓝牙遥控器 2 Pro 正面">
-                        <div id="spin" hidden></div>
-                        <div id="target" hidden><i></i><b id="keyname">方向环</b></div>
+                <div class="console">
+                    <div class="showcase" id="stage">
+                        <div class="halftone"></div><div class="spot"></div>
+                        <div class="type-id"><b id="sku">RC003-MS</b> <span id="format">正视图</span></div>
+                        <div class="viewport" role="group" id="view" tabindex="0" aria-label="遥控器模型，轻触按键试用，拖动或用方向键旋转，按 Enter 试用标注键，按 Home 复位">
+                            <img id="fallback" src="models/RC003-MS.webp" width="280" height="1100" alt="小米蓝牙遥控器 2 Pro 正面">
+                            <div id="spin" hidden></div>
+                            <div id="target" hidden><i></i><button type="button" id="keyname">方向环</button></div>
+                        </div>
+                        <button id="reset" title="复位视角" aria-label="复位视角" hidden><svg><use href="#ico-reset"/></svg></button>
+                        <div class="stage-foot"><strong id="current">小米蓝牙遥控器 2 Pro</strong><span id="drag"><svg><use href="#ico-drag"/></svg>拖动旋转</span></div>
                     </div>
-                    <button id="reset" title="复位视角" aria-label="复位视角" hidden><svg><use href="#ico-reset"/></svg></button>
-                    <div class="stage-foot"><strong id="current">小米蓝牙遥控器 2 Pro</strong><span id="drag"><svg><use href="#ico-drag"/></svg>拖动旋转</span></div>
+                    <div class="readout"><img alt="" src="art/wink.svg" width="31" height="31"><output id="response" aria-live="polite" aria-atomic="true">点击任意按键，看看它能做什么。</output></div>
                 </div>
                 <div class="features" aria-label="功能演示">
                     <article class="active">
                         <h3><button data-feature="move" aria-expanded="true" aria-controls="feat-move"><i>01</i>按键映射<svg><use href="#ico-plus"/></svg></button></h3>
                         <div id="feat-move" class="detail">
                             <p>轻按方向环移动光标，按下中间的 OK 键确认。还可以为长按、双击和组合键分配常用操作。</p>
-                            <div class="example pointer-demo" aria-hidden="true"><span>修改</span><span>说明</span><span>发送</span></div>
+                            <div class="example pointer-demo"><button type="button" data-action="0" aria-pressed="true">修改</button><button type="button" data-action="1" aria-pressed="false">说明</button><button type="button" data-action="2" aria-pressed="false">发送</button></div>
                         </div>
                     </article>
                     <article>
                         <h3><button data-feature="voice" aria-expanded="false" aria-controls="feat-voice"><i>02</i>语音输入<svg><use href="#ico-plus"/></svg></button></h3>
                         <div id="feat-voice" class="detail" hidden>
                             <p>按住语音键说出你的问题。通过 BlackHole 2ch，遥控器的麦克风可以把声音送到 Mac 上的语音输入工具。</p>
-                            <div class="example dictation"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>帮我看看这段代码。</span></div>
+                            <button type="button" class="example dictation"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="phrase">帮我看看这段代码。</span></button>
                         </div>
                     </article>
                     <article>
                         <h3><button data-feature="follow" aria-expanded="false" aria-controls="feat-follow"><i>03</i>场景跟随<svg><use href="#ico-plus"/></svg></button></h3>
                         <div id="feat-follow" class="detail" hidden>
                             <p>为不同应用设置不同的按键动作。比如，和 AI 对话时用 OK 发送消息，切到音乐播放器时用它播放或暂停。</p>
-                            <div class="example scenes"><span>AI 助手</span><kbd>OK</kbd><span>音乐播放器</span></div>
+                            <div class="example scenes"><button type="button" data-profile="ai" aria-pressed="true">AI 助手</button><button type="button" id="ok">OK</button><button type="button" data-profile="music" aria-pressed="false">音乐播放器</button></div>
                         </div>
                     </article>
                 </div>
