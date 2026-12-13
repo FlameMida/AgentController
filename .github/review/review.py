@@ -101,7 +101,13 @@ def clean(raw):
     # GitHub must not expand model-produced mentions, links, HTML, or task lists.
     s = re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]", " ", raw)
     s = re.sub(r"(?i)\b(?:[a-z]+://|www\.)\S+", "[link removed]", s)
-    return re.sub(r"[<>@`#|!\[\]\\*_~]", " ", s).strip()[:400]
+    return s.replace("@","＠").strip()[:400]
+
+
+def markdown_text(value):
+    # Encode formatting only at the Markdown boundary, never mutate code operators.
+    markup = "&<>[]\\*_~!`#|"
+    return "".join(f"&#{ord(c)};" if c in markup else c for c in value)
 
 
 def display_path(name):
@@ -132,7 +138,7 @@ def render(data, findings, sha):
     accepted = list(validated(data, findings))
     for f in accepted:
         name, line = data["lines"][f["id"]-1]
-        body.append("- **%s** `%s:%d` — %s" % (f["impact"], display_path(name), line, f["issue"]))
+        body.append("- **%s** `%s:%d` — %s" % (f["impact"], display_path(name), line, markdown_text(f["issue"])))
     if not data["lines"]:
         body.append("No eligible added lines. No model review was performed.")
     elif not accepted:

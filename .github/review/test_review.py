@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import json
 import os
 import tempfile
+import html
 
 module = Path(__file__).with_name('review.py')
 if module.exists():
@@ -97,7 +98,9 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(request.call_args.args[1]["event"],"COMMENT")
         changed = [{"filename":"main.swift","patch":"@@ -0,0 +18 @@\n+let value = 9"}]
         request = Mock(side_effect=[advanced, [], changed])
-        review.publish(request, 5, self.sha, [], fingerprint)
+        with patch("builtins.print") as log:
+            review.publish(request, 5, self.sha, [], fingerprint)
+            self.assertIn("patch has changed", log.call_args.args[0])
         self.assertEqual(request.call_count,3)
 
     def test_fork_without_pr_list(self):
@@ -117,3 +120,9 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(outputs["inference"],"yes")
             sample = json.loads((Path(tmp)/"input.json").read_text())
             self.assertEqual(outputs["digest"],review.fingerprint(sample))
+
+    def test_code_expressions_survive_markdown(self):
+        sample = review.prepare([{"filename":"Index.swift","patch":"@@ -0,0 +1 @@\n+return items[0]"}])
+        issue = "Guard items.count > 0 before reading items[0] or first_item."
+        msg = review.render(sample,[{"id":1,"impact":"high","issue":issue}],self.sha)
+        self.assertIn(issue,html.unescape(msg))
