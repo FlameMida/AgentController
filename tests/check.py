@@ -38,6 +38,12 @@ class Site(unittest.TestCase):
         self.assertIn(b"mp4a", raw)
         self.assertLess(raw.index(b"moov"), raw.index(b"mdat"))
 
+    def test_controls(self):
+        entries = Tags().elements
+        for key in ("reset", "copy", "drag"):
+            matches = [tag for tag, a in entries if a.get("id") == key]
+            self.assertEqual(matches, ["span" if key == "drag" else "button"])
+
     def test_models(self):
         nodes = Tags().elements
         models = {a["data-model"] for tag,a in nodes if tag == "button" and "data-model" in a}
