@@ -1,7 +1,10 @@
 """Regression tests for PR selection, review coverage and comment safety."""
 from pathlib import Path
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import json
+import os
+import tempfile
 
 module = Path(__file__).with_name('review.py')
 if module.exists():
@@ -78,3 +81,39 @@ class ReviewTests(unittest.TestCase):
         request.side_effect = [self.pr, [], files, dict(self.pr, head={"sha":"f"*40})]
         review.publish(request, 5, self.sha, [])
         self.assertEqual(request.call_count,4)
+
+    def test_code_span_keeps_real_path(self):
+        filename = ".github/ISSUE_TEMPLATE/bug_report.yml"
+        data = review.prepare([{"filename":filename,"patch":"@@ -0,0 +17 @@\n+description: example"}])
+        comment = review.render(data, [{"id":1, "impact":"medium", "issue":"example"}], self.sha)
+        self.assertIn(filename + ":17", comment)
+
+    def test_same_diff_after_base_update_and_stale_diff(self):
+        files = [{"filename":"main.swift", "patch":"@@ -0,0 +3 @@\n+let value = 7"}]
+        fingerprint = review.fingerprint(review.prepare(files))
+        advanced = dict(self.pr, base={"sha":"8"*40})
+        request = Mock(side_effect=[advanced, [], files, advanced, {}])
+        review.publish(request, 5, self.sha, [], fingerprint)
+        self.assertEqual(request.call_args.args[1]["event"],"COMMENT")
+        changed = [{"filename":"main.swift","patch":"@@ -0,0 +18 @@\n+let value = 9"}]
+        request = Mock(side_effect=[advanced, [], changed])
+        review.publish(request, 5, self.sha, [], fingerprint)
+        self.assertEqual(request.call_count,3)
+
+    def test_fork_without_pr_list(self):
+        event = {"workflow_run":dict(self.run, path=".github/workflows/ci.yml",
+                                    event="pull_request",pull_requests=[])}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"event.json"
+            path.write_text(json.dumps(event))
+            out = Path(tmp)/"out"
+            environment = {"GITHUB_EVENT_NAME":"workflow_run","GITHUB_EVENT_PATH":str(path),
+                           "GITHUB_REPOSITORY":"owner/project","RUNNER_TEMP":tmp,"GITHUB_OUTPUT":str(out)}
+            with patch.dict(os.environ,environment), patch.object(review,"api") as api:
+                api.side_effect = [[self.pr],self.pr,[],[{"filename":"A.swift","patch":review.SAMPLE}]]
+                review.collect()
+            outputs = dict(row.split("=",1) for row in out.read_text().splitlines())
+            self.assertEqual(outputs["pr"],"5")
+            self.assertEqual(outputs["inference"],"yes")
+            sample = json.loads((Path(tmp)/"input.json").read_text())
+            self.assertEqual(outputs["digest"],review.fingerprint(sample))

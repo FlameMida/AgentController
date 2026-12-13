@@ -1,5 +1,6 @@
 """Read diff data from GitHub, run local inference, and publish in a separate job."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -103,6 +104,11 @@ def clean(raw):
     return re.sub(r"[<>@`#|!\[\]\\*_~]", " ", s).strip()[:400]
 
 
+def display_path(name):
+    # Code spans preserve underscores and literal # characters in file paths.
+    return re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>@`]", " ", name)
+
+
 def validated(data, findings):
     seen = set()
     if not isinstance(findings, list):
@@ -126,7 +132,7 @@ def render(data, findings, sha):
     accepted = list(validated(data, findings))
     for f in accepted:
         name, line = data["lines"][f["id"]-1]
-        body.append("- **%s** `%s:%d` — %s" % (f["impact"], clean(name), line, f["issue"]))
+        body.append("- **%s** `%s:%d` — %s" % (f["impact"], display_path(name), line, f["issue"]))
     if not data["lines"]:
         body.append("No eligible added lines. No model review was performed.")
     elif not accepted:
@@ -162,18 +168,32 @@ def read_patch(request, pr):
     return prepare(files, pr.get("changed_files"))
 
 
-def publish(request, number, sha, findings, expected_base=None):
+def fingerprint(data):
+    encoded = json.dumps(data, sort_keys=True).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def publish(request, number, sha, findings, expected_digest=None):
     def current(pr):
-        return (pr["state"] == "open" and not pr["draft"] and pr["head"]["sha"] == sha
-                and (expected_base is None or pr["base"]["sha"] == expected_base))
+        return pr["state"] == "open" and not pr["draft"] and pr["head"]["sha"] == sha
 
     path = "pulls/%d" % number
     pr = request(path)
     if not current(pr) or reviewed(request, number, sha):
         return
-    body = render(read_patch(request, pr), findings, sha)
-    if current(request(path)):
-        request(path + "/reviews", {"body":body, "commit_id":sha, "event":"COMMENT"})
+    data = read_patch(request, pr)
+    if expected_digest is not None and fingerprint(data) != expected_digest:
+        print("::warning::The reviewed patch has changed. Skipping outdated findings.")
+        return
+    body = render(data, findings, sha)
+    latest = request(path)
+    if not current(latest):
+        return
+    if latest["base"]["sha"] != pr["base"]["sha"]:
+        if fingerprint(read_patch(request, latest)) != fingerprint(data):
+            print("::warning::The merge base and patch changed before publication.")
+            return
+    request(path + "/reviews", {"body":body, "commit_id":sha, "event":"COMMENT"})
 
 
 def output(key, value):
@@ -209,7 +229,7 @@ def collect():
         data = read_patch(api, pr)
         output("pr", number)
         output("head", sha)
-        output("base", pr["base"]["sha"])
+        output("digest", fingerprint(data))
     (Path(os.environ["RUNNER_TEMP"])/"input.json").write_text(json.dumps(data))
     output("ready","yes")
     output("inference","yes" if data["lines"] else "no")
@@ -253,12 +273,14 @@ def main(task):
                 print(render(data, findings, "0"*40), file=stream)
             if not findings:
                 raise RuntimeError("No anchored finding for the sample regression")
+            for item in findings:
+                print("Swift fixture, line %d: %s" % (data["lines"][item["id"] - 1][1], item["issue"]))
         output("review",base64.b64encode(json.dumps(findings).encode()).decode())
     elif task == "publish":
         if os.environ["GITHUB_EVENT_NAME"] != "workflow_run":
             raise RuntimeError("Manual checks cannot post to PRs")
         findings = json.loads(base64.b64decode(os.environ["REVIEW"],validate=True))
-        publish(api, int(os.environ["PR_NUMBER"]), os.environ["HEAD_SHA"], findings, os.environ["BASE_SHA"])
+        publish(api, int(os.environ["PR_NUMBER"]), os.environ["HEAD_SHA"], findings, os.environ["PATCH_DIGEST"])
     else:
         raise ValueError("Unknown task")
 

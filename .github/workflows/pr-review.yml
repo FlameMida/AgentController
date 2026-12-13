@@ -26,7 +26,7 @@ jobs:
     outputs:
       pr: ${{ steps.input.outputs.pr }}
       head: ${{ steps.input.outputs.head }}
-      base: ${{ steps.input.outputs.base }}
+      digest: ${{ steps.input.outputs.digest }}
       result: ${{ steps.model.outputs.review || steps.skip.outputs.review }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -73,6 +73,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.review.outputs.pr }}
           HEAD_SHA: ${{ needs.review.outputs.head }}
-          BASE_SHA: ${{ needs.review.outputs.base }}
+          PATCH_DIGEST: ${{ needs.review.outputs.digest }}
           REVIEW: ${{ needs.review.outputs.result }}
         run: python3 -I .github/review/review.py publish
