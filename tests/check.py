@@ -14,11 +14,22 @@ class Tags(HTMLParser):
     def __init__(self):
         super().__init__()
         self.elements = []
+        self.sections = []
+        self.hero_video = False
         page = SITE / "index.html"
         self.feed(page.read_text() if page.is_file() else "")
 
     def handle_starttag(self, tag, attrs):
-        self.elements.append((tag, dict(attrs)))
+        attrs = dict(attrs)
+        self.elements.append((tag, attrs))
+        if tag == "section":
+            self.sections.append(attrs.get("class", "").split())
+        if tag == "video" and self.sections and "hero" in self.sections[-1]:
+            self.hero_video = True
+
+    def handle_endtag(self, tag):
+        if tag == "section":
+            self.sections.pop()
 
 
 class Site(unittest.TestCase):
@@ -37,6 +48,18 @@ class Site(unittest.TestCase):
         self.assertIn(b"avc1", raw)
         self.assertIn(b"mp4a", raw)
         self.assertLess(raw.index(b"moov"), raw.index(b"mdat"))
+
+    def test_inline(self):
+        page = Tags()
+        self.assertTrue(page.hero_video, "播放器应直接位于首页主视觉内")
+        self.assertFalse(any(tag == "dialog" or a.get("aria-haspopup") == "dialog"
+                             for tag, a in page.elements))
+        self.assertTrue(any(tag == "a" and a.get("href") == "#player"
+                            for tag, a in page.elements))
+        self.assertTrue(any(tag == "a" and "download" in a and a["href"].endswith(".mp4")
+                            for tag, a in page.elements))
+        self.assertTrue(any(tag == "track" and a.get("kind") == "captions"
+                            and (SITE / a["src"]).is_file() for tag, a in page.elements))
 
     def test_controls(self):
         entries = Tags().elements

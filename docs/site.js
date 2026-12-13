@@ -1,27 +1,132 @@
 'use strict';
 
 const byId = id => document.getElementById(id);
-const player = byId('player');
-const film = player.querySelector('video');
-const errorMessage = byId('playError');
-document.querySelectorAll('.movie').forEach(link => {
-    link.addEventListener('click', event => {
-        if (!player.showModal || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        player.showModal();
-        if (film.ended) film.currentTime = 0;
-        film.play().catch(() => { errorMessage.hidden = !film.error; });
+// 保留原生控件，直到增强播放器的交互全部绑定成功。
+function setupFilm() {
+    const player = byId('player');
+    const film = byId('film');
+    const cover = player.querySelector('.film-hit');
+    const toggle = byId('toggle');
+    const seek = byId('seek');
+    const audio = byId('audio');
+    const captions = byId('subtitles');
+    const wide = byId('wide');
+    const track = film.textTracks[0];
+    const errorMessage = byId('playError');
+
+    function clock(seconds) {
+        return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
+    }
+    function control(button, label, icon) {
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.querySelector('use').setAttribute('href', '#ico-' + icon);
+    }
+    // 暂停时把进度条拖到尽头，浏览器未必会触发 ended。
+    function atEnd() {
+        return film.ended || (film.paused && film.duration > 0 && film.currentTime >= film.duration);
+    }
+    function syncPlayback() {
+        const state = atEnd() ? 'ended' : !film.paused ? 'playing' :
+            film.currentTime > 0 ? 'paused' : 'idle';
+        player.dataset.state = state;
+        const label = atEnd() ? '重播' : film.paused ? '播放' : '暂停';
+        control(toggle, label, film.paused ? 'triangle' : 'pause');
+        cover.setAttribute('aria-label', label + '宣传片');
+    }
+    function syncClock() {
+        const duration = Number.isFinite(film.duration) && film.duration > 0 ? film.duration : 32;
+        const seconds = film.currentTime;
+        seek.max = duration;
+        seek.value = seconds;
+        seek.style.setProperty('--played', 100 * seconds / duration + '%');
+        seek.setAttribute('aria-valuetext', clock(seconds) + ' / ' + clock(duration));
+        byId('elapsed').textContent = clock(seconds);
+        byId('duration').textContent = clock(duration);
+    }
+    function syncSound() {
+        const silent = film.muted || film.volume === 0;
+        control(audio, silent ? '开启声音' : '静音', silent ? 'muted' : 'volume');
+    }
+    function syncCaptions() {
+        captions.hidden = !track;
+        captions.setAttribute('aria-pressed', String(track?.mode === 'showing'));
+        captions.title = track?.mode === 'showing' ? '关闭中文字幕' : '开启中文字幕';
+    }
+    function syncFullscreen() {
+        const full = document.fullscreenElement === player || player.classList.contains('cinema');
+        control(wide, full ? '退出全屏' : '全屏', full ? 'contract' : 'expand');
+    }
+    function nativeControls() {
+        cover.hidden = true;
+        player.querySelector('.transport').hidden = true;
+        film.controls = true;
+        errorMessage.hidden = !film.error;
+    }
+    async function playOrPause() {
+        if (!film.paused) {
+            film.pause();
+            return;
+        }
+        if (atEnd()) film.currentTime = 0;
+        try {
+            await film.play();
+        } catch (error) {
+            if (error.name !== 'AbortError') nativeControls();
+        }
+    }
+    cover.onclick = toggle.onclick = playOrPause;
+    seek.oninput = () => {
+        film.currentTime = Number(seek.value);
+        syncClock();
+    };
+    audio.onclick = () => {
+        if (film.volume === 0) {
+            film.volume = 1;
+            film.muted = false;
+        } else film.muted = !film.muted;
+    };
+    captions.onclick = () => {
+        if (track) track.mode = track.mode === 'showing' ? 'disabled' : 'showing';
+        syncCaptions();
+    };
+    // 嵌入式浏览器可能拒绝系统全屏，保留同一台播放器和当前进度。
+    function expandInWindow(expand) {
+        player.classList.toggle('cinema', expand);
+        syncFullscreen();
+        wide.focus({ preventScroll: true });
+    }
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && player.classList.contains('cinema')) expandInWindow(false);
     });
-});
-film.addEventListener('error', () => { errorMessage.hidden = false; });
-film.addEventListener('playing', () => { errorMessage.hidden = true; });
-byId('dismiss').onclick = () => player.close();
-player.addEventListener('close', () => film.pause());
-player.addEventListener('click', event => {
-    if (event.target !== player) return;
-    const r = player.getBoundingClientRect();
-    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) player.close();
-});
+    wide.onclick = async () => {
+        try {
+            if (player.classList.contains('cinema')) expandInWindow(false);
+            else if (document.fullscreenElement === player) await document.exitFullscreen();
+            else if (document.fullscreenEnabled && player.requestFullscreen) await player.requestFullscreen();
+            else if (film.webkitEnterFullscreen && film.readyState > 0) film.webkitEnterFullscreen();
+            else expandInWindow(true);
+        } catch {
+            if (!document.fullscreenElement) expandInWindow(true);
+        }
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    film.textTracks.addEventListener('change', syncCaptions);
+    film.addEventListener('volumechange', syncSound);
+    film.addEventListener('error', nativeControls);
+    for (const event of ['play', 'pause', 'ended', 'seeked']) film.addEventListener(event, syncPlayback);
+    for (const event of ['timeupdate', 'durationchange', 'loadedmetadata']) film.addEventListener(event, syncClock);
+    syncClock();
+    syncSound();
+    syncPlayback();
+    syncCaptions();
+    syncFullscreen();
+    if (film.error) return nativeControls();
+    film.controls = false;
+    cover.hidden = false;
+    player.querySelector('.transport').hidden = false;
+}
+setupFilm();
 
 const copy = byId('copy');
 let timer;
