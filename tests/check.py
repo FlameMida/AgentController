@@ -42,7 +42,7 @@ class Site(unittest.TestCase):
         self.assertIn("playsinline", movie)
         self.assertNotIn("autoplay", movie)
         self.assertTrue((SITE / movie["poster"]).is_file())
-        self.assertTrue(any(t.get("href") == movie["src"] for k,t in elements if k == "a"))
+        self.assertIn("nodownload", movie.get("controlslist", "").split())
         raw = (SITE / movie["src"]).read_bytes()
         self.assertIn(b"ftyp", raw[:16])
         self.assertIn(b"avc1", raw)
@@ -56,8 +56,10 @@ class Site(unittest.TestCase):
                              for tag, a in page.elements))
         self.assertTrue(any(tag == "a" and a.get("href") == "#player"
                             for tag, a in page.elements))
-        self.assertTrue(any(tag == "a" and "download" in a and a["href"].endswith(".mp4")
+        self.assertFalse(any(tag == "a" and ("download" in a or ".mp4" in a.get("href", ""))
                             for tag, a in page.elements))
+        self.assertNotIn("下载", (SITE / "index.html").read_text())
+        self.assertNotIn(".mp4)", (SITE.parent / "README.md").read_text())
         self.assertTrue(any(tag == "track" and a.get("kind") == "captions"
                             and (SITE / a["src"]).is_file() for tag, a in page.elements))
 

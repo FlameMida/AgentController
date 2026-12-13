@@ -1,6 +1,6 @@
 # AgentController 小遥介绍页
 
-[打开网站](https://flamemida.github.io/AgentController/) · [观看宣传片](https://flamemida.github.io/AgentController/film/AgentController.mp4) · [应用源码](https://github.com/FlameMida/AgentController/tree/main)
+[打开网站](https://flamemida.github.io/AgentController/) · [观看宣传片](https://flamemida.github.io/AgentController/#player) · [应用源码](https://github.com/FlameMida/AgentController/tree/main)
 
 GitHub Pages 发布本分支的 `docs/`。在工作树根目录运行 `python3 -m http.server 8080 --directory docs` 可本地预览。模型、视频和脚本都使用相对路径，无需第三方 CDN。
 

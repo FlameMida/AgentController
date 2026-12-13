@@ -12,8 +12,8 @@
     <meta property="og:description" content="方向键移动，按住说话，按 OK 确认。认识四款能在 Mac 上用的电视遥控器。">
     <link rel="icon" href="art/icon.png">
     <link rel="apple-touch-icon" href="art/icon.png">
-    <link rel="stylesheet" href="style.css?v=inline1">
-    <script defer src="site.js?v=inline1"></script>
+    <link rel="stylesheet" href="style.css?v=play2">
+    <script defer src="site.js?v=play2"></script>
 </head>
 <body id="top">
     <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -47,12 +47,11 @@
                     <p>把蓝牙遥控器连到 Mac。按住说话，点按确认，<br class="desktop">切换应用时，按键功能也跟着变。</p>
                     <div class="ctas">
                         <a class="button try" href="#demo">试试 3D 遥控器 <svg><use href="#ico-go"/></svg></a>
-                        <a class="download" href="film/AgentController.mp4" download>下载宣传片 <svg><use href="#ico-go"/></svg></a>
                     </div>
                 </div>
                 <figure id="player" aria-label="AgentController 宣传片" data-state="idle">
                     <div class="film-screen">
-                        <video id="film" controls playsinline preload="metadata" width="1920" height="1080"
+                        <video id="film" controls controlslist="nodownload" playsinline preload="metadata" width="1920" height="1080"
                                src="film/AgentController.mp4" poster="film/xiaoyao-cover.webp" aria-label="小遥的 32 秒功能演示">
                             <track kind="captions" src="film/zh-CN.vtt" srclang="zh-CN" label="简体中文">
                         </video>
@@ -69,7 +68,7 @@
                         <button id="subtitles" type="button" aria-pressed="false" aria-label="中文字幕" aria-controls="film"><span>CC</span></button>
                         <button id="wide" type="button" aria-label="全屏"><svg aria-hidden="true"><use href="#ico-expand"/></svg></button>
                     </div>
-                    <p id="playError" role="status" hidden>视频加载失败，请<a href="film/AgentController.mp4" download>下载 MP4</a> 观看。</p>
+                    <p id="playError" role="status" hidden>视频暂时无法播放，请稍后刷新页面重试。</p>
                 </figure>
             </div>
         </section>

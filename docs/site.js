@@ -5,6 +5,8 @@ const byId = id => document.getElementById(id);
 function setupFilm() {
     const player = byId('player');
     const film = byId('film');
+    // 原生控件回退时也不提供视频的右键下载菜单。
+    film.addEventListener('contextmenu', event => event.preventDefault());
     const cover = player.querySelector('.film-hit');
     const toggle = byId('toggle');
     const seek = byId('seek');
