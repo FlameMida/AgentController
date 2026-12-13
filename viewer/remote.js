@@ -136,7 +136,7 @@ export function createViewer(host, point, onLost) {
         const timer = setTimeout(() => controller.abort(), 20000);
         let bytes;
         try {
-            const response = await fetch('./models/' + model + '.glb', {signal:controller.signal});
+            const response = await fetch(new URL('./models/' + model + '.glb', import.meta.url), {signal:controller.signal});
             if (!response.ok) throw new Error('Model unavailable');
             bytes = await response.arrayBuffer();
         } finally {

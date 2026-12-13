@@ -185,3 +185,17 @@ footer a{gap:6px}
 }
 @media(max-width:365px){.button{font-size:14px;padding:13px;gap:6px}.ctas{gap:14px}.nav .brand img{width:154px}.github{padding:7px 12px}.choices button{padding:8px 6px}.choices img{width:24px}.stage-foot{gap:4px}.stage-foot strong{font-size:12px}.type-id{font-size:12px}.transport button{width:30px}.timer{font-size:11px}.transport{gap:0}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.language{font-size:15px;font-weight:700;padding:8px 0;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--red);text-decoration-thickness:2px}
+.language:hover{color:#a52a1b}
+html:lang(en) h2,html:lang(en) .features h3 button{letter-spacing:-.034em}
+html:lang(en) .pitch p{line-height:1.55;max-width:43ch}
+html:lang(en) .detail p,html:lang(en) .steps p{line-height:1.6}
+html:lang(en) .pointer-demo span{padding-inline:16px}
+html:lang(en) .choices strong{overflow-wrap:anywhere}
+@media(max-width:1080px){.nav{gap:25px}nav{gap:18px}}
+@media(max-width:920px){.nav{gap:18px}.nav nav{gap:15px;font-size:14px}.nav .brand img{width:170px}.github{font-size:14px;padding:8px 14px}.language{font-size:14px}}
+@media(max-width:800px){.nav nav{display:none}}
+@media(max-width:700px){.nav{gap:17px}.nav .brand img{width:166px}.github{font-size:13px;padding:7px 11px;gap:5px}html:lang(en) .pitch p{max-width:39ch}html:lang(en) .step h3{font-size:18px}}
+@media(max-width:395px){.nav{gap:11px}.nav .brand img{width:145px}.language{font-size:13px}.github{gap:3px;padding:7px 9px}.stage-foot strong{max-width:60%}}
+@media(max-width:345px){.nav .brand img{width:132px}.github svg{display:none}}

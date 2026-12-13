@@ -1,5 +1,8 @@
 'use strict';
 
+const english = document.documentElement.lang === 'en';
+const text = (zh, en) => english ? en : zh;
+const modelBase = new URL('models/', document.currentScript.src);
 const byId = id => document.getElementById(id);
 // 保留原生控件，直到增强播放器的交互全部绑定成功。
 function setupFilm() {
@@ -32,9 +35,9 @@ function setupFilm() {
         const state = atEnd() ? 'ended' : !film.paused ? 'playing' :
             film.currentTime > 0 ? 'paused' : 'idle';
         player.dataset.state = state;
-        const label = atEnd() ? '重播' : film.paused ? '播放' : '暂停';
+        const label = atEnd() ? text('重播', 'Replay') : film.paused ? text('播放', 'Play') : text('暂停', 'Pause');
         control(toggle, label, film.paused ? 'triangle' : 'pause');
-        cover.setAttribute('aria-label', label + '宣传片');
+        cover.setAttribute('aria-label', label + text('宣传片', ' the film'));
     }
     function syncClock() {
         const duration = Number.isFinite(film.duration) && film.duration > 0 ? film.duration : 32;
@@ -48,16 +51,16 @@ function setupFilm() {
     }
     function syncSound() {
         const silent = film.muted || film.volume === 0;
-        control(audio, silent ? '开启声音' : '静音', silent ? 'muted' : 'volume');
+        control(audio, silent ? text('开启声音', 'Unmute') : text('静音', 'Mute'), silent ? 'muted' : 'volume');
     }
     function syncCaptions() {
         captions.hidden = !track;
         captions.setAttribute('aria-pressed', String(track?.mode === 'showing'));
-        captions.title = track?.mode === 'showing' ? '关闭中文字幕' : '开启中文字幕';
+        captions.title = track?.mode === 'showing' ? text('关闭中文字幕', 'Hide captions') : text('开启中文字幕', 'Show captions');
     }
     function syncFullscreen() {
         const full = document.fullscreenElement === player || player.classList.contains('cinema');
-        control(wide, full ? '退出全屏' : '全屏', full ? 'contract' : 'expand');
+        control(wide, full ? text('退出全屏', 'Exit full screen') : text('全屏', 'Full screen'), full ? 'contract' : 'expand');
     }
     function nativeControls() {
         cover.hidden = true;
@@ -137,17 +140,17 @@ copy.onclick = async () => {
     const tip = copy.querySelector('span');
     try {
         await navigator.clipboard.writeText(commands.textContent);
-        tip.textContent = '已复制';
+        tip.textContent = text('已复制', 'Copied');
     } catch {
         const range = document.createRange();
         range.selectNodeContents(commands);
         const selection = getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-        tip.textContent = '已选中，请复制';
+        tip.textContent = text('已选中，请复制', 'Selected. Copy the text.');
     }
     clearTimeout(timer);
-    timer = setTimeout(() => { tip.textContent = '复制命令'; }, 2400);
+    timer = setTimeout(() => { tip.textContent = text('复制命令', 'Copy commands'); }, 2400);
 };
 
 const stage = byId('stage');
@@ -161,7 +164,7 @@ const spin = byId('spin');
 const modelButtons = Array.from(document.querySelectorAll('button[data-model]'));
 const features = Array.from(document.querySelectorAll('button[data-feature]'));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const names = { move: '方向环', voice: '语音键', follow: 'OK 键' };
+const names = { move: text('方向环', 'D-pad'), voice: text('语音键', 'Voice'), follow: text('OK 键', 'OK') };
 // 与正面图对应的毫米坐标，用于没有 WebGL 的设备。
 const measures = {
     'RC003-MS': [35, 138, 31.16, 9.01, 9.36, 11.01],
@@ -214,17 +217,17 @@ function stills(ticket) {
     if (ticket !== revision) return;
     viewer?.hide();
     restore();
-    label.textContent = '正视图';
+    label.textContent = text('正视图', 'Front view');
     reset.hidden = drag.hidden = true;
     const img = new Image();
     img.onload = () => {
         if (ticket !== revision || viewer?.ready) return;
         loadedSprite = model;
         spin.style.backgroundImage = 'url("' + img.src + '")';
-        label.textContent = '多角度渲染';
+        label.textContent = text('多角度渲染', 'Multi-angle');
         reset.hidden = drag.hidden = false;
     };
-    img.src = 'models/' + model + '-turn.webp';
+    img.src = modelBase.href + model + '-turn.webp';
 }
 async function showModel() {
     active = true;
@@ -232,7 +235,7 @@ async function showModel() {
     loadedSprite = '';
     viewer?.hide();
     restore();
-    label.textContent = '加载 3D…';
+    label.textContent = text('加载 3D…', 'Loading 3D…');
     reset.hidden = drag.hidden = true;
     try {
         engine ??= import('./viewer.js');
@@ -277,13 +280,13 @@ modelButtons.forEach(button => {
             model = selected;
             byId('sku').textContent = model;
             byId('current').textContent = button.querySelector('strong').textContent;
-            fallback.src = 'models/' + model + '.webp';
-            fallback.alt = byId('current').textContent + ' 正面';
+            fallback.src = modelBase.href + model + '.webp';
+            fallback.alt = byId('current').textContent + text(' 正面', ', front view');
             showModel();
         } else {
             focusKey();
         }
-        byId('feedback').textContent = '当前机型为 ' + byId('current').textContent + '。网页演示无需连接设备。';
+        byId('feedback').textContent = text('当前机型为 ', 'Selected remote: ') + byId('current').textContent + text('。网页演示无需连接设备。', '. No device connection required.');
         stage.scrollIntoView({ block: 'center', behavior: reduced.matches ? 'instant' : 'smooth' });
     });
 });

@@ -11,12 +11,11 @@ SITE = Path(__file__).resolve().parents[1] / "docs"
 
 
 class Tags(HTMLParser):
-    def __init__(self):
+    def __init__(self, page=SITE / "index.html"):
         super().__init__()
         self.elements = []
         self.sections = []
         self.hero_video = False
-        page = SITE / "index.html"
         self.feed(page.read_text() if page.is_file() else "")
 
     def handle_starttag(self, tag, attrs):
@@ -62,6 +61,30 @@ class Site(unittest.TestCase):
         self.assertNotIn(".mp4)", (SITE.parent / "README.md").read_text())
         self.assertTrue(any(tag == "track" and a.get("kind") == "captions"
                             and (SITE / a["src"]).is_file() for tag, a in page.elements))
+
+    def test_languages(self):
+        movies = []
+        for lang, file, other in [("en", SITE / "en/index.html", "zh-CN"),
+                                   ("zh-CN", SITE / "index.html", "en")]:
+            page = Tags(file)
+            self.assertTrue(page.hero_video, file)
+            nodes = page.elements
+            self.assertTrue(any(t == "html" and a.get("lang") == lang for t,a in nodes))
+            self.assertTrue(any(t == "a" and a.get("hreflang") == other for t,a in nodes))
+            self.assertFalse(any(t == "a" and ("download" in a or ".mp4" in a.get("href", "")) for t,a in nodes))
+            self.assertTrue(any(t == "track" and a.get("srclang") == lang for t,a in nodes))
+            for tag, a in nodes:
+                for key in ("src", "poster", "href"):
+                    value = a.get(key, "").split("?")[0].split("#")[0]
+                    if not value or value.startswith("https://"):
+                        continue
+                    dest = (file.parent / value).resolve()
+                    self.assertTrue(dest.exists() and SITE in (dest, *dest.parents), value)
+                    if tag == "video" and key == "src":
+                        self.assertIn("nodownload", a.get("controlslist", ""))
+                        movies.append(dest)
+        self.assertEqual(len(set(movies)), 2)
+        self.assertNotEqual(movies[0].read_bytes(), movies[1].read_bytes())
 
     def test_controls(self):
         entries = Tags().elements

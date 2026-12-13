@@ -1,10 +1,10 @@
 # AgentController 小遥介绍页
 
-[打开网站](https://flamemida.github.io/AgentController/) · [观看宣传片](https://flamemida.github.io/AgentController/#player) · [应用源码](https://github.com/FlameMida/AgentController/tree/main)
+[打开网站](https://flamemida.github.io/AgentController/) · [English](https://flamemida.github.io/AgentController/en/) · [观看宣传片](https://flamemida.github.io/AgentController/#player) · [应用源码](https://github.com/FlameMida/AgentController/tree/main)
 
 GitHub Pages 发布本分支的 `docs/`。在工作树根目录运行 `python3 -m http.server 8080 --directory docs` 可本地预览。模型、视频和脚本都使用相对路径，无需第三方 CDN。
 
-- 宣传片为 32 秒的 1080p H.264 视频，含原创 120 BPM 配乐、按键提示音和可选中文字幕。首屏点击小遥胸前的红色播放键即可原位观看。控制栏支持定位、静音、字幕和全屏。视频内容为示意动画。
+- 宣传片为 32 秒的 1080p H.264 视频，含原创 120 BPM 配乐、按键提示音和可选字幕，中文和英文页面各自使用相应语言的成片。首屏点击小遥胸前的红色播放键即可原位观看。控制栏支持定位、静音、字幕和全屏。视频内容为示意动画。
 - 四个 GLB 使用独立的按键节点。定位来自模型的局部坐标。移动端可以左右拖动，键盘可以使用方向键和 Home。没有 WebGL 时使用同一套模型的多角度渲染。
 - 机身是依据标称尺寸和照片制作的外观模型，按键标注用于讲解功能。网站不会连接访客的蓝牙设备或请求麦克风权限。
 - 应用的安装要求和授权步骤以主分支文档及向导为准。站点采用「小遥」品牌素材，演示中的配色和按键配置不代表应用的默认设置。
