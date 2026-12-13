@@ -3,6 +3,8 @@ description: 不知道如何配对、授权、配置输入法或设置按键时�
 title: '[Help] '
 labels:
   - question
+assignees:
+  - FlameMida
 body:
   - type: markdown
     attributes:

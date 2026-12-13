@@ -39,6 +39,8 @@ Xcode。CLT 自带的 Swift 6 就能编译。
 
 [新建 Issue](https://github.com/FlameMida/AgentController/issues/new/choose) 时按实际情况选择应用故障、机型适配、功能建议、官网与文档或使用求助。日志只截取与问题有关的部分，移除个人信息、账号、令牌和音频。安全问题请使用[私密报告](https://github.com/FlameMida/AgentController/security/advisories/new)。
 
+新建 Issue 会按表单类型自动打标签，默认由 `@FlameMida` 负责。应用故障按所选功能补充蓝牙、按键映射、语音、界面或安装标签。机型适配和官网反馈分别带有 `area:hardware` 和 `area:website`。通过命令行或 API 新建时，可以使用 `[Bug]`、`[Remote]`、`[Feature]`、`[Web]` 或 `[Help]` 标题前缀。无法识别类型时使用 `needs-triage`。已有标签和负责人会保留。
+
 当 GitHub 为待审 PR 请求 CI 时，[自动审查](.github/workflows/pr-review.yml) 会读取本次补丁，在标准 Ubuntu 运行器上用 [Qwen2.5-Coder 7B Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF) 生成建议。模型由 [llama.cpp](https://github.com/ggml-org/llama.cpp) 在本机运行，使用固定版本并核对 SHA-256。贡献者不用提供推理密钥。自动审查不批准、不合并 PR，不改变原有 CI 的要求。
 
 - 模型只读补丁文本。审查工作流使用默认分支的脚本，不运行贡献者的代码或复用 PR 工作流产物。模型所在的任务没有评论写权限。

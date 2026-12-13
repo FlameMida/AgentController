@@ -3,6 +3,8 @@ description: 连接、按键映射、语音、界面或构建出现异常。
 title: '[Bug] '
 labels:
   - bug
+assignees:
+  - FlameMida
 body:
   - type: markdown
     attributes:

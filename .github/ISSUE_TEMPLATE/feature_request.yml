@@ -3,6 +3,8 @@ description: 描述遇到的场景和希望改善的操作。
 title: '[Feature] '
 labels:
   - enhancement
+assignees:
+  - FlameMida
 body:
   - type: markdown
     attributes:

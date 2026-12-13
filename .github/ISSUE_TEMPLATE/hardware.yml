@@ -3,6 +3,9 @@ description: 请求适配新型号，或补充已有机型的按键和语音兼�
 title: '[Remote] '
 labels:
   - enhancement
+  - area:hardware
+assignees:
+  - FlameMida
 body:
   - type: markdown
     attributes:

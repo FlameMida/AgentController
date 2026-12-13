@@ -7,6 +7,8 @@ spec_dev:
     - ".github/ISSUE_TEMPLATE/**"
     - ".github/PULL_REQUEST_TEMPLATE.md"
     - ".github/workflows/pr-review.yml"
+    - ".github/workflows/issue-triage.yml"
+    - ".github/triage/**"
     - ".github/review/**"
 ---
 # 社区反馈与 PR 审查
@@ -33,6 +35,17 @@ spec_dev:
 - **GIVEN** 在公开仓库选择问题类型
 - **WHEN** 反馈设备问题或官网问题
 - **THEN** 前者包含设备和系统信息，后者包含浏览器、网址和操作路径，均提示先移除敏感信息
+
+### Requirement: 新建 Issue 自动打标签和分配
+系统 SHALL 给新建的 Issue 补齐分类标签，并在没有负责人时分配给仓库维护者 FlameMida。
+#### Scenario: 使用表单或从 API 新建
+- **GIVEN** 用户通过五类表单、命令行或 API 创建 Issue
+- **WHEN** Issue 打开，工作流按表单、标题前缀和已有分类识别类型
+- **THEN** 五种分类沿用 bug、enhancement、documentation、question 标签，机型、官网及已知故障模块补充区域标签。无分类依据时添加 needs-triage。分配目标固定，报告内容不能指定其他用户
+#### Scenario: 人工处理后运行或重试
+- **GIVEN** 已有人工标签或者负责人
+- **WHEN** 工作流读取最新状态
+- **THEN** 仅追加缺少的标签，保留已有负责人，不重复写入。关闭的 Issue 和 PR 跳过，手动运行只核验配置
 
 ### Requirement: PR 审查
 待审 PR 有新版本时 SHALL 在 GitHub 的受信任务中处理可审查的文本差异并将建议关联到对应提交。

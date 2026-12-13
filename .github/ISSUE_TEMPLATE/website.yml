@@ -3,6 +3,9 @@ description: 反馈网页、视频播放、3D 演示、翻译或文档问题。
 title: '[Web] '
 labels:
   - documentation
+  - area:website
+assignees:
+  - FlameMida
 body:
   - type: markdown
     attributes:
