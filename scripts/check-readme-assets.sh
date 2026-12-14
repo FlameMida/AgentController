@@ -50,19 +50,21 @@ REQUIRED_SCREENSHOTS = [
     "overlay-app-wheel-dark.png",
 ]
 
-# 仅拦截彩色 Emoji 与变体选择符，放行按键符号（⌘⌥⌃⇧↩⎋⌫⇥↑↓←→·）与常用标点
+# 拦截彩色 Emoji、国旗区域指示符、键帽组合符、时钟/媒体符号与变体选择符；放行合法键帽符号（⌘⌥⌃⇧↩⎋⌫⇥↑↓←→·）
 EMOJI_RE = re.compile(
     "["
+    "\U0001F1E6-\U0001F1FF"
     "\U0001F300-\U0001FAFF"
+    "\U0000231A-\U0000231B"
+    "\U000023E9-\U000023FA"
     "\U00002600-\U000027BF"
     "\U0000FE0F"
     "\U0000200D"
+    "\U000020E3"
     "]"
 )
-# 放行极少数技术/键帽符号（仅当它们未搭配 FE0F 时，如 ↩ U+21A9 不在 2600-27BF 内）
-# 2600-27BF 包含常见太阳/警告/勾叉等符号 Emoji，README 统一用纯文字/Markdown/SVG 表达，不依赖杂项符号。
 
-IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc="([^"]+)"', re.IGNORECASE)
+IMG_SRC_RE = re.compile(r"""<img\b[^>]*\bsrc=['"]([^'"]+)['"]""", re.IGNORECASE)
 MD_LINK_RE = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 
 # 1. 核验真实 V1 截图目录与全部 PNG 文件格式合法、非符号链接、无旁车垃圾
@@ -138,8 +140,21 @@ for filename, lang in READMES:
         if not rel_path:
             continue
         target = (path.parent / rel_path).resolve()
-        if not target.exists():
+        if not target.is_relative_to(root):
+            errors.append(f"{filename}: 相对路径逃逸仓库根目录 -> {ref}")
+        elif not target.exists():
             errors.append(f"{filename}: 相对路径目标不存在 -> {ref}")
+
+# 3. 同步扫描四语言 40 张 SVG 确保零 Emoji
+for _, lang in READMES:
+    for svg in REQUIRED_SVGS:
+        svg_path = root / "assets" / "readme" / lang / svg
+        if svg_path.is_file():
+            svg_text = svg_path.read_text(encoding="utf-8")
+            m = EMOJI_RE.search(svg_text)
+            if m:
+                ch = m.group(0)
+                errors.append(f"assets/readme/{lang}/{svg}: 检测到禁止的 Emoji 字符 U+{ord(ch):04X}")
 
 if errors:
     for err in errors:

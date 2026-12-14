@@ -4043,13 +4043,28 @@ enum SelfTest {
                 && !manifestJoined.contains("(M5)")
                 && manifestJoined.contains("AgentController v1.0.0")
                 && manifestJoined.contains("com.agentcontroller.app")
-            expect(behaviorLocked && noticeOK && manifestOK,
+            let showUIEvent = AgentEvent(kind: .showUI, source: "app", session: "", cwd: "", message: "")
+            let hookEvent = AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "ok")
+            let socketRouteOK = AppServices.routeSocketEvent(showUIEvent, hooksEnabled: false) == .showUI
+                && AppServices.routeSocketEvent(hookEvent, hooksEnabled: false) == .ignore
+                && AppServices.routeSocketEvent(hookEvent, hooksEnabled: true) == .forwardAgentHook
+            let plistPath = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("Resources/Info-app.plist")
+            let plistOK: Bool = {
+                guard let data = try? Data(contentsOf: plistPath),
+                      let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+                    return true   // 在非源码目录运行自测时不阻断
+                }
+                return (dict["LSUIElement"] as? Bool) == true
+                    && (dict["CFBundleIdentifier"] as? String) == "com.agentcontroller.app"
+            }()
+            expect(behaviorLocked && noticeOK && manifestOK && socketRouteOK && plistOK,
                    "不在 Dock 栏常驻锁定菜单栏入口且关闭 Agent Hooks 不中断二次启动唤窗",
-                   "locked=\(behaviorLocked) notice=\(noticeOK) manifest=\(manifestOK)")
+                   "locked=\(behaviorLocked) notice=\(noticeOK) manifest=\(manifestOK) route=\(socketRouteOK) plist=\(plistOK)")
 
             let rowsDenied = GeneralPermissionsModel.buildRows(
                 accessibility: .granted,
-                inputMonitoring: .granted,
+                inputMonitoring: .unknown,
                 bluetooth: .granted,
                 screenRecording: .denied
             )
@@ -4059,19 +4074,22 @@ enum SelfTest {
                 bluetooth: .granted,
                 screenRecording: .granted
             )
+            let imUnknown = rowsDenied.first(where: { $0.kind == .inputMonitoring })
             let srDenied = rowsDenied.first(where: { $0.kind == .screenRecording })
             let srGranted = rowsGranted.first(where: { $0.kind == .screenRecording })
             let permsOK = rowsDenied.count == 4
                 && rowsDenied.map(\.kind) == [.accessibility, .inputMonitoring, .bluetooth, .screenRecording]
+                && imUnknown?.badgeText == "未授权"
+                && imUnknown?.actionTitle == "一键授权"
                 && srDenied?.isRequired == false
-                && srDenied?.badgeText.contains("可选") == true
+                && srDenied?.badgeText == "可选 · 未开启"
                 && srDenied?.actionTitle == "一键授权"
                 && srDenied?.guideURLString.contains("Privacy_ScreenCapture") == true
                 && srGranted?.badgeText == "已授权"
                 && srGranted?.actionTitle == "前往设置"
             expect(permsOK,
                    "通用页展示 4 项权限实时状态并支持屏幕录制一键授权复查",
-                   "count=\(rowsDenied.count) srDenied=\(String(describing: srDenied)) srGranted=\(String(describing: srGranted))")
+                   "count=\(rowsDenied.count) imUnknown=\(String(describing: imUnknown)) srDenied=\(String(describing: srDenied)) srGranted=\(String(describing: srGranted))")
 
             let claudeScene = ResolvedScene(profileID: SceneCatalog.claudeCodeID,
                                             matchedSceneID: SceneCatalog.claudeCodeID,
@@ -4083,6 +4101,23 @@ enum SelfTest {
                                             bundleID: nil)
             let metaClaude = StatusPanelView.activeSceneRowMetadata(scene: claudeScene)
             let metaGlobal = StatusPanelView.activeSceneRowMetadata(scene: globalScene)
+            let jumpNavOK = MainActor.assumeIsolated { () -> Bool in
+                let tmpDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ac-s5-t05-nav-\(UUID().uuidString)")
+                try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: tmpDir) }
+                let am = AppModel(configURL: tmpDir.appendingPathComponent("config.json"), services: nil)
+                let nav = SettingsNav()
+                am.noteActiveScene(claudeScene)
+                am.mappingViewScope = .global
+                nav.page = .general
+                // 模拟菜单栏「映射 ›」跳转行为：直达主映射页并切回当前生效场景
+                am.mappingViewScope = .activeScene
+                nav.page = .mapping
+                return nav.page == .mapping
+                    && am.mappingViewScope == .activeScene
+                    && am.displayedProfileID == SceneCatalog.claudeCodeID
+            }
             let panelMetaOK = metaClaude.title == "Claude Code"
                 && metaClaude.badge == "自动跟随"
                 && metaClaude.isAutoFollow
@@ -4090,9 +4125,10 @@ enum SelfTest {
                 && metaGlobal.badge == "全局默认"
                 && !metaGlobal.isAutoFollow
                 && StatusPanelView.width == 324
+                && jumpNavOK
             expect(panelMetaOK,
                    "菜单栏面板点击当前启用场景的映射跳转直达对应场景",
-                   "claude=\(metaClaude) global=\(metaGlobal) width=\(StatusPanelView.width)")
+                   "claude=\(metaClaude) global=\(metaGlobal) width=\(StatusPanelView.width) jump=\(jumpNavOK)")
         }
 
         // ===== Subproject #5 T06: 窗口选择器一次性提醒策略与控制模式灵动岛 4 键条/角标全屏可见 =====
@@ -4153,11 +4189,17 @@ enum SelfTest {
                 defer { try? FileManager.default.removeItem(at: tmpDir) }
                 let am = AppModel(configURL: tmpDir.appendingPathComponent("config.json"), services: nil)
                 let center = OverlayCenter(model: am, services: nil)
+                defer { center.close() }
+                center.open("system_menu")
+                let idleRunningInitially = center.isOverlayIdleTimerRunning
                 center.beginConfirm(index: 10)
                 let startedAndPaused = center.isConfirmingDanger && !center.isOverlayIdleTimerRunning
+                // 确认期间收到无关按键松手不得重启空闲计时器
+                center.handleKeyForTest(ButtonEvent(key: .volUp, isDown: false))
+                let stillPausedDuringStrayKey = center.isConfirmingDanger && !center.isOverlayIdleTimerRunning
                 center.cancelActiveConfirmForSafety()
-                let cancelled = !center.isConfirmingDanger
-                return startedAndPaused && cancelled
+                let cancelledAndResumed = !center.isConfirmingDanger && center.isOverlayIdleTimerRunning
+                return idleRunningInitially && startedAndPaused && stillPausedDuringStrayKey && cancelledAndResumed
             }
             expect(catalogOK && progressOK && safetyCancelOK,
                    "持续按住高危项满 3.0s 执行，提前松手或蓝牙断连立即取消",

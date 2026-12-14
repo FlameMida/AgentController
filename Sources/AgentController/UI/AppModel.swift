@@ -516,7 +516,16 @@ final class AppModel: ObservableObject {
         var table = config.profiles[profile] ?? [:]
         var b = table[key.rawValue] ?? KeyBinding()
         mutate(&b)
-        table[key.rawValue] = b
+        let isEmpty = b.tap == nil
+            && b.hold == nil
+            && b.double == nil
+            && (b.gesture?.isEmpty ?? true)
+            && (b.layers?.isEmpty ?? true)
+        if isEmpty {
+            table.removeValue(forKey: key.rawValue)
+        } else {
+            table[key.rawValue] = b
+        }
         config.profiles[profile] = table
         saveConfig()
     }

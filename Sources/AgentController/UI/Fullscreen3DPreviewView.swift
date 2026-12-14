@@ -110,15 +110,20 @@ struct Fullscreen3DPreviewView: View {
 
     @ViewBuilder
     private var backdropLayer: some View {
-        if reduceTransparency {
+        let mode = GlassSurface.appearance(
+            kind: .darkOverlay,
+            glassAvailable: GlassSurface.glassAvailable,
+            reduceTransparency: reduceTransparency
+        )
+        if mode == .opaqueDark {
             Palette.surfaceGlassDark
         } else {
             ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Palette.surfaceGlassDark.opacity(0.86)
+                Color.clear
+                    .glassSurface(.darkOverlay, in: Rectangle())
                 RadialGradient(
                     colors: [
-                        Color(red: 0.22, green: 0.30, blue: 0.48, opacity: 0.20),
+                        Color(red: 0.22, green: 0.30, blue: 0.48, opacity: 0.22),
                         Color.clear,
                     ],
                     center: .center,

@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon / Intel)</code> · <code>ネイティブ Swift 6 · 外部依存ゼロ</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
+  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>ネイティブ Swift 6 · 外部依存ゼロ</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
 </p>
 
 ---
@@ -53,7 +53,7 @@ Bluetooth 接続時に HID の `VID/PID` または BLE Device Information Servic
 | 型番 | 表示名 | 外形寸法（mm） | キー数 | 自動認識識別子 |
 | --- | --- | --- | --- | --- |
 | **RC003-MS** | Xiaomi Bluetooth Remote 2 Pro | `138.0 × 35.0 × 8.9` | 13 キー | `VID 0x2717 · PID 0x32B8` |
-| **RC001-MS** | Xiaomi Bluetooth Remote 2 | `146.5 × 37.0 × 10.6` | 13 キー | `VID 0x2717 · PID 0x32B9` |
+| **RC001-MS** | Xiaomi Bluetooth Remote 2 | `146.5 × 37.0 × 14.3` | 13 キー | `VID 0x2717 · PID 0x32B9` |
 | **G9N9N** | Chromecast 音声リモコン | `122.0 × 38.0 × 18.0` | 15 キー（側面音量キー付） | `VID 0x18D1 · PID 0x9450` |
 | **GY3LE** | Google TV Streamer リモコン | `137.0 × 38.0 × 16.0` | 15 キー（側面・スターキー付） | `BLE DIS · GY3LE` |
 
@@ -138,12 +138,12 @@ Bluetooth 接続時に HID の `VID/PID` または BLE Device Information Servic
 
 - **OS**：macOS 14.0（Sonoma）以降（macOS 26/27 のネイティブ Liquid Glass に対応。旧バージョンおよび「透明度を下げる」有効時は高コントラスト表現へ自動切替）
 - **対応リモコン**：Xiaomi Bluetooth Remote 2 Pro（`RC003-MS`）、Xiaomi Bluetooth Remote 2（`RC001-MS`）、Chromecast 音声リモコン（`G9N9N`）、Google TV Streamer リモコン（`GY3LE`）。その他の標準 HID Consumer リモコンは汎用プロファイルで動作
-- **ビルド環境**：macOS Command Line Tools（`xcode-select --install`）のみ。フル Xcode や外部パッケージマネージャ不要
+- **ビルド環境**：Apple Silicon（`arm64`）macOS と Xcode（Swift 6 SDK・`SwiftUIMacros` プラグイン）。外部パッケージマネージャ不要
 
 ### 方法 A：ビルド済みリリースを利用（推奨）
 
 1. [GitHub Releases](https://github.com/FlameMida/AgentController/releases) から最新の `AgentController-1.0.0.zip` または `.dmg` をダウンロードし、`AgentController.app` を `/Applications` へコピーします。
-2. macOS の「システム設定 → Bluetooth」でリモコンをペアリングします（Xiaomi は「ホーム + メニュー」約 5 秒長押し、Google は「戻る + ホーム」長押し）。
+2. macOS の「システム設定 → Bluetooth」でリモコンをペアリングします（Xiaomi は「ホーム + 戻る」約 3 秒長押し、Google は「戻る + ホーム」長押し）。
 3. `AgentController` を起動し、初回ガイドに従って **Bluetooth**・**入力監視**・**アクセシビリティ** を許可します（後から「一般 → システム権限と認証」で状態確認と再設定が可能）。
 4. リモコンのマイクで音声入力を使う場合は、初回ガイドまたは「音声」ページから同梱の公式署名済み **BlackHole 2ch v0.7.1** をワンクリックで導入します。
 

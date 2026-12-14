@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon / Intel)</code> · <code>네이티브 Swift 6 · 외부 의존성 제로</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
+  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>네이티브 Swift 6 · 외부 의존성 제로</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
 </p>
 
 ---
@@ -53,7 +53,7 @@
 | 모델명 | 표시 이름 | 크기 (mm) | 키 수 | 자동 인식 식별자 |
 | --- | --- | --- | --- | --- |
 | **RC003-MS** | Xiaomi 블루투스 리모컨 2 Pro | `138.0 × 35.0 × 8.9` | 13키 | `VID 0x2717 · PID 0x32B8` |
-| **RC001-MS** | Xiaomi 블루투스 리모컨 2 | `146.5 × 37.0 × 10.6` | 13키 | `VID 0x2717 · PID 0x32B9` |
+| **RC001-MS** | Xiaomi 블루투스 리모컨 2 | `146.5 × 37.0 × 14.3` | 13키 | `VID 0x2717 · PID 0x32B9` |
 | **G9N9N** | Chromecast 음성 리모컨 | `122.0 × 38.0 × 18.0` | 15키 (측면 음량 키 포함) | `VID 0x18D1 · PID 0x9450` |
 | **GY3LE** | Google TV Streamer 리모컨 | `137.0 × 38.0 × 16.0` | 15키 (측면 및 별표 키 포함) | `BLE DIS · GY3LE` |
 
@@ -138,12 +138,12 @@
 
 - **운영체제**: macOS 14.0(Sonoma) 이상 (macOS 26/27 네이티브 Liquid Glass 지원, 구버전 및 「투명도 줄이기」 활성 시 고대비 재질로 자동 폴백)
 - **지원 하드웨어**: Xiaomi 블루투스 리모컨 2 Pro(`RC003-MS`), Xiaomi 블루투스 리모컨 2(`RC001-MS`), Chromecast 음성 리모컨(`G9N9N`), Google TV Streamer 리모컨(`GY3LE`). 기타 표준 HID Consumer 리모컨은 일반 프로필로 동작
-- **소스 빌드 도구**: macOS Command Line Tools(`xcode-select --install`)만 필요 — 전체 Xcode 및 외부 패키지 관리자 불필요
+- **소스 빌드 도구**: Apple Silicon(`arm64`) macOS 및 Xcode(Swift 6 SDK 및 `SwiftUIMacros` 플러그인) — 외부 패키지 관리자 불필요
 
 ### 방법 A: 사전 빌드 릴리스 다운로드 (권장)
 
 1. [GitHub Releases](https://github.com/FlameMida/AgentController/releases)에서 최신 `AgentController-1.0.0.zip` 또는 `.dmg`를 받아 `AgentController.app`을 `/Applications` 폴더로 복사합니다.
-2. macOS 「시스템 설정 → Bluetooth」에서 리모컨을 페어링합니다(Xiaomi: `홈 + 메뉴` 약 5초 길게 누르기, Google: `뒤로 + 홈` 길게 누르기).
+2. macOS 「시스템 설정 → Bluetooth」에서 리모컨을 페어링합니다(Xiaomi: `홈 + 뒤로` 약 3초 길게 누르기, Google: `뒤로 + 홈` 길게 누르기).
 3. `AgentController`를 실행하고 초기 가이드에 따라 **Bluetooth**, **입력 모니터링**, **손쉬운 사용** 권한을 허용합니다(이후 「일반 → 시스템 권한 및 인증」에서 언제든 상태 확인 및 원클릭 이동 가능).
 4. 리모컨 마이크로 음성 입력을 사용하려면 초기 가이드 또는 「음성」 페이지에서 내장된 Apple 공증 **BlackHole 2ch v0.7.1** 드라이버를 원클릭 설치합니다.
 

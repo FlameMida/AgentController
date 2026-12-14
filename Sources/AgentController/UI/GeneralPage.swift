@@ -85,11 +85,8 @@ enum GeneralPermissionsModel {
         case .granted:
             badge = "已授权"
             action = "前往设置"
-        case .denied:
-            badge = isRequired ? "未授权" : "未授权（可选）"
-            action = "一键授权"
-        case .unknown:
-            badge = isRequired ? "待授权" : "未授权（可选）"
+        case .denied, .unknown:
+            badge = isRequired ? "未授权" : "可选 · 未开启"
             action = "一键授权"
         }
         return PermissionRowSnapshot(
@@ -582,7 +579,11 @@ struct GeneralPage: View {
                         get: { model.agentHooksEnabled },
                         set: { enabled in
                             model.agentHooksEnabled = enabled
-                            if !enabled && ClaudeHooks.installed() {
+                            if enabled {
+                                let res = ClaudeHooks.install()
+                                hooksInstalled = ClaudeHooks.installed()
+                                hooksFeedback = res.message
+                            } else if FileManager.default.fileExists(atPath: ClaudeHooks.settingsURL.path) {
                                 let res = ClaudeHooks.uninstall()
                                 hooksInstalled = ClaudeHooks.installed()
                                 hooksFeedback = res.message

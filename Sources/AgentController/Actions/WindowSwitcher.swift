@@ -406,11 +406,14 @@ final class WindowPreviewCapturer {
 
         let targetSet = Set(missing)
         activeTask = Task { [weak self] in
+            defer { self?.activeTask = nil }
             guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
                   !Task.isCancelled else { return }
-            let byID = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
+            // 系统在跨桌面或窗口过渡态可能返回重复 windowID，使用 uniquingKeysWith 防御崩溃。
+            let byID = Dictionary(content.windows.map { ($0.windowID, $0) },
+                                  uniquingKeysWith: { first, _ in first })
             for wid in missing {
-                if Task.isCancelled { return }
+                guard let self, !Task.isCancelled else { return }
                 guard targetSet.contains(wid), let scWindow = byID[wid] else { continue }
                 let filter = SCContentFilter(desktopIndependentWindow: scWindow)
                 let cfg = SCStreamConfiguration()
@@ -422,9 +425,9 @@ final class WindowPreviewCapturer {
                     contentFilter: filter,
                     configuration: cfg
                 ) else { continue }
-                if Task.isCancelled { return }
+                guard !Task.isCancelled else { return }
                 let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
-                self?.cache[wid] = nsImg
+                self.cache[wid] = nsImg
                 onUpdate(wid, nsImg)
             }
         }

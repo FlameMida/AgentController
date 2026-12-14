@@ -173,16 +173,16 @@ struct MappingPage: View {
         .padding(.top, 10)
         .padding(.bottom, 8)
         .frame(width: cardWidth)
-        .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud, style: .continuous))
+        .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
         )
     }
 
     /// 窄窗（< 960px）上方全键展示卡：共享顶栏 + 左 172px 底座 + 右 2 列全 13–15 键零滚动矩阵。
     private var narrowShowcaseCard: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         return VStack(alignment: .leading, spacing: 10) {
             RemoteStageToolbar(
                 remoteModel: model.displayRemoteModel,

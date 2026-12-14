@@ -1607,18 +1607,33 @@ final class AppServices {
         }
         eventListener.log = { log("EVENT \($0)") }
         eventListener.onEvent = { [weak self] event in
-            if event.kind == .showUI {
+            switch Self.routeSocketEvent(event, hooksEnabled: self?.isAgentHooksEnabled == true) {
+            case .showUI:
                 self?.onShowUI?()
-                return
+            case .forwardAgentHook:
+                self?.keyMapper?.noteAgentHookEvent(event)
+                AgentNotifier.notify(event) { log("EVENT \($0)") }
+            case .ignore:
+                break
             }
-            guard self?.isAgentHooksEnabled == true else { return }
-            self?.keyMapper?.noteAgentHookEvent(event)
-            AgentNotifier.notify(event) { log("EVENT \($0)") }
         }
         eventListener.start()
         health.startPeriodicChecks()
         log("启动，输出设备: \(options.outputName ?? "系统默认")\(options.wavPath.map { "，WAV: \($0)" } ?? "")")
         bridge.start()
+    }
+
+    /// 本地 events.sock 事件分流策略（纯函数，供自测直测）：
+    /// 二次启动唤窗 `.showUI` 永不被 Agent Hooks 开关阻断；其余审批事件仅在开关打开时消费。
+    enum SocketEventDecision: Equatable, Sendable {
+        case showUI
+        case forwardAgentHook
+        case ignore
+    }
+
+    nonisolated static func routeSocketEvent(_ event: AgentEvent, hooksEnabled: Bool) -> SocketEventDecision {
+        if event.kind == .showUI { return .showUI }
+        return hooksEnabled ? .forwardAgentHook : .ignore
     }
 
     /// 停止并恢复系统状态（hidutil 中转恢复、语音断开、shell 进程组清扫）。幂等。

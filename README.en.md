@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon / Intel)</code> · <code>Native Swift 6 · Zero Dependencies</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
+  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>Native Swift 6 · Zero Dependencies</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
 </p>
 
 ---
@@ -53,7 +53,7 @@ When paired over Bluetooth, AgentController reads HID `VID/PID` or BLE Device In
 | Model | Display Name | Dimensions (mm) | Keys | Auto-Detection Signature |
 | --- | --- | --- | --- | --- |
 | **RC003-MS** | Xiaomi Bluetooth Remote 2 Pro | `138.0 × 35.0 × 8.9` | 13 keys | `VID 0x2717 · PID 0x32B8` |
-| **RC001-MS** | Xiaomi Bluetooth Remote 2 | `146.5 × 37.0 × 10.6` | 13 keys | `VID 0x2717 · PID 0x32B9` |
+| **RC001-MS** | Xiaomi Bluetooth Remote 2 | `146.5 × 37.0 × 14.3` | 13 keys | `VID 0x2717 · PID 0x32B9` |
 | **G9N9N** | Chromecast Voice Remote | `122.0 × 38.0 × 18.0` | 15 keys (with side volume) | `VID 0x18D1 · PID 0x9450` |
 | **GY3LE** | Google TV Streamer Remote | `137.0 × 38.0 × 16.0` | 15 keys (with side &amp; Star key) | `BLE DIS · GY3LE` |
 
@@ -138,12 +138,12 @@ When paired over Bluetooth, AgentController reads HID `VID/PID` or BLE Device In
 
 - **macOS**: macOS 14.0 (Sonoma) or later (native macOS 26/27 Liquid Glass with automatic high-contrast fallback on older releases or when Reduce Transparency is enabled)
 - **Hardware**: Xiaomi Bluetooth Remote 2 Pro (`RC003-MS`), Xiaomi Bluetooth Remote 2 (`RC001-MS`), Chromecast Voice Remote (`G9N9N`), or Google TV Streamer Remote (`GY3LE`); other standard HID Consumer remotes fall back to a generic profile
-- **Build Toolchain**: macOS Command Line Tools (`xcode-select --install`) only — no full Xcode or external package managers needed
+- **Build Toolchain**: Apple Silicon (`arm64`) macOS with Xcode (Swift 6 SDK &amp; `SwiftUIMacros` plugin) — zero external package managers needed
 
 ### Option A: Download Prebuilt Release (Recommended)
 
 1. Download the latest `AgentController-1.0.0.zip` or `.dmg` from [GitHub Releases](https://github.com/FlameMida/AgentController/releases) and drag `AgentController.app` into `/Applications`.
-2. Pair your Bluetooth remote in **System Settings → Bluetooth** (Xiaomi: hold `Home + Menu` for ~5s; Google: hold `Back + Home`).
+2. Pair your Bluetooth remote in **System Settings → Bluetooth** (Xiaomi: hold `Home + Back` for ~3s; Google: hold `Back + Home`).
 3. Launch `AgentController` and grant **Bluetooth**, **Input Monitoring**, and **Accessibility** permissions during onboarding (revisit or re-authorize anytime in **General → System Permissions &amp; Authorization**).
 4. If you want remote microphone voice input, install the bundled official Apple-notarized **BlackHole 2ch v0.7.1** driver with one click from onboarding or the **Voice** page.
 

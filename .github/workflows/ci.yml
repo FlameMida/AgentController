@@ -254,20 +254,24 @@ jobs:
 
           def verify(dir_path: str, expected: list[str]):
               d = pathlib.Path(dir_path)
-              log = (d / "snapshot.log").read_text(encoding="utf-8", errors="replace") if (d / "snapshot.log").exists() else ""
+              log_path = d / "snapshot.log"
+              if not log_path.is_file():
+                  print(f"::error::{dir_path}/snapshot.log 缺失")
+                  sys.exit(1)
+              log = log_path.read_text(encoding="utf-8", errors="replace")
               if "截图失败" in log:
                   print(f"::error::{dir_path}/snapshot.log 含「截图失败」记录")
                   sys.exit(1)
               missing = []
-              too_small = []
+              invalid = []
               for name in expected:
                   p = d / f"{name}.png"
                   if not p.exists():
                       missing.append(name)
-                  elif p.stat().st_size <= 2000:
-                      too_small.append((name, p.stat().st_size))
-              if missing or too_small:
-                  print(f"::error::{dir_path} 快照缺失={missing} 过小={too_small}")
+                  elif p.stat().st_size <= 2000 or p.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
+                      invalid.append((name, p.stat().st_size))
+              if missing or invalid:
+                  print(f"::error::{dir_path} 快照缺失={missing} 无效或过小={invalid}")
                   sys.exit(1)
               print(f"OK {dir_path}: {len(expected)} expected PNGs verified (zero failures)")
 

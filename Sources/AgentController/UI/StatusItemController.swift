@@ -849,6 +849,15 @@ final class FloatingBadgeController {
     private let state = FloatingBadgeState()
     private let model: AppModel
     private var cancellables: Set<AnyCancellable> = []
+    private struct RenderSnapshot: Equatable {
+        let text: String
+        let symbol: String?
+        let profileID: String?
+        let hintBarVisible: Bool
+        let hudDisplayMode: HUDDisplayMode
+        let frontPid: pid_t?
+    }
+    private var lastRenderSnapshot: RenderSnapshot?
     /// 场景切换闪现（gamepad-ux C2：权威生效场景切至专用场景时提示「XX 布局」）
     private var flashUntil: Date?
     private var lastSceneProfileID: String?
@@ -933,6 +942,21 @@ final class FloatingBadgeController {
     }
 
     private func show(text: String, symbol: String? = nil, profileID: String? = nil) {
+        let frontPid = model.services?.keyMapper?.lastExternalApplication?.processIdentifier
+        let hintBarVisible = model.showHintBar && (model.activeLayer != 0
+            || (model.secureInputActive && model.connected && !model.remoteSuspended))
+        let snapshot = RenderSnapshot(
+            text: text,
+            symbol: symbol,
+            profileID: profileID,
+            hintBarVisible: hintBarVisible,
+            hudDisplayMode: model.hudDisplayMode,
+            frontPid: frontPid
+        )
+        if lastRenderSnapshot == snapshot, state.isVisible, panel?.isVisible == true {
+            return
+        }
+        lastRenderSnapshot = snapshot
         let (panel, host) = ensurePanel()
         state.text = text
         state.symbol = symbol
@@ -940,11 +964,8 @@ final class FloatingBadgeController {
         state.isVisible = true
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
-        let frontPid = model.services?.keyMapper?.lastExternalApplication?.processIdentifier
         if let screen = ActiveScreen.current(frontAppPid: frontPid, mode: model.hudDisplayMode) {
             let f = screen.visibleFrame
-            let hintBarVisible = model.showHintBar && (model.activeLayer != 0
-                || (model.secureInputActive && model.connected && !model.remoteSuspended))
             let bottomOffset: CGFloat = hintBarVisible ? 66 : 16
             panel.setFrame(NSRect(x: f.maxX - size.width - 10, y: f.minY + bottomOffset,
                                   width: size.width, height: size.height), display: true)
@@ -953,6 +974,7 @@ final class FloatingBadgeController {
     }
 
     private func hide() {
+        lastRenderSnapshot = nil
         guard let panel, state.isVisible else { return }
         state.isVisible = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in

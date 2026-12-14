@@ -200,6 +200,7 @@ final class ControlModeHUDState: ObservableObject {
     @Published var isVisible = false
     @Published var profileID: String = "global"
     @Published var sceneName: String = "当前 App"
+    @Published var exitKeyLabel: String = "TV"
     @Published var rows: [(key: RemoteKey, label: String)] = []
     @Published var transitionDirection: Int = 1
     @Published var sceneRevision: Int = 0
@@ -255,7 +256,7 @@ final class OverlayCenter {
     private var active: Kind?
     private var panel: NSPanel?
     private let uiState = OverlayUIState()
-    private var escMonitor: Any?
+    nonisolated(unsafe) private var escMonitor: Any?
 
     // 窗口选择器状态
     private var pickerEntries: [WindowSwitcher.PickerEntry] = []
@@ -270,10 +271,12 @@ final class OverlayCenter {
     private var wheelCumulativeAngle: Double = 0
     private var wheelDirection: Int = 0
     private var wheelIdleDeadline: Date?
-    private var wheelIdleTimer: Timer?
+    nonisolated(unsafe) private var wheelIdleTimer: Timer?
+    private var wheelIdleToken: UInt64 = 0
     /// 窗口选择/系统菜单/教程不应无限占用遥控路由；10s 无操作自动收起（高危 3s 确认期间自动暂停）。
     private static let overlayIdleSeconds: TimeInterval = 10
-    private var overlayIdleTimer: Timer?
+    nonisolated(unsafe) private var overlayIdleTimer: Timer?
+    private var overlayIdleToken: UInt64 = 0
     // App 控制模式顶部灵动岛（层 2 持久宿主）
     private var hudPanel: NSPanel?
     private var hudHost: NSHostingView<ControlModeIslandHost>?
@@ -285,9 +288,10 @@ final class OverlayCenter {
     private let hintState = HintBarUIState()
     // 列表导航按住加速（gamepad-ux D3）：400ms 起连发，1.5s 后提速
     private var repeatKey: RemoteKey?
-    private var repeatTimer: Timer?
+    nonisolated(unsafe) private var repeatTimer: Timer?
     // 危险动作 3.0s 向上填满确认（遥控 OK 与鼠标左键共用同一状态机）
-    private var confirmTimer: Timer?
+    nonisolated(unsafe) private var confirmTimer: Timer?
+    private var confirmToken: UInt64 = 0
     private var confirmingIndex: Int?
     private var dangerHoldState: DangerHoldState = .idle
     /// 仅限 SnapshotRunner 确定性截屏注入的覆盖数据源，close() 时自动清空。
@@ -302,6 +306,14 @@ final class OverlayCenter {
         self.model = model
         self.services = services
         self.quickLook = MappingQuickLookController(model: model)
+    }
+
+    deinit {
+        if let escMonitor { NSEvent.removeMonitor(escMonitor) }
+        repeatTimer?.invalidate()
+        confirmTimer?.invalidate()
+        overlayIdleTimer?.invalidate()
+        wheelIdleTimer?.invalidate()
     }
 
     private var engine: MappingEngine? { services?.keyMapper?.engine }
@@ -435,11 +447,17 @@ final class OverlayCenter {
 
     // MARK: 遥控键路由（uiCapture 捕获回调，主线程）
 
+    /// 供自测直接投递遥控键事件验证空闲计时暂停与安全取消等边界。
+    func handleKeyForTest(_ event: ButtonEvent) {
+        handleKey(event)
+    }
+
     private func handleKey(_ event: ButtonEvent) {
         guard let active else { return }
         if active == .appWheel {
             restartWheelIdleTimer()
-        } else {
+        } else if confirmingIndex == nil {
+            // 高危 3.0s 确认期间保持空闲计时暂停，防止杂散按键事件重启 10s 自动关闭。
             restartOverlayIdleTimer()
         }
         guard event.isDown else {
@@ -581,13 +599,20 @@ final class OverlayCenter {
         // 确认期间暂停 10s 自动收起计时，避免用户按住 3 秒中途被空闲定时打断。
         overlayIdleTimer?.invalidate()
         overlayIdleTimer = nil
+        overlayIdleToken &+= 1
         dangerHoldState = DangerHoldState(activeIndex: index,
                                           startedAt: Date(),
                                           duration: SystemMenuCatalog.confirmHoldSeconds)
         sync(animated: false)
-        let t = Timer(timeInterval: SystemMenuCatalog.confirmHoldSeconds, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.confirmingIndex == index else { return }
+        confirmToken &+= 1
+        let expectedToken = confirmToken
+        let t = Timer(timeInterval: SystemMenuCatalog.confirmHoldSeconds, repeats: false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.confirmToken == expectedToken,
+                      self.confirmTimer === timer,
+                      self.confirmingIndex == index else { return }
+                self.confirmTimer = nil
                 self.confirmingIndex = nil
                 self.dangerHoldState = .idle
                 self.close()
@@ -601,6 +626,7 @@ final class OverlayCenter {
     func cancelConfirm(refresh: Bool) {
         confirmTimer?.invalidate()
         confirmTimer = nil
+        confirmToken &+= 1
         guard confirmingIndex != nil || dangerHoldState.isConfirming else { return }
         confirmingIndex = nil
         dangerHoldState = .idle
@@ -652,18 +678,32 @@ final class OverlayCenter {
 
     private func restartWheelIdleTimer() {
         wheelIdleTimer?.invalidate()
+        wheelIdleToken &+= 1
+        let expectedToken = wheelIdleToken
         wheelIdleDeadline = Date().addingTimeInterval(3.0)
         uiState.wheelIdleDeadline = wheelIdleDeadline
-        wheelIdleTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+        wheelIdleTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.wheelIdleToken == expectedToken,
+                      self.wheelIdleTimer === timer else { return }
+                self.close()
+            }
         }
     }
 
     private func restartOverlayIdleTimer() {
         overlayIdleTimer?.invalidate()
+        overlayIdleToken &+= 1
+        let expectedToken = overlayIdleToken
         overlayIdleTimer = Timer.scheduledTimer(withTimeInterval: Self.overlayIdleSeconds,
-                                                repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+                                                repeats: false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.overlayIdleToken == expectedToken,
+                      self.overlayIdleTimer === timer else { return }
+                self.close()
+            }
         }
     }
 
@@ -865,6 +905,10 @@ final class OverlayCenter {
         lastHUDSceneID = sceneProfile
         hudState.profileID = sceneProfile
         hudState.sceneName = activeSceneDisplayName
+        let exitKey: RemoteKey = model.displayRemoteModel == .g9n9n
+            ? .inputSource
+            : (model.displayRemoteModel == .gy3le ? .star : .tv)
+        hudState.exitKeyLabel = KeyDisplay.badge(exitKey)
         hudState.rows = rows.map { (key: $0.0, label: $0.1) }
         hudState.isVisible = true
 
@@ -1819,10 +1863,17 @@ struct SystemMenuView: View {
         .contentShape(shape)
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    if pointerHoldingIndex != index {
-                        pointerHoldingIndex = index
-                        onBeginDangerHold?(index)
+                .onChanged { value in
+                    let hitBounds = CGRect(origin: .zero, size: CGSize(width: 184, height: 82))
+                    if hitBounds.contains(value.location) {
+                        if pointerHoldingIndex != index {
+                            pointerHoldingIndex = index
+                            onBeginDangerHold?(index)
+                        }
+                    } else if pointerHoldingIndex == index {
+                        // 拖离高危卡片区域即视为反悔，立即终止 3.0s 确认。
+                        pointerHoldingIndex = nil
+                        onCancelDangerHold?()
                     }
                 }
                 .onEnded { _ in
@@ -1832,6 +1883,11 @@ struct SystemMenuView: View {
                     }
                 }
         )
+        .onChange(of: dangerHold.activeIndex) { _, active in
+            if active != index && pointerHoldingIndex == index {
+                pointerHoldingIndex = nil
+            }
+        }
     }
 
     private func medallionGradient(for index: Int) -> LinearGradient {
@@ -2117,6 +2173,7 @@ private struct ControlModeIslandHost: View {
                 ControlModeIslandView(
                     profileID: state.profileID,
                     sceneName: state.sceneName,
+                    exitKeyLabel: state.exitKeyLabel,
                     rows: state.rows,
                     sceneRevision: state.sceneRevision,
                     transitionDirection: state.transitionDirection
@@ -2141,6 +2198,7 @@ private struct ControlModeIslandHost: View {
 struct ControlModeIslandView: View {
     let profileID: String
     let sceneName: String
+    var exitKeyLabel: String = "TV"
     let rows: [(key: RemoteKey, label: String)]
     var sceneRevision: Int = 0
     var transitionDirection: Int = 1
@@ -2154,7 +2212,7 @@ struct ControlModeIslandView: View {
                 SceneBrandLogoView(profileID: profileID, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 7) {
-                        Text("\(sceneName) · TV 专属控制模式")
+                        Text("\(sceneName) · \(exitKeyLabel) 专属控制模式")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
@@ -2166,7 +2224,7 @@ struct ControlModeIslandView: View {
                             .background(Palette.success(.dark).opacity(0.16), in: Capsule())
                             .noWrap()
                     }
-                    Text("切换前台 App 自动套用其专属按键，切回后自动恢复 · 再按 TV 键退出")
+                    Text("切换前台 App 自动套用其专属按键，切回后自动恢复 · 再按 \(exitKeyLabel) 键退出")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.68))
                         .lineLimit(1)

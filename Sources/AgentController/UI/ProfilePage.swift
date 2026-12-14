@@ -141,8 +141,11 @@ struct ProfilePage: View {
                               profile: selected.id,
                               model: model.displayRemoteModel,
                               onEdit: {
+                                  let target = selected.id
                                   detailProfile = nil
-                                  openEditRoute(for: selected.id)
+                                  DispatchQueue.main.async {
+                                      openEditRoute(for: target)
+                                  }
                               })
                 .frame(width: 900, height: 610)
         }
@@ -386,9 +389,9 @@ struct StandaloneProfileEditorSheet: View {
                             .padding(.top, 10)
                             .padding(.bottom, 8)
                             .frame(width: stageCardWidth)
-                            .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud, style: .continuous))
+                            .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+                                RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                                     .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
                             )
 
@@ -437,7 +440,7 @@ struct StandaloneProfileEditorSheet: View {
     }
 
     private var narrowModalShowcase: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.hud, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         return VStack(alignment: .leading, spacing: 10) {
             RemoteStageToolbar(
                 remoteModel: model.displayRemoteModel,
