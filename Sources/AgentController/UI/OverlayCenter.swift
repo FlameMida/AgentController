@@ -126,11 +126,32 @@ final class OverlayUIState: ObservableObject {
     @Published var pickerEntries: [WindowSwitcher.PickerEntry] = []
     @Published var pickerIndex = 0
     @Published var pickerCurrentAppOnly = false
+    @Published var pickerThumbnails: [CGWindowID: NSImage] = [:]
+    @Published var showScreenRecordingReminder = false
     @Published var frontAppName: String?
     @Published var menuIndex = 0
     @Published var menuConfirming = false
     @Published var wheelEntries: [AppWheelView.Entry] = []
     @Published var wheelIndex = 0
+}
+
+/// App 控制模式（层 2）顶部灵动岛持久数据源（跨切场景复用同一宿主视图，无重建闪烁）。
+@MainActor
+final class ControlModeHUDState: ObservableObject {
+    @Published var isVisible = false
+    @Published var profileID: String = "global"
+    @Published var sceneName: String = "当前 App"
+    @Published var rows: [(key: RemoteKey, label: String)] = []
+    @Published var transitionDirection: Int = 1
+    @Published var sceneRevision: Int = 0
+}
+
+/// 屏底按键提示条持久数据源（.move(edge: .bottom) 同向进退场）。
+@MainActor
+final class HintBarUIState: ObservableObject {
+    @Published var isVisible = false
+    @Published var items: [HintBarCatalog.Hint] = []
+    @Published var maxWidth: CGFloat = 1024
 }
 
 /// 窗口选择器的菜单键三段流程：全局跨桌面 → 当前 App → 关闭。
@@ -181,6 +202,7 @@ final class OverlayCenter {
     private var pickerEntries: [WindowSwitcher.PickerEntry] = []
     private var pickerIndex = 0
     private var pickerCurrentAppOnly = false
+    private let previewCapturer = WindowPreviewCapturer()
     // 系统功能菜单状态
     private var menuIndex = 0
     // App 轮盘状态（停留式，DESIGN §3.1b：TV 长按弹出后松手停留，3s 无操作自动关）
@@ -190,10 +212,15 @@ final class OverlayCenter {
     /// 窗口选择/系统菜单/教程不应无限占用遥控路由；10s 无操作自动收起。
     private static let overlayIdleSeconds: TimeInterval = 10
     private var overlayIdleTimer: Timer?
-    // App 控制模式 HUD
+    // App 控制模式顶部灵动岛（层 2 持久宿主）
     private var hudPanel: NSPanel?
-    // 按键提示条（gamepad-ux B1：模式/浮层激活时屏底常驻）
+    private var hudHost: NSHostingView<ControlModeIslandHost>?
+    private let hudState = ControlModeHUDState()
+    private var lastHUDSceneID: String?
+    // 按键提示条（gamepad-ux B1：持久宿主 + .move(edge: .bottom)）
     private var hintPanel: NSPanel?
+    private var hintHost: NSHostingView<HintBarHostView>?
+    private let hintState = HintBarUIState()
     // 列表导航按住加速（gamepad-ux D3）：400ms 起连发，1.5s 后提速
     private var repeatKey: RemoteKey?
     private var repeatTimer: Timer?
@@ -209,6 +236,11 @@ final class OverlayCenter {
 
     private var engine: MappingEngine? { services?.keyMapper?.engine }
     private var frontApp: NSRunningApplication? { services?.keyMapper?.lastExternalApplication }
+
+    private func currentDisplayScreen() -> NSScreen? {
+        ActiveScreen.current(frontAppPid: frontApp?.processIdentifier,
+                             mode: model?.hudDisplayMode ?? .activeScreen)
+    }
 
     /// 运行态优先同步读取 KeyMapperApp 的权威场景（消除主线程异步镜像空窗），预览/快照模式再读 model.activeScene。
     private var authoritativeScene: ResolvedScene? {
@@ -262,7 +294,8 @@ final class OverlayCenter {
         case .tutorial:
             quickLook.setVisible(true,
                                  bundleID: activeSceneProfileID == "global" ? frontApp?.bundleIdentifier : activeSceneProfileID,
-                                 appName: activeSceneDisplayName)
+                                 appName: activeSceneDisplayName,
+                                 frontAppPid: frontApp?.processIdentifier)
         case .appWheel:
             // 数据源 = KeyMapperApp 的 MRU 栈（[0]=当前前台，[1..]=最近用过，主线程读）
             wheelApps = services?.keyMapper?.mruExternalApplications.filter { !$0.isTerminated } ?? []
@@ -291,6 +324,8 @@ final class OverlayCenter {
         overlayIdleTimer = nil
         stopRepeat()
         cancelConfirm(refresh: false)
+        previewCapturer.resetSession()
+        uiState.pickerThumbnails.removeAll()
         // 消失过渡：SwiftUI 侧 kind→nil 驱动缩放淡出，动画结束后仅 orderOut（面板常驻不销毁）
         withAnimation(Motion.overlay) { uiState.kind = nil }
         let closing = panel
@@ -298,7 +333,7 @@ final class OverlayCenter {
             guard self?.active == nil else { return }   // 淡出期间又打开了新浮层则不收
             closing?.orderOut(nil)
         }
-        quickLook.setVisible(false, bundleID: nil, appName: nil)
+        quickLook.setVisible(false, bundleID: nil, appName: nil, frontAppPid: nil)
         // 若仍处于某个层或安全输入保护态，提示条回落对应键表；否则收起
         refreshIdleHintBar()
     }
@@ -517,6 +552,45 @@ final class OverlayCenter {
         pickerEntries = WindowSwitcher.pickerEntries(currentAppOnly: pickerCurrentAppOnly,
                                                      frontPid: frontApp?.processIdentifier)
         pickerIndex = WindowSwitcher.initialPickerIndex(count: pickerEntries.count)
+        let validIDs = Set(pickerEntries.map(\.window.windowID))
+        uiState.pickerThumbnails = uiState.pickerThumbnails.filter { validIDs.contains($0.key) }
+        if !PermissionStatus.snapshotMode {
+            let granted = EnvironmentCheck.screenRecording().state == .granted
+            let dismissed = model?.screenRecordingPromptDismissed ?? false
+            uiState.showScreenRecordingReminder = WindowPickerPromptPolicy.shouldShowReminder(
+                screenRecordingGranted: granted,
+                dismissed: dismissed
+            )
+            if granted {
+                previewCapturer.capturePreviews(for: pickerEntries.map(\.window.windowID)) { [weak self] wid, img in
+                    guard let self, self.active == .windowPicker else { return }
+                    self.uiState.pickerThumbnails[wid] = img
+                }
+            }
+        }
+    }
+
+    private func activatePickerEntry(at index: Int) {
+        guard pickerEntries.indices.contains(index) else {
+            close()
+            return
+        }
+        let target = pickerEntries[index].window
+        close()
+        WindowSwitcher.activate(target)
+    }
+
+    private func dismissScreenRecordingReminder() {
+        model?.screenRecordingPromptDismissed = true
+        uiState.showScreenRecordingReminder = false
+    }
+
+    private func openScreenRecordingSettings() {
+        dismissScreenRecordingReminder()
+        close()
+        if let url = EnvironmentCheck.screenRecording().guideURL {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // MARK: 面板（持久 HostingView：视图树只建一次，之后全部走 sync() 状态驱动）
@@ -549,7 +623,7 @@ final class OverlayCenter {
     /// 跨次打开视图树连续（Codex r3 P1：不再是"单次打开期间"的伪持久）。
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
-        let p = NSPanel(contentRect: ActiveScreen.current(frontAppPid: frontApp?.processIdentifier)?.frame ?? .zero,
+        let p = NSPanel(contentRect: currentDisplayScreen()?.frame ?? .zero,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         p.level = .statusBar
@@ -558,8 +632,15 @@ final class OverlayCenter {
         p.hasShadow = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = NSHostingView(rootView: OverlayRootView(state: uiState,
-                                                                onDismiss: { [weak self] in self?.close() }))
+        let host = NSHostingView(rootView: OverlayRootView(
+            state: uiState,
+            onDismiss: { [weak self] in self?.close() },
+            onPickWindow: { [weak self] idx in self?.activatePickerEntry(at: idx) },
+            onDismissScreenRecordingReminder: { [weak self] in self?.dismissScreenRecordingReminder() },
+            onRequestScreenRecording: { [weak self] in self?.openScreenRecordingSettings() }
+        ))
+        host.appearance = NSAppearance(named: .darkAqua)
+        p.contentView = host
         panel = p
         return p
     }
@@ -567,7 +648,7 @@ final class OverlayCenter {
     /// 全屏透明面板承载居中内容：不抢焦点；点空白（内容之外任意处）关闭。
     private func showPanel() {
         let p = ensurePanel()
-        if let screen = ActiveScreen.current(frontAppPid: frontApp?.processIdentifier) {
+        if let screen = currentDisplayScreen() {
             p.setFrame(screen.frame, display: true)
         }
         uiState.kind = nil       // 入场从隐藏态开始（消失后残留的 kind 已在 close 清空，这里兜底）
@@ -577,51 +658,102 @@ final class OverlayCenter {
         withAnimation(Motion.overlay) { uiState.kind = active }
     }
 
-    // MARK: per-app profile 切换提示（gamepad-ux ⑦：换布局要让用户知道）
+    // MARK: App 控制模式顶部灵动岛 HUD（层 2；持久宿主视图，非捕获可点穿）
 
-    /// 提示条自动收起时长；令牌防止快速连切 App 时旧定时器收掉新提示。
-    // 不再有「前台 App 切换闪提示条」：原型/规格定义提示条只在模式或浮层激活时出现
-    // （prototype-v2「按键提示条：模式或浮层激活时…」），普通切 App 一律不出提示（t55u）。
+    /// 顶部灵动岛精简 4 键速查条：非全局场景优先排入场景专属覆盖键（如 Claude Code 的 ⇧Tab / ⌃O），最多返回 maxCount 项。
+    nonisolated static func islandCheatStripRows(config: MappingConfig,
+                                                 profile: String,
+                                                 model: RemoteModel = .rc003,
+                                                 maxCount: Int = 4) -> [(RemoteKey, String)] {
+        guard maxCount > 0 else { return [] }
+        let supported = Set(model.supportedKeys)
+        let candidateOrder: [RemoteKey] = [
+            .ok, .back, .up, .down, .left, .right, .menu, .home,
+            .volUp, .volDown, .mute, .playPause, .youtube, .netflix, .power,
+        ].filter { supported.contains($0) }
 
-    // MARK: App 控制模式 HUD（层 2；非捕获，仅提示）
+        let orderedKeys: [RemoteKey]
+        if profile != "global", let overrides = config.profiles[profile] {
+            let sceneSpecific = candidateOrder.filter { overrides[$0.rawValue]?.layers?["2"] != nil }
+            let inherited = candidateOrder.filter { overrides[$0.rawValue]?.layers?["2"] == nil }
+            orderedKeys = sceneSpecific + inherited
+        } else {
+            orderedKeys = candidateOrder
+        }
 
-    /// 层变化钩子（GUIAppDelegate 接线）。进层 2 → 弹角落 HUD 列出当前 App 模式键位；
-    /// 回层 0 或进入其他层 → 收起。音效由 AppModel.noteLayer（可选提示音）负责。
+        var out: [(RemoteKey, String)] = []
+        for key in orderedKeys {
+            guard out.count < maxCount,
+                  let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
+                  let action = binding.layers?["2"] else { continue }
+            out.append((key, ActionSummary.describe(action)))
+        }
+        return out
+    }
+
+    private func ensureHUDPanel() -> (NSPanel, NSHostingView<ControlModeIslandHost>) {
+        if let hudPanel, let hudHost { return (hudPanel, hudHost) }
+        let host = NSHostingView(rootView: ControlModeIslandHost(state: hudState))
+        host.appearance = NSAppearance(named: .darkAqua)
+        let p = NSPanel(contentRect: .zero,
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.level = .statusBar
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.isReleasedWhenClosed = false
+        p.ignoresMouseEvents = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView = host
+        hudPanel = p
+        hudHost = host
+        return (p, host)
+    }
+
+    /// 层变化钩子（GUIAppDelegate 接线）。进层 2 → 顶部居中灵动岛弹入展示当前场景 4 键速查条；
+    /// 回层 0 或切至其他层 → 平滑回顶收起。
     func noteLayer(_ layer: Int) {
-        // 按键提示条：层激活或安全输入时显示对应键表（浮层打开期间由浮层键表接管，不在此覆盖）
         refreshIdleHintBar(overrideLayer: layer)
         guard layer == 2 else {
-            hudPanel?.orderOut(nil)
+            hideControlModeIsland()
             return
         }
         guard let model else { return }
         let sceneProfile = activeSceneProfileID
-        let rows = Self.controlModeRows(config: model.config, profile: sceneProfile, model: model.displayRemoteModel)
-        let view = ControlModeHUDView(appName: activeSceneDisplayName, rows: rows)
-        let host = NSHostingView(rootView: view)
-        host.frame.size = host.fittingSize
-        if hudPanel == nil {
-            let p = NSPanel(contentRect: .zero,
-                            styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: true)
-            p.level = .statusBar
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hasShadow = true
-            p.isReleasedWhenClosed = false
-            p.ignoresMouseEvents = true
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            hudPanel = p
+        let rows = Self.islandCheatStripRows(config: model.config,
+                                             profile: sceneProfile,
+                                             model: model.displayRemoteModel,
+                                             maxCount: 4)
+        let (panel, host) = ensureHUDPanel()
+        if let prev = lastHUDSceneID, prev != sceneProfile {
+            hudState.transitionDirection = prev < sceneProfile ? 1 : -1
+            hudState.sceneRevision += 1
         }
-        guard let hudPanel else { return }
-        hudPanel.contentView = host
+        lastHUDSceneID = sceneProfile
+        hudState.profileID = sceneProfile
+        hudState.sceneName = activeSceneDisplayName
+        hudState.rows = rows.map { (key: $0.0, label: $0.1) }
+        hudState.isVisible = true
+
+        host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
-        if let screen = ActiveScreen.current(frontAppPid: frontApp?.processIdentifier) {
+        if let screen = currentDisplayScreen() {
             let f = screen.visibleFrame
-            hudPanel.setFrame(NSRect(x: f.maxX - size.width - 24, y: f.maxY - size.height - 24,
-                                     width: size.width, height: size.height), display: true)
+            panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
+                                  y: (f.maxY - size.height - 6).rounded(),
+                                  width: size.width, height: size.height), display: true)
         }
-        hudPanel.orderFrontRegardless()
+        panel.orderFrontRegardless()
+    }
+
+    private func hideControlModeIsland() {
+        guard let panel = hudPanel, hudState.isVisible else { return }
+        hudState.isVisible = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+            guard let self, !self.hudState.isVisible else { return }
+            panel.orderOut(nil)
+        }
     }
 
     /// 当前 App 控制模式（层2）键位表：实际生效绑定（global+overlay 合并），按活跃遥控器型号过滤键位与退出徽标。纯函数可测。
@@ -693,60 +825,57 @@ final class OverlayCenter {
         }
     }
 
-    // MARK: 按键提示条面板（屏底半透明横条，可点穿；通用页可关，默认开）
+    // MARK: 按键提示条面板（持久宿主 + 恒暗黑曜玻璃 + .move(edge: .bottom)）
+
+    private func ensureHintPanel() -> (NSPanel, NSHostingView<HintBarHostView>) {
+        if let hintPanel, let hintHost { return (hintPanel, hintHost) }
+        let host = NSHostingView(rootView: HintBarHostView(state: hintState))
+        host.appearance = NSAppearance(named: .darkAqua)
+        let p = NSPanel(contentRect: .zero,
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.level = .statusBar
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.isReleasedWhenClosed = false
+        p.ignoresMouseEvents = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView = host
+        hintPanel = p
+        hintHost = host
+        return (p, host)
+    }
 
     private func showHintBar(_ items: [HintBarCatalog.Hint]) {
         guard model?.showHintBar != false, !items.isEmpty else {
             hideHintBar()
             return
         }
-        // 最大宽 = 活跃屏可见宽减两侧各 24；内容更宽时 HintBarView 换到下一行，不省略
-        let activeScreen = ActiveScreen.current(frontAppPid: frontApp?.processIdentifier)
+        let activeScreen = currentDisplayScreen()
         let maxWidth = max(320, (activeScreen?.visibleFrame.width ?? 1024) - 48)
-        let host = NSHostingView(rootView: HintBarView(items: items, maxWidth: maxWidth))
-        host.frame.size = host.fittingSize
-        if hintPanel == nil {
-            let p = NSPanel(contentRect: .zero,
-                            styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: true)
-            p.level = .statusBar
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hasShadow = true
-            p.isReleasedWhenClosed = false
-            p.ignoresMouseEvents = true
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            hintPanel = p
-        }
-        guard let hintPanel else { return }
-        hintPanel.contentView = host
+        let (panel, host) = ensureHintPanel()
+        hintState.items = items
+        hintState.maxWidth = maxWidth
+        hintState.isVisible = true
+        host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
         if let screen = activeScreen {
             let f = screen.visibleFrame
-            hintPanel.setFrame(NSRect(x: f.midX - size.width / 2, y: f.minY + 16,
-                                      width: size.width, height: size.height), display: true)
+            panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
+                                  y: (f.minY + 8).rounded(),
+                                  width: size.width, height: size.height), display: true)
         }
-        if !hintPanel.isVisible {
-            hintPanel.alphaValue = 0
-            hintPanel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = Motion.fadeInDuration
-                hintPanel.animator().alphaValue = 1
-            }
-        } else {
-            hintPanel.orderFrontRegardless()
-        }
+        panel.orderFrontRegardless()
     }
 
     private func hideHintBar() {
-        guard let hintPanel, hintPanel.isVisible else { return }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = Motion.fadeOutDuration
-            hintPanel.animator().alphaValue = 0
-        }, completionHandler: {
-            hintPanel.orderOut(nil)
-            hintPanel.alphaValue = 1
-        })
+        guard let panel = hintPanel, hintState.isVisible else { return }
+        hintState.isVisible = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
+            guard let self, !self.hintState.isVisible else { return }
+            panel.orderOut(nil)
+        }
     }
 
     private func log(_ msg: String) { NSLog("[OverlayCenter] %@", msg) }
@@ -859,12 +988,16 @@ struct KeyCapView: View {
         }
         .foregroundStyle(.white)
         .frame(width: 24, height: 24)
-        .background(Color(red: 0.11, green: 0.11, blue: 0.12),
-                    in: RoundedRectangle(cornerRadius: Radius.small))
+        .background(Color.white.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+                .stroke(Color.white.opacity(0.20), lineWidth: 0.75)
+        )
     }
 }
 
-/// 屏底提示条：键帽字形 + 短词，随模式/浮层自动换文案。
+/// 屏底恒暗黑曜玻璃提示条：键帽字形 + 短词，随模式/浮层自动换文案；超宽时通过 HintFlowLayout 自动居中换行。
 struct HintBarView: View {
     let items: [HintBarCatalog.Hint]
     /// 整条（含左右内边距）最大宽；单行放不下时整项换到下一行，项内文字永不省略
@@ -880,9 +1013,12 @@ struct HintBarView: View {
         HintFlowLayout(spacing: Spacing.rowH, lineSpacing: 6,
                        maxWidth: maxWidth - Self.hPadding * 2) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     ForEach(item.keys, id: \.self) { key in KeyCapView(key: key) }
-                    Text(item.text).font(.callout).noWrap()
+                    Text(item.text)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .noWrap()
                 }
                 .fixedSize()
             }
@@ -890,8 +1026,30 @@ struct HintBarView: View {
         .padding(.horizontal, Self.hPadding)
         .padding(.vertical, Self.vPadding)
         .fixedSize()
-        .glassSurface(.overlay, in: shape)
-        .overlay(shape.stroke(Color(nsColor: .separatorColor), lineWidth: 1))
+        .glassSurface(.darkOverlay, in: shape)
+        .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// 持久屏底提示条宿主：负责 .move(edge: .bottom) 进退场动画。
+private struct HintBarHostView: View {
+    @ObservedObject var state: HintBarUIState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if state.isVisible && !state.items.isEmpty {
+                HintBarView(items: state.items, maxWidth: state.maxWidth)
+                    .transition(reduceMotion
+                                ? .opacity
+                                : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .preferredColorScheme(.dark)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: state.isVisible)
     }
 }
 
@@ -967,23 +1125,33 @@ struct HintFlowLayout: Layout {
 private struct OverlayRootView: View {
     @ObservedObject var state: OverlayUIState
     let onDismiss: () -> Void
+    let onPickWindow: (Int) -> Void
+    let onDismissScreenRecordingReminder: () -> Void
+    let onRequestScreenRecording: () -> Void
 
     private var visible: Bool { state.kind != nil }
 
     var body: some View {
         ZStack {
             // 轻度压暗背景（主机浮层惯例）：突出浮层层级，点空白关闭
-            Color.black.opacity(visible ? 0.18 : 0)
+            Color.black.opacity(visible ? 0.24 : 0)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { onDismiss() }
             Group {
                 switch state.kind {
                 case .windowPicker:
-                    WindowPickerView(entries: state.pickerEntries,
-                                     selected: state.pickerIndex,
-                                     currentAppOnly: state.pickerCurrentAppOnly,
-                                     frontAppName: state.frontAppName)
+                    WindowPickerView(
+                        entries: state.pickerEntries,
+                        selected: state.pickerIndex,
+                        currentAppOnly: state.pickerCurrentAppOnly,
+                        frontAppName: state.frontAppName,
+                        thumbnails: state.pickerThumbnails,
+                        showScreenRecordingReminder: state.showScreenRecordingReminder,
+                        onSelectIndex: onPickWindow,
+                        onDismissReminder: onDismissScreenRecordingReminder,
+                        onRequestScreenRecording: onRequestScreenRecording
+                    )
                 case .systemMenu:
                     SystemMenuView(selected: state.menuIndex, confirming: state.menuConfirming)
                 case .appWheel:
@@ -996,110 +1164,257 @@ private struct OverlayRootView: View {
             .opacity(visible ? 1 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .preferredColorScheme(.dark)
     }
 }
 
-/// 窗口选择器：横向卡片（App 图标 + 窗口标题），系统蓝描边高亮所选。
+/// 窗口选择器（V1 恒暗黑曜玻璃 + matchedGeometryEffect 同向滑移焦点环 + 原生结构卡 / ScreenCaptureKit 实图无缝升级 + 一次性提醒条）。
 private struct WindowPickerView: View {
     let entries: [WindowSwitcher.PickerEntry]
     let selected: Int
     let currentAppOnly: Bool
     let frontAppName: String?
+    let thumbnails: [CGWindowID: NSImage]
+    let showScreenRecordingReminder: Bool
+    let onSelectIndex: (Int) -> Void
+    let onDismissReminder: () -> Void
+    let onRequestScreenRecording: () -> Void
+
+    @Namespace private var winFocusNS
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
+        let panelShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "macwindow.on.rectangle")
-                Text(currentAppOnly ? "窗口 · \(frontAppName ?? "当前 App")"
-                                    : "窗口 · 所有 App · 全部桌面")
-                    .font(.headline)
-                Spacer()
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(currentAppOnly ? "窗口选择器 · 仅 \(frontAppName ?? "当前 App")"
+                                        : "窗口选择器 · 全部桌面与最小化窗口")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("默认预选上一窗口 · 方向键滑移选择 · OK 或点击卡片前往")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.60))
+                }
+                Spacer(minLength: 10)
+                Text("\(entries.count) 个窗口")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.09), in: Capsule())
             }
+
             if entries.isEmpty {
-                Text(currentAppOnly ? "当前 App 没有可见窗口，按菜单键查看所有 App"
-                                    : "没有可见窗口")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .padding(.vertical, 30)
+                Text(currentAppOnly ? "当前 App 没有可见窗口，按菜单键查看全部桌面窗口"
+                                    : "当前桌面没有可切换的常规窗口")
+                    .font(.callout)
+                    .foregroundStyle(Color.white.opacity(0.65))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 16) {
+                        HStack(spacing: 12) {
                             ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
-                                card(entry, isSelected: index == selected).id(index)
+                                card(entry, index: index, isSelected: index == selected)
+                                    .id(index)
                             }
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 6)
                     }
-                    // 面板随卡片数收缩（原型 .ovl 按内容定宽），上限 1000
                     .frame(width: Self.stripWidth(count: entries.count))
                     .onAppear { proxy.scrollTo(selected, anchor: .center) }
                     .onChange(of: selected) { _, value in
-                        withAnimation(Motion.select) {
+                        if reduceMotion {
                             proxy.scrollTo(value, anchor: .center)
+                        } else {
+                            withAnimation(.snappy(duration: 0.24, extraBounce: 0.04)) {
+                                proxy.scrollTo(value, anchor: .center)
+                            }
                         }
                     }
-                    // 两侧渐隐：截断的卡片以淡出收边，暗示可继续滚动
-                    .mask(
-                        HStack(spacing: 0) {
-                            LinearGradient(colors: [.clear, .black],
-                                           startPoint: .leading, endPoint: .trailing)
-                                .frame(width: 64)
-                            Rectangle()
-                            LinearGradient(colors: [.black, .clear],
-                                           startPoint: .leading, endPoint: .trailing)
-                                .frame(width: 64)
-                        }
-                    )
                 }
+            }
+
+            if showScreenRecordingReminder {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                    Text("授予「屏幕录制」可自动升级实时窗口缩略图（仅提醒一次，不授权不影响使用）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Button("前往授权") { onRequestScreenRecording() }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Palette.primary(.dark), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .buttonStyle(.plain)
+                    Button("知道了") { onDismissReminder() }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 0.75)
+                )
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-        .padding(Spacing.sheetPadding)
-        .glassSurface(.overlay, in: RoundedRectangle(cornerRadius: Radius.overlay))
-        .overlay(RoundedRectangle(cornerRadius: Radius.overlay)
-            .stroke(Color(nsColor: .separatorColor), lineWidth: 1))
-        .shadow(radius: 24, y: 8)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 18)
+        .glassSurface(.darkOverlay, in: panelShape)
+        .shadow(color: .black.opacity(0.58), radius: 34, y: 14)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0.04), value: selected)
+        .preferredColorScheme(.dark)
     }
 
-    /// 卡片 176（156 + 内边距 20）、间距 16、两侧 4；放大选中卡留 12 余量。
     static func stripWidth(count: Int) -> CGFloat {
         let n = CGFloat(max(count, 1))
-        return min(n * 176 + (n - 1) * 16 + 8 + 12, 1000 - Spacing.sheetPadding * 2)
+        return min(n * 198 + (n - 1) * 12 + 12, 920)
     }
 
-    private func card(_ entry: WindowSwitcher.PickerEntry, isSelected: Bool) -> some View {
-        VStack(spacing: 8) {
-            appIcon(entry.bundleID)
-                .frame(width: 60, height: 60)
-            Text(entry.appName)
-                .font(.callout)
+    private func card(_ entry: WindowSwitcher.PickerEntry, index: Int, isSelected: Bool) -> some View {
+        let cardShape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let subtitle = WindowSwitcher.subtitle(for: entry.window, appName: entry.appName)
+        let spaceBadge = entry.window.isMinimized ? "已最小化" : (entry.window.onOtherSpace ? "其他桌面" : "桌面 1")
+        let bottomCaption: String = {
+            if index == 1 { return "默认预选 · 上一窗口" }
+            if index == 0 { return "当前窗口" }
+            return spaceBadge
+        }()
+        let thumb = thumbnails[entry.window.windowID]
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // 预览区：有 ScreenCaptureKit 实图时平滑淡入，否则展示原生 macOS 窗口结构卡
+            ZStack {
+                if let thumb {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 178, height: 102)
+                        .clipped()
+                        .transition(.opacity)
+                } else {
+                    windowStructurePlaceholder(entry: entry, spaceBadge: spaceBadge)
+                }
+            }
+            .frame(width: 178, height: 102)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 0.75)
+            )
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: thumb != nil)
+
+            HStack(spacing: 8) {
+                appIcon(entry.bundleID)
+                    .frame(width: 24, height: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.appName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Text(bottomCaption)
+                .font(.system(size: 10, weight: index == 1 ? .semibold : .regular))
+                .foregroundStyle(index == 1 ? Color(red: 0.58, green: 0.77, blue: 0.99) : Color.white.opacity(0.55))
                 .lineLimit(1)
-                .multilineTextAlignment(.center)
-                .frame(width: 156)
-            // 副标题 = 真实窗口标题（无标题时给状态说明），不再重复 App 名
-            Text(WindowSwitcher.subtitle(for: entry.window, appName: entry.appName))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(width: 156)
         }
         .padding(10)
-        .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud))
-        .opacity(isSelected ? 1 : 0.85)
-        .overlay(RoundedRectangle(cornerRadius: Radius.hud)
-            .stroke(isSelected ? Color.accentColor : .clear, lineWidth: 2.5))
-        .shadow(color: isSelected ? Color.accentColor.opacity(0.5) : .clear, radius: 6)
-        .scaleEffect(isSelected ? 1.06 : 1)
+        .frame(width: 198, alignment: .leading)
+        .background(
+            cardShape.fill(isSelected ? Color.white.opacity(0.11) : Color.white.opacity(0.05))
+        )
+        .overlay {
+            if isSelected {
+                cardShape
+                    .stroke(Palette.primary(.dark), lineWidth: 2)
+                    .matchedGeometryEffect(id: "winFocus", in: winFocusNS)
+                    .shadow(color: Palette.primary(.dark).opacity(0.45), radius: 8)
+            } else {
+                cardShape.stroke(Color.white.opacity(0.10), lineWidth: 0.85)
+            }
+        }
+        .contentShape(cardShape)
+        .onTapGesture { onSelectIndex(index) }
+    }
+
+    private func windowStructurePlaceholder(entry: WindowSwitcher.PickerEntry, spaceBadge: String) -> some View {
+        let tint = structureTint(for: entry.bundleID)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 7, height: 7)
+                Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 7, height: 7)
+                Circle().fill(Color(red: 0.16, green: 0.79, blue: 0.25)).frame(width: 7, height: 7)
+                Spacer()
+                Text(spaceBadge)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.52))
+            }
+            Spacer(minLength: 4)
+            VStack(alignment: .leading, spacing: 5) {
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(tint.opacity(0.75))
+                    .frame(width: 112, height: 5)
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 84, height: 4)
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 132, height: 4)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            LinearGradient(
+                colors: [tint.opacity(0.24), Color(red: 0.08, green: 0.10, blue: 0.15)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+    }
+
+    private func structureTint(for bundleID: String?) -> Color {
+        guard let b = bundleID else { return Color(red: 0.36, green: 0.56, blue: 0.92) }
+        if b.contains("spotify") || b.contains("QQMusic") { return Color(red: 0.18, green: 0.78, blue: 0.45) }
+        if b.contains("anthropic") || b.contains("claude") { return Color(red: 0.85, green: 0.47, blue: 0.34) }
+        if b.contains("Chrome") { return Color(red: 0.26, green: 0.52, blue: 0.96) }
+        if b.contains("ghostty") || b.contains("Terminal") || b.contains("iTerm") { return Color(red: 0.38, green: 0.65, blue: 0.98) }
+        return Color(red: 0.52, green: 0.58, blue: 0.72)
     }
 
     @ViewBuilder private func appIcon(_ bundleID: String?) -> some View {
-        if let bundleID,
-           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+        if let bundleID {
+            SceneBrandLogoView(profileID: bundleID, size: 24)
         } else {
-            Image(systemName: "app.dashed").font(.title).foregroundStyle(.secondary)
+            Image(systemName: "app.dashed")
+                .font(.system(size: 18))
+                .foregroundStyle(Color.white.opacity(0.6))
         }
     }
 }
@@ -1293,37 +1608,113 @@ private struct WheelIcon: View {
     }
 }
 
-/// App 控制模式角落 HUD：列出模式内键位含义（非捕获，可点穿）。
-private struct ControlModeHUDView: View {
-    let appName: String
-    let rows: [(String, String)]
+/// App 控制模式（层 2）顶部灵动岛宿主：持久视图驱动 .move(edge: .top) + .scale(0.94) 弹性进退场与切场景水平滑移。
+private struct ControlModeIslandHost: View {
+    @ObservedObject var state: ControlModeHUDState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .foregroundStyle(Color.accentColor)
-                Text("App 控制模式 · \(appName)")
-                    .font(.callout.weight(.semibold))
+        ZStack(alignment: .top) {
+            if state.isVisible {
+                ControlModeIslandView(
+                    profileID: state.profileID,
+                    sceneName: state.sceneName,
+                    rows: state.rows,
+                    sceneRevision: state.sceneRevision,
+                    transitionDirection: state.transitionDirection
+                )
+                .transition(reduceMotion
+                            ? .opacity
+                            : .move(edge: .top)
+                                .combined(with: .scale(scale: 0.94, anchor: .top))
+                                .combined(with: .opacity))
             }
-            Divider()
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .preferredColorScheme(.dark)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: state.isVisible)
+    }
+}
+
+/// 顶部恒暗黑曜玻璃灵动岛卡片：场景官方 Logo + 状态胶囊 + 4 键横向速查条（非捕获，可点穿）。
+struct ControlModeIslandView: View {
+    let profileID: String
+    let sceneName: String
+    let rows: [(key: RemoteKey, label: String)]
+    var sceneRevision: Int = 0
+    var transitionDirection: Int = 1
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 11) {
+                SceneBrandLogoView(profileID: profileID, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 7) {
+                        Text("\(sceneName) · TV 专属控制模式")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("专属模式生效中")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Palette.success(.dark))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Palette.success(.dark).opacity(0.16), in: Capsule())
+                            .noWrap()
+                    }
+                    Text("切换前台 App 自动套用其专属按键，切回后自动恢复 · 再按 TV 键退出")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
+                }
+            }
+
+            if !rows.isEmpty {
+                Divider().overlay(Color.white.opacity(0.12))
                 HStack(spacing: 8) {
-                    Text(row.0)
-                        .font(.caption2.weight(.bold))
-                        .frame(width: 38, height: 18)
-                        .background(Color.accentColor.opacity(0.15),
-                                    in: RoundedRectangle(cornerRadius: Radius.small))
-                    // 全文显示：HUD 按最长一行自动加宽（最窄 240），不省略
-                    Text(row.1).font(.caption).noWrap().fixedSize()
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(KeyDisplay.badge(item.key))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                                .noWrap()
+                            Text(item.label)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .frame(minWidth: 114, maxWidth: 148, alignment: .leading)
+                        .background(Color.white.opacity(0.08),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(0.11), lineWidth: 0.75)
+                        )
+                    }
                 }
             }
         }
-        .padding(12)
-        .frame(minWidth: 240, alignment: .leading)
+        .id(sceneRevision)
+        .transition(reduceMotion
+                    ? .opacity
+                    : .asymmetric(
+                        insertion: .move(edge: transitionDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
+                        removal: .move(edge: transitionDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+                    ))
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0.04), value: sceneRevision)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
         .fixedSize()
-        .glassSurface(.overlay, in: RoundedRectangle(cornerRadius: Radius.hud))
-        .overlay(RoundedRectangle(cornerRadius: Radius.hud)
-            .stroke(Color(nsColor: .separatorColor), lineWidth: 1))
+        .glassSurface(.darkOverlay, in: shape)
+        .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
+        .preferredColorScheme(.dark)
     }
 }

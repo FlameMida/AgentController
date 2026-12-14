@@ -790,11 +790,63 @@ struct BatteryRingView: View {
     }
 }
 
-// MARK: - 浮动角标（NSPanel，非侵入，右下角小徽章）
+// MARK: - 浮动角标（持久 SwiftUI 宿主 + 恒暗黑曜玻璃 + .move(edge: .trailing) + .fullScreenAuxiliary）
+
+@MainActor
+private final class FloatingBadgeState: ObservableObject {
+    @Published var isVisible = false
+    @Published var text = ""
+    @Published var symbol: String? = nil
+    @Published var profileID: String? = nil
+}
+
+private struct FloatingBadgeHostView: View {
+    @ObservedObject var state: FloatingBadgeState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if state.isVisible {
+                HStack(spacing: 7) {
+                    if let symbol = state.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                            .accessibilityHidden(true)
+                    } else if let profileID = state.profileID {
+                        SceneBrandLogoView(profileID: profileID, size: 18)
+                    }
+                    Text(state.text)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .noWrap()
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .glassSurface(.darkOverlay, in: Capsule())
+                .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                .transition(reduceMotion
+                            ? .opacity
+                            : .move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .preferredColorScheme(.dark)
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: state.isVisible)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.text)
+    }
+}
 
 @MainActor
 final class FloatingBadgeController {
+    nonisolated static let panelCollectionBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .stationary, .fullScreenAuxiliary,
+    ]
+
     private var panel: NSPanel?
+    private var host: NSHostingView<FloatingBadgeHostView>?
+    private let state = FloatingBadgeState()
     private let model: AppModel
     private var cancellables: Set<AnyCancellable> = []
     /// 场景切换闪现（gamepad-ux C2：权威生效场景切至专用场景时提示「XX 布局」）
@@ -805,7 +857,9 @@ final class FloatingBadgeController {
         self.model = model
         model.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.refresh() }
+            }
             .store(in: &cancellables)
         model.$activeScene
             .dropFirst()
@@ -823,12 +877,12 @@ final class FloatingBadgeController {
         }
         guard scene.profileID != lastSceneProfileID else { return }
         lastSceneProfileID = scene.profileID
-        flash(text: "\(scene.displayName) 布局")
+        flash(text: "\(scene.displayName) 布局", profileID: scene.profileID)
     }
 
-    private func flash(text: String, duration: TimeInterval = 1.2) {
+    private func flash(text: String, profileID: String?, duration: TimeInterval = 1.2) {
         flashUntil = Date().addingTimeInterval(duration)
-        show(text: text)
+        show(text: text, symbol: nil, profileID: profileID)
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             guard let self, let until = self.flashUntil, Date() >= until else { return }
             self.flashUntil = nil
@@ -836,7 +890,7 @@ final class FloatingBadgeController {
         }
     }
 
-    /// 模式态（安全输入/层/鼠标/语音）常驻显示语义名（纯文字 + SF Symbol，严格零 Emoji）。
+    /// 模式态（安全输入/层/鼠标/语音）常驻显示语义名（纯文字 + 场景 Logo / SF Symbol，严格零 Emoji）。
     func refresh() {
         // 闪现期间不被常规状态刷新覆盖
         if let until = flashUntil, Date() < until { return }
@@ -849,80 +903,61 @@ final class FloatingBadgeController {
             mouseModeActive: model.mouseModeActive,
             voiceActive: model.voiceActive
         ) {
-            let symbol = (model.secureInputActive && model.connected && !model.remoteSuspended)
-                ? "lock.shield" : nil
-            show(text: text, symbol: symbol)
+            let isSecure = model.secureInputActive && model.connected && !model.remoteSuspended
+            let symbol = isSecure ? "lock.shield" : nil
+            let profileID = isSecure ? nil : (model.activeLayer == 2 ? model.activeSceneID : nil)
+            show(text: text, symbol: symbol, profileID: profileID)
         } else {
             hide()
         }
     }
 
-    private func show(text: String, symbol: String? = nil) {
-        let content = NSHostingView(rootView:
-            HStack(spacing: 6) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
-                }
-                Text(text)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .noWrap()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .glassSurface(.overlay, in: Capsule())
-            .overlay(Capsule().stroke(Color(nsColor: .separatorColor), lineWidth: 1))
-        )
-        content.frame.size = content.fittingSize
+    private func ensurePanel() -> (NSPanel, NSHostingView<FloatingBadgeHostView>) {
+        if let panel, let host { return (panel, host) }
+        let h = NSHostingView(rootView: FloatingBadgeHostView(state: state))
+        h.appearance = NSAppearance(named: .darkAqua)
+        let p = NSPanel(contentRect: .zero,
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.level = .statusBar
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.ignoresMouseEvents = true
+        p.isReleasedWhenClosed = false
+        p.collectionBehavior = Self.panelCollectionBehavior
+        p.contentView = h
+        self.panel = p
+        self.host = h
+        return (p, h)
+    }
 
-        if panel == nil {
-            let p = NSPanel(contentRect: .zero,
-                            styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: true)
-            p.level = .statusBar
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hasShadow = false
-            p.ignoresMouseEvents = true            // 可点穿
-            p.collectionBehavior = [.canJoinAllSpaces, .stationary]
-            panel = p
-        }
-        guard let panel else { return }
-        panel.contentView = content
-        let size = content.fittingSize
-        if let screen = ActiveScreen.current() {
+    private func show(text: String, symbol: String? = nil, profileID: String? = nil) {
+        let (panel, host) = ensurePanel()
+        state.text = text
+        state.symbol = symbol
+        state.profileID = profileID
+        state.isVisible = true
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize
+        let frontPid = model.services?.keyMapper?.lastExternalApplication?.processIdentifier
+        if let screen = ActiveScreen.current(frontAppPid: frontPid, mode: model.hudDisplayMode) {
             let f = screen.visibleFrame
             let hintBarVisible = model.showHintBar && (model.activeLayer != 0
                 || (model.secureInputActive && model.connected && !model.remoteSuspended))
-            let bottomOffset: CGFloat = hintBarVisible ? 68 : 24
-            panel.setFrame(NSRect(x: f.maxX - size.width - 24, y: f.minY + bottomOffset,
+            let bottomOffset: CGFloat = hintBarVisible ? 66 : 16
+            panel.setFrame(NSRect(x: f.maxX - size.width - 10, y: f.minY + bottomOffset,
                                   width: size.width, height: size.height), display: true)
         }
-        // 进入模式：淡入（已在前台则只换内容不重播动画）
-        if !panel.isVisible {
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = Motion.fadeInDuration
-                panel.animator().alphaValue = 1
-            }
-        } else {
-            panel.orderFrontRegardless()
-        }
+        panel.orderFrontRegardless()
     }
 
     private func hide() {
-        guard let panel, panel.isVisible else { return }
-        // 退出模式：淡出后收起
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = Motion.fadeOutDuration
-            panel.animator().alphaValue = 0
-        }, completionHandler: {
+        guard let panel, state.isVisible else { return }
+        state.isVisible = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
+            guard let self, !self.state.isVisible else { return }
             panel.orderOut(nil)
-            panel.alphaValue = 1
-        })
+        }
     }
 }

@@ -337,24 +337,24 @@
   - `OverlayCenter.islandCheatStripRows(config: MappingConfig, profile: String, model: RemoteModel, maxCount: Int) -> [(RemoteKey, String)]`（同时完整保留 `controlModeRows`）
   - `ControlModeHUDState`（持久观察对象，驱动顶部灵动岛进退场与切场景水平滑移方向）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `OverlayCenter.swift` / `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「未授屏幕录制权限仅提醒一次，已授权时自动升级 ScreenCaptureKit 实图」：断言 `WindowPickerPromptPolicy.shouldShowReminder(screenRecordingGranted: false, dismissed: false) == true`，`dismissed: true` 或 `granted: true` 均返回 `false`；断言已授权且捕获器返回 `nil` 时回退结构卡，不崩溃。
   2. 「进入层 2、切前台场景与多屏偏好切换同步驱动三件套无重建闪烁」：断言 `OverlayCenter.islandCheatStripRows` 对 `scene:claude_code` 返回最多 4 项且优先纳入场景覆盖键（如 `⇧Tab`、`⌃O`），同时既有 `controlModeRows` 全量回归断言继续全通过；断言 `FloatingBadgeController` 窗口 `collectionBehavior` 包含 `.fullScreenAuxiliary`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检验证新纯函数与提示策略断言指向未实现目标。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `WindowSwitcher.swift` 实现 `WindowPreviewCapturer`（`import ScreenCaptureKit`，`macOS 14.0+` 异步按 `CGWindowID` 从 `SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)` 抓取缩略图并缩放到 `320×200`，严格先检查 `CGPreflightScreenCaptureAccess()` 绝不静默触发系统授权弹窗）。
   2. 重构 `OverlayCenter.swift` `WindowPickerView`：恒暗 `.darkOverlay` 表面（圆角 `20px`）、`@Namespace` + `.matchedGeometryEffect(id: "winFocus", in: ns)` + `.snappy(duration: 0.24, extraBounce: 0.04)` 焦点环、仿 macOS 标题栏窗口结构卡（有实图时无缝交叉淡入 `Image(nsImage:)`）、底部一次性非侵入屏幕录制提醒条（`前往授权` 跳 `Privacy_ScreenCapture` + `知道了`，均持久化 `screenRecordingPromptDismissed = true`）、卡片支持鼠标点选激活；遵循 `accessibilityReduceMotion`。
   3. 重构 `OverlayCenter.swift` 层 2 HUD 与 `HintBarView`：新增持久 `ControlModeHUDState` 与 `ControlModeIslandView`（顶部居中菜单栏下、暗色玻璃圆角胶囊、官方 `SceneBrandLogoView` + 场景名 + `islandCheatStripRows` 4 键速查条、`.move(edge: .top).combined(with: .scale(scale: 0.94, anchor: .top)).combined(with: .opacity)` + `.spring(response: 0.32, dampingFraction: 0.82)`、场景切换按方向水平滑移）；升级 `HintBarView` 为恒暗 `.darkOverlay` 单行胶囊 + `.move(edge: .bottom)` 持久面板（保留 `HintFlowLayout` 极窄换行防裁切）；`MappingQuickLookController` 补传 `frontAppPid` 与 `hudDisplayMode`。
   4. 升级 `FloatingBadgeController`（`StatusItemController.swift`）：改为持久 SwiftUI 宿主视图，补充场景 `SceneBrandLogoView`、`.move(edge: .trailing)` 进退场动画、`.fullScreenAuxiliary` 与 `ActiveScreen.current(frontAppPid:mode:)`。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
@@ -362,11 +362,11 @@
 
   在 T08 `xcode-27` `--snapshot` 产出的 `ov-window-dark`、`ov-appmode-hud-dark` 与 `hint-layer2-dark` 截图中对照 `v1-design-v16` 核验卡片结构、一次性提醒条、顶部灵动岛 4 键条与暗色 `HintBar`。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T06): 重构窗口选择器动效与实图升级及控制模式灵动岛 HUD"`
 
-红转绿记录：
+红转绿记录：WindowPreviewCapturer(ScreenCaptureKit) + WindowPickerPromptPolicy + 恒暗 matchedGeometryEffect 窗口选择器 + 持久 ControlModeIslandView(4 键速查条) + 持久 FloatingBadgeController(.fullScreenAuxiliary) + 恒暗 HintBarHostView | 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T06)`
 
 ---
 

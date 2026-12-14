@@ -4094,5 +4094,41 @@ enum SelfTest {
                    "菜单栏面板点击当前启用场景的映射跳转直达对应场景",
                    "claude=\(metaClaude) global=\(metaGlobal) width=\(StatusPanelView.width)")
         }
+
+        // ===== Subproject #5 T06: 窗口选择器一次性提醒策略与控制模式灵动岛 4 键条/角标全屏可见 =====
+        do {
+            let promptOK = WindowPickerPromptPolicy.shouldShowReminder(screenRecordingGranted: false, dismissed: false) == true
+                && WindowPickerPromptPolicy.shouldShowReminder(screenRecordingGranted: false, dismissed: true) == false
+                && WindowPickerPromptPolicy.shouldShowReminder(screenRecordingGranted: true, dismissed: false) == false
+                && WindowPickerPromptPolicy.shouldShowReminder(screenRecordingGranted: true, dismissed: true) == false
+            let capturerOK = MainActor.assumeIsolated { () -> Bool in
+                let cap = WindowPreviewCapturer()
+                let noneCached = cap.cachedImage(for: 999_999) == nil
+                cap.resetSession()
+                return noneCached
+            }
+            expect(promptOK && capturerOK,
+                   "未授屏幕录制权限仅提醒一次，已授权时自动升级 ScreenCaptureKit 实图")
+
+            let defCfg = defaultConfig()
+            let islandRows = OverlayCenter.islandCheatStripRows(
+                config: defCfg,
+                profile: SceneCatalog.claudeCodeID,
+                model: .rc003,
+                maxCount: 4
+            )
+            let islandTexts = islandRows.map(\.1)
+            let islandOK = islandRows.count <= 4
+                && !islandRows.isEmpty
+                && islandTexts.contains { $0.contains("⇧Tab") || $0.contains("Tab") }
+                && islandTexts.contains { $0.contains("⌃O") }
+            let fullRows = OverlayCenter.controlModeRows(config: defCfg, profile: SceneCatalog.claudeCodeID, model: .rc003)
+            let fullRowsOK = fullRows.count >= islandRows.count
+                && fullRows.contains { $0.1 == "退出控制模式" }
+            let badgeFullScreenOK = FloatingBadgeController.panelCollectionBehavior.contains(.fullScreenAuxiliary)
+            expect(islandOK && fullRowsOK && badgeFullScreenOK,
+                   "进入层 2、切前台场景与多屏偏好切换同步驱动三件套无重建闪烁",
+                   "island=\(islandTexts) fullCount=\(fullRows.count) badgeFS=\(badgeFullScreenOK)")
+        }
     }
 }

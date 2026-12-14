@@ -224,11 +224,11 @@ final class MappingQuickLookController {
 
     init(model: AppModel) { self.model = model }
 
-    func setVisible(_ visible: Bool, bundleID: String?, appName: String?) {
-        visible ? show(bundleID: bundleID, appName: appName) : hide()
+    func setVisible(_ visible: Bool, bundleID: String?, appName: String?, frontAppPid: pid_t? = nil) {
+        visible ? show(bundleID: bundleID, appName: appName, frontAppPid: frontAppPid) : hide()
     }
 
-    private func show(bundleID: String?, appName: String?) {
+    private func show(bundleID: String?, appName: String?, frontAppPid: pid_t?) {
         guard let model else { return }
         let profile = bundleID ?? "global"
         let root = MappingDetailView(config: model.config, profile: profile,
@@ -250,7 +250,7 @@ final class MappingQuickLookController {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.contentView = host
         // 高度尽量容纳全部 13 行（约 880pt 含外边距），超出活跃屏 90% 时回退为内部滚动
-        let screen = ActiveScreen.current()
+        let screen = ActiveScreen.current(frontAppPid: frontAppPid, mode: model.hudDisplayMode)
         let maxHeight = (screen?.visibleFrame.height ?? 900) * 0.9
         let size = NSSize(width: 960, height: min(880, maxHeight))
         p.setContentSize(size)

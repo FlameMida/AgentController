@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import ScreenCaptureKit
 
 /// 窗口切换（DESIGN §4.2）：
 ///   - scope "app"   ：同 app 多窗口循环（AX 枚举 → 下一个 → AXRaise）
@@ -356,6 +357,75 @@ enum WindowSwitcher {
                let s = t as? String, s == target.title {
                 AXUIElementPerformAction(w, kAXRaiseAction as CFString)
                 return
+            }
+        }
+    }
+}
+
+/// 窗口选择器「屏幕录制」一次性非侵入提醒策略（纯函数，供 UI 与自测共用）。
+enum WindowPickerPromptPolicy {
+    static func shouldShowReminder(screenRecordingGranted: Bool, dismissed: Bool) -> Bool {
+        !screenRecordingGranted && !dismissed
+    }
+}
+
+/// 基于 macOS 14+ ScreenCaptureKit 的异步窗口缩略图捕获器：
+/// 严格受 `CGPreflightScreenCaptureAccess()` 只读门控，绝不静默弹系统授权窗；
+/// 单会话内存缓存，任意窗口捕获失败安全返回 nil 并保留原生窗口结构卡。
+@MainActor
+final class WindowPreviewCapturer {
+    private var cache: [CGWindowID: NSImage] = [:]
+    private var activeTask: Task<Void, Never>?
+
+    func resetSession() {
+        activeTask?.cancel()
+        activeTask = nil
+        cache.removeAll()
+    }
+
+    func cachedImage(for windowID: CGWindowID) -> NSImage? {
+        cache[windowID]
+    }
+
+    func capturePreviews(for windowIDs: [CGWindowID],
+                         onUpdate: @escaping @MainActor (CGWindowID, NSImage) -> Void) {
+        activeTask?.cancel()
+        activeTask = nil
+        guard CGPreflightScreenCaptureAccess(), !windowIDs.isEmpty else { return }
+
+        // 先立即回填本会话已有缓存
+        var missing: [CGWindowID] = []
+        for wid in windowIDs.prefix(12) {
+            if let cached = cache[wid] {
+                onUpdate(wid, cached)
+            } else {
+                missing.append(wid)
+            }
+        }
+        guard !missing.isEmpty else { return }
+
+        let targetSet = Set(missing)
+        activeTask = Task { [weak self] in
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+                  !Task.isCancelled else { return }
+            let byID = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
+            for wid in missing {
+                if Task.isCancelled { return }
+                guard targetSet.contains(wid), let scWindow = byID[wid] else { continue }
+                let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+                let cfg = SCStreamConfiguration()
+                cfg.width = 320
+                cfg.height = 200
+                cfg.scalesToFit = true
+                cfg.showsCursor = false
+                guard let cgImg = try? await SCScreenshotManager.captureImage(
+                    contentFilter: filter,
+                    configuration: cfg
+                ) else { continue }
+                if Task.isCancelled { return }
+                let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+                self?.cache[wid] = nsImg
+                onUpdate(wid, nsImg)
             }
         }
     }
