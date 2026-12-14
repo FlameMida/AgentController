@@ -544,3 +544,5 @@
 | R10 | App 控制模式顶部灵动岛三件套 HUD | `OverlayCenter.swift`（持久 `ControlModeIslandView` 4 键条 + 型号自适应退出键 + 恒暗 `HintBarHostView`）、`StatusItemController.swift`（持久去重 `FloatingBadgeController` + `.fullScreenAuxiliary`）、`overlay-control-island-dark.png` 验证 | 已满足 |
 | R11 | 系统功能菜单 3.0s 向上填满安全确认与 8 节点轮盘 | `OverlayCenter.swift`（`confirmHoldSeconds = 3.0`、3 项红标高危、OK/鼠标双持与拖离取消、断连/休眠立即取消、`AppWheelRotation.step` 最短弧 + 无外框 8 节点悬浮玻璃环 + 172px 透镜）、两张浮层实拍图验证 | 已满足 |
 | R12 | 增强型快照流水线与四语言 V1 README 交付 | `main.swift` / `SnapshotRunner.swift`（`--snapshot-preset all|readme`、非法退出码 2）、`assets/readme/screenshots/`（11 张终版实拍 PNG）、`README.{md,en.md,ja.md,ko.md}`、`scripts/check-readme-assets.sh`、`.github/workflows/ci.yml` Run `49202423852` 3/3 全绿 | 已满足 |
+
+- **交付方式**：按用户确认（A + 合并到 `main`），同步 `main` 社区反馈提交（`60821eb`），将 `#5` spec 翻为 `status: active`、总路线图 `#5` 与整份 V1 Roadmap 标记为 `done`，快进合并至 `main` 并推送 `origin/main`，已清理隔离 worktree 与本地特性分支。
