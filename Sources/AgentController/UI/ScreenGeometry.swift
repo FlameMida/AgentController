@@ -8,9 +8,11 @@ struct ScreenBox: Equatable {
 }
 
 /// 多显示器浮层与 HUD 落屏偏好（通用页配置，存 UserDefaults）。
-enum HUDDisplayMode: String, CaseIterable, Sendable {
+enum HUDDisplayMode: String, CaseIterable, Identifiable, Sendable {
     case activeScreen
     case primaryScreen
+
+    var id: String { rawValue }
 
     var title: String {
         switch self {

@@ -782,7 +782,7 @@ struct GeneralPage: View {
                         .padding(.vertical, 1.5)
                         .background(Color.secondary.opacity(0.11), in: Capsule())
                         .noWrap()
-                    Text("BlackHole v\(BlackHoleManager.bundledVersion)")
+                    Text("BlackHole v\(model.blackHoleStatus.bundledVersion)")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)

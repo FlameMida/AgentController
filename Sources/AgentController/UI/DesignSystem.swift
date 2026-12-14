@@ -134,6 +134,9 @@ enum Palette {
             : Color(.sRGB, red: 0xB9 / 255.0, green: 0x1C / 255.0, blue: 0x1C / 255.0, opacity: 1)
     }
 
+    /// 高危/破坏操作红别名（与 error 同源）。
+    static func danger(_ scheme: ColorScheme) -> Color { error(scheme) }
+
     /// 恒暗黑曜石底色（DESIGN.md surface-glass-dark）：#161923。
     static let surfaceGlassDark = Color(.sRGB, red: 0x16 / 255.0, green: 0x19 / 255.0, blue: 0x23 / 255.0, opacity: 1)
     /// 恒暗面板主文字（DESIGN.md on-glass-dark）：#F8FAFC。

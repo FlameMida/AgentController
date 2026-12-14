@@ -319,6 +319,8 @@ final class AppModel: ObservableObject {
         }
         return RemoteModel.generic.displayName
     }
+    /// 最近一次自动识别到的硬件身份（含真实 VID/PID，供通用页硬件护照展示）。
+    @Published var detectedRemote: DetectedRemote? = nil
     @Published var activeLayer = 0
     @Published var voiceActive = false
     @Published var batteryPercent: Int?
@@ -816,6 +818,7 @@ final class AppModel: ObservableObject {
     /// 更新自动识别到的遥控器型号；仅 4 款已知硬件写入 UserDefaults 持久化。
     func noteDetectedRemote(_ detected: DetectedRemote) {
         hidConnected = true
+        detectedRemote = detected
         activeRemoteModel = detected.model
         if detected.model != .generic {
             persistedRemoteModel = detected.model
@@ -829,6 +832,7 @@ final class AppModel: ObservableObject {
     /// 全部已匹配 HID 遥控器移除时回落休眠保留态（非未知设备的持久化型号保持不变）。
     func noteHIDDisconnected() {
         hidConnected = false
+        detectedRemote = nil
     }
 
     /// BLE DIS 先于 HID 到达时仅更新展示型号（不覆盖已连接设备的 VID/PID）。
