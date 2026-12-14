@@ -136,6 +136,7 @@ struct RemoteDiagram: View {
     private let bodyStroke = Color(nsColor: NSColor(name: nil) { $0.name == .darkAqua
         ? NSColor(white: 0.25, alpha: 1) : NSColor(red: 0.757, green: 0.765, blue: 0.776, alpha: 1) })
     private let keyFace = Color(red: 0.11, green: 0.11, blue: 0.12)   // #1c1c1e，深浅模式均保留
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GeometryReader { geo in
