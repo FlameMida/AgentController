@@ -1,0 +1,60 @@
+name: 官网与文档 / Website and docs
+description: 反馈网页、视频播放、3D 演示、翻译或文档问题。
+title: '[Web] '
+labels:
+  - documentation
+  - area:website
+assignees:
+  - FlameMida
+body:
+  - type: markdown
+    attributes:
+      value: 请先[搜索已有问题](https://github.com/FlameMida/AgentController/issues?q=is%3Aissue)。请标明中文或英文页面。 公开前请脱敏，移除账号、令牌、设备地址、私人对话和语音。安全问题请通过[私密报告](https://github.com/FlameMida/AgentController/security/advisories/new)提交。
+  - type: input
+    id: page
+    attributes:
+      label: 页面地址或文档路径 / Page URL or file
+      description: 请去掉网址中的身份和跟踪参数。
+      placeholder: https://flamemida.github.io/AgentController/en/
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: 设备与浏览器 / Device and browser
+      description: 例如 iPhone Safari、Mac Chrome 以及版本。仅文档问题可填不涉及。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 从打开应用或页面开始，用最少步骤描述操作顺序。
+      placeholder: '1. 打开…
+
+        2. 选择…
+
+        3. 点击…'
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果 / Actual behavior
+      description: 看到了什么？是否每次出现？
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果 / Expected behavior
+      description: 同样的操作原本应该发生什么？
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 补充截图 / Screenshot
+      description: 请裁去私人内容。3D 演示请注明机型和点按位置。
+    validations:
+      required: false

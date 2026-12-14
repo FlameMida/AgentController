@@ -1,0 +1,78 @@
+name: PR review (Qwen)
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
+  workflow_dispatch:
+
+# 只运行默认分支版本。绝不检出 PR、执行补丁或读取上游工作流产物。
+permissions: {}
+concurrency:
+  group: qwen-${{ github.event.workflow_run.event || 'manual' }}-${{ github.event.workflow_run.head_repository.id || github.repository_id }}-${{ github.event.workflow_run.head_branch || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: >-
+      !github.event.repository.private &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.input.outputs.pr }}
+      head: ${{ steps.input.outputs.head }}
+      digest: ${{ steps.input.outputs.digest }}
+      result: ${{ steps.model.outputs.review || steps.skip.outputs.review }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/review
+      - name: Check review rules
+        run: python3 -B -m unittest discover -s .github/review
+      - name: Resolve open PR and collect diff
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/review/review.py collect
+      - name: Restore verified model weights
+        if: steps.input.outputs.inference == 'yes'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/qwen/weights.gguf
+          key: qwen25-coder-7b-q4km-509287f78cb4d4cf
+      - name: Run Qwen2.5-Coder on this runner
+        if: steps.input.outputs.inference == 'yes'
+        id: model
+        run: bash .github/review/run.sh
+      - name: Report empty or unsupported changes
+        if: steps.input.outputs.inference == 'no'
+        id: skip
+        run: python3 -I .github/review/review.py infer
+
+  publish:
+    needs: review
+    if: github.event_name == 'workflow_run' && needs.review.outputs.pr != '' && needs.review.outputs.result != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/review
+      - name: Recheck revision and post one advisory review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.review.outputs.pr }}
+          HEAD_SHA: ${{ needs.review.outputs.head }}
+          PATCH_DIGEST: ${{ needs.review.outputs.digest }}
+          REVIEW: ${{ needs.review.outputs.result }}
+        run: python3 -I .github/review/review.py publish

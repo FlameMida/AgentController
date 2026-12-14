@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 提问与讨论
-    url: https://github.com/FlameMida/AgentController/discussions
-    about: 使用问题、想法交流与求助请走 Discussions；Issue 仅用于可复现的 Bug 与明确的功能建议。
-  - name: 安全问题
+  - name: 私密安全报告 / Report a security issue
     url: https://github.com/FlameMida/AgentController/security/advisories/new
-    about: 涉及权限、隐私或安全的问题请私下报告，不要开公开 Issue（见 SECURITY.md）。
+    about: 涉及安全或隐私风险的报告请私下提交，避免公开敏感信息。
+  - name: 快速上手 / Getting started
+    url: https://flamemida.github.io/AgentController/#start
+    about: 配对、从源码构建、系统授权和语音驱动说明。

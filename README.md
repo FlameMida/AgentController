@@ -10,6 +10,12 @@
 </p>
 
 <p align="center">
+  <a href="https://flamemida.github.io/AgentController/">项目官网</a> ·
+  <a href="https://flamemida.github.io/AgentController/en/">English Website</a> ·
+  <a href="https://github.com/FlameMida/AgentController/issues/new/choose">反馈问题</a>
+</p>
+
+<p align="center">
   <a href="#01-项目简介">项目简介</a> ·
   <a href="#02-实拍图">实拍图</a> ·
   <a href="#03-安装方法">安装方法</a> ·

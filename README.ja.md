@@ -10,6 +10,12 @@
 </p>
 
 <p align="center">
+  <a href="https://flamemida.github.io/AgentController/en/">公式サイト (EN)</a> ·
+  <a href="https://flamemida.github.io/AgentController/">中国語サイト</a> ·
+  <a href="https://github.com/FlameMida/AgentController/issues/new/choose">Issue を報告</a>
+</p>
+
+<p align="center">
   <a href="#01-概要">概要</a> ·
   <a href="#02-スクリーンショット">実機画面</a> ·
   <a href="#03-インストール">インストール</a> ·
