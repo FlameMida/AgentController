@@ -350,6 +350,10 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             km.engine.onDismissOverlay = { [weak self] in
                 MainActor.assumeIsolated { self?.overlayCenter?.close() }
             }
+            // 安全取消：蓝牙断连、系统睡眠、遥控暂停等场景立即终止进行中的高危 3.0s 确认计时。
+            km.engine.onCancelOverlayConfirm = { [weak self] in
+                MainActor.assumeIsolated { self?.overlayCenter?.cancelActiveConfirmForSafety() }
+            }
             // model.degraded 只经 services.health.onChange（下方已接线）单一来源写入——
             // 它汇总 tap/映射/权限/蓝牙四个健康源；km.onSeizeState 在 AppServices.start()
             // 里已接到 health.setTapAlive，这里不再叠加一层直接覆盖 degraded 的旁路，

@@ -387,23 +387,23 @@
   - `enum AppWheelRotation { static func step(currentIndex: Int, delta: Int, count: Int, cumulativeAngle: Double) -> (nextIndex: Int, nextAngle: Double, direction: Int) }`
   - `OverlayCenter.cancelActiveConfirmForSafety()`（接入 `km.engine.onCancelOverlayConfirm`）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `OverlayCenter.swift` 与 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「持续按住高危项满 3.0s 执行，提前松手或蓝牙断连立即取消」：断言 `SystemMenuCatalog.confirmHoldSeconds == 3.0`、3 个高危项标题精确为 `["退出当前 App", "锁定屏幕", "显示器睡眠"]`；测试 `DangerHoldState` 进度计算（`0s -> 0.0`、`1.5s -> 0.5`、`3.0s -> 1.0`）与倒计时文本；测试 `OverlayCenter` 确认期间空闲计时已暂停且调用 `cancelActiveConfirmForSafety()` 立即清零确认状态不执行高危动作。
   2. 「8 节点跨首尾连续累进角度且 0/1 节点边界安全不异常」：断言 `AppWheelRotation.step(currentIndex: 7, delta: 1, count: 8, cumulativeAngle: 315.0) == (0, 360.0, 1)`、`step(currentIndex: 0, delta: -1, count: 8, cumulativeAngle: 360.0) == (7, 315.0, -1)`、`step(currentIndex: 0, delta: 1, count: 1, cumulativeAngle: 0.0) == (0, 0.0, 0)`、`step(currentIndex: 0, delta: 1, count: 0, cumulativeAngle: 0.0) == (0, 0.0, 0)`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检验证 `confirmHoldSeconds` 现为 `0.6`、标题为旧 `"锁屏"`/`"睡眠"`、缺少 `AppWheelRotation.step`。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 更新 `SystemMenuCatalog`：`confirmHoldSeconds = 3.0`，高危标题改为 `"锁定屏幕"` / `"显示器睡眠"`，更新 `HintBarCatalog` 提示文本 `"执行 · 红色项按住 3 秒"`。
   2. 重构 `OverlayCenter` 确认逻辑与 `SystemMenuView`：移除 `ConfirmRingView`，使用 `DangerHoldState` + `TimelineView(.animation)` 驱动持久 `#DC2626` 向上填充层（`.scaleEffect(y: progress, anchor: .bottom)`）、等宽倒计时（`.contentTransition(.numericText(countsDown: true))`）与提前松手 `.animation(.smooth(duration: 0.18))` 回退；常规格支持单击执行、高危格支持 `DragGesture(minimumDistance: 0)` 鼠标持续按住 3.0s 触发同一 `beginConfirm` / `cancelConfirm`；开始确认时暂停 `overlayIdleTimer`，取消时重启；在 `GUIAppDelegate.wireCallbacks` 将 `km.engine.onCancelOverlayConfirm` 接到 `overlayCenter.cancelActiveConfirmForSafety()`；接入 2D `matchedGeometryEffect(id: "sysTileFocus", in: ns)` + `.snappy(duration: 0.20)`。
   3. 实现 `AppWheelRotation.step` 并重构 `AppWheelView`：移除外围矩形框，绘制 `400×400` 悬浮环形恒暗液态玻璃环 + 最多 8 枚 `SceneBrandLogoView` 节点（支持点击直达）+ 沿 `wheelCumulativeAngle` 连续旋转（`.interactiveSpring(response: 0.30, dampingFraction: 0.82)`）的蓝光指示轨道 + 居中 `172×172` 磨砂透镜（选中图标、名称、`SceneCatalog` 分类徽章、外圈 3.0s 径向倒计时表圈与 `.offset(x: CGFloat(direction) * 16)` 方向切换动画），并优雅渲染 `0` 与 `1` 应用态。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
@@ -411,11 +411,11 @@
 
   在 T08 `xcode-27` `--snapshot` 产出的 `ov-system-danger-hold-dark` 与 `ov-wheel-dark` 截图中对照 `v1-design-v16` 核验 3.0s 向上红底填满效果、3×3+3 布局与 8 节点悬浮玻璃轮盘。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
   `git commit -m "feat(T07): 落地系统菜单 3s 向上填满安全确认与 8 节点液态玻璃轮盘"`
 
-红转绿记录：
+红转绿记录：SystemMenuCatalog 3.0s 确认与标题统一 + DangerHoldState 自下而上红底填满与安全取消接线 + AppWheelRotation 最短弧累进算法 + 8 节点无外框悬浮液态玻璃轮盘 | 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T07)`
 
 ---
 

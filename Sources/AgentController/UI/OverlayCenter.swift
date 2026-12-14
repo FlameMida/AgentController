@@ -14,7 +14,7 @@ struct SystemMenuItem {
     let title: String
     let symbol: String
     let action: Action
-    /// 危险动作（锁屏/睡眠/退出 App）：OK 需按住 0.6s 填充确认，杜绝单手误触（gamepad-ux D2）。
+    /// 危险动作（退出当前 App / 锁定屏幕 / 显示器睡眠）：需持续按住 OK 或左键 3.0s 向上填满确认，杜绝单手误触。
     var dangerous: Bool = false
 }
 
@@ -29,15 +29,15 @@ enum SystemMenuCatalog {
         .init(title: "聚焦编辑区", symbol: "cursorarrow.and.square.on.square.dashed", action: .focusInput),
         .init(title: "播放 / 暂停", symbol: "playpause",                   action: .system("play_pause")),
         .init(title: "静音",       symbol: "speaker.slash",               action: .system("mute")),
-        .init(title: "打开 AgentController 设置", symbol: "gearshape",           action: .overlay("open_settings")),
+        .init(title: "打开 AgentController 设置", symbol: "gearshape",     action: .overlay("open_settings")),
         .init(title: "退出当前 App", symbol: "escape",                    action: .keyStroke(key: "q", mods: ["left_cmd"]), dangerous: true),
-        .init(title: "锁屏",       symbol: "lock",                        action: .system("lock_screen"), dangerous: true),
-        .init(title: "睡眠",       symbol: "moon.zzz",                    action: .system("display_sleep"), dangerous: true),
+        .init(title: "锁定屏幕",     symbol: "lock",                      action: .system("lock_screen"), dangerous: true),
+        .init(title: "显示器睡眠",   symbol: "moon.zzz",                  action: .system("display_sleep"), dangerous: true),
     ]
     /// 常规区列数：9 个常规项 = 3×3；3 个危险项独立一行。
     static let columns = 3
-    /// 危险项 OK 按住确认时长（gamepad-ux D2 遥控场景甜点值）。
-    static let confirmHoldSeconds: TimeInterval = 0.6
+    /// 危险项 OK / 鼠标左键按住确认时长（DESIGN.md 3.0s 向上填满安全确认）。
+    static let confirmHoldSeconds: TimeInterval = 3.0
     /// 行宽布局：常规网格 + 末行危险区。
     static var rowWidths: [Int] {
         let regular = items.filter { !$0.dangerous }.count
@@ -117,6 +117,61 @@ enum SystemMenuCatalog {
     }
 }
 
+// MARK: - 高危按住确认状态与轮盘最短弧旋转纯逻辑
+
+/// 系统功能菜单高危项 3.0s 持续按住状态（同时支持实时计时、安全取消回弹与快照确定性进度注入）。
+struct DangerHoldState: Equatable, Sendable {
+    var activeIndex: Int?
+    var startedAt: Date?
+    var duration: TimeInterval = SystemMenuCatalog.confirmHoldSeconds
+    /// 仅快照渲染使用：锁定静态填充比例（0.0...1.0）；常规交互为 nil。
+    var fixedProgress: Double? = nil
+
+    static let idle = DangerHoldState()
+
+    var isConfirming: Bool { activeIndex != nil }
+
+    func progress(at now: Date = Date(), for index: Int) -> Double {
+        guard activeIndex == index else { return 0 }
+        if let fixed = fixedProgress {
+            return min(1.0, max(0.0, fixed))
+        }
+        guard let startedAt, duration > 0 else { return 0 }
+        let elapsed = max(0, now.timeIntervalSince(startedAt))
+        return min(1.0, elapsed / duration)
+    }
+
+    func remainingSeconds(at now: Date = Date(), for index: Int) -> TimeInterval {
+        let p = progress(at: now, for: index)
+        return max(0, duration * (1.0 - p))
+    }
+
+    func countdownLabel(at now: Date = Date(), for index: Int) -> String {
+        guard activeIndex == index else { return "按住 3 秒" }
+        let p = progress(at: now, for: index)
+        if p >= 1.0 { return "已确认触发" }
+        let rem = remainingSeconds(at: now, for: index)
+        return String(format: "还需 %.1fs", max(0.1, rem))
+    }
+}
+
+/// 液态玻璃 App 轮盘最短弧累进旋转算法：跨首尾（如 7→0 / 0→7）沿同向连续累进角度，杜绝 315° 反向大回弹。
+enum AppWheelRotation {
+    static func step(currentIndex: Int,
+                     delta: Int,
+                     count: Int,
+                     cumulativeAngle: Double) -> (nextIndex: Int, nextAngle: Double, direction: Int) {
+        guard count > 1, delta != 0 else {
+            return (0, cumulativeAngle, 0)
+        }
+        let dir = delta > 0 ? 1 : -1
+        let stepDeg = 360.0 / Double(count)
+        let nextIndex = ((currentIndex + dir) % count + count) % count
+        let nextAngle = cumulativeAngle + Double(dir) * stepDeg
+        return (nextIndex, nextAngle, dir)
+    }
+}
+
 // MARK: - 浮层视图状态（持久 HostingView 的唯一数据源）
 
 /// 选中移动 = @Published 变化驱动的连续动画；视图树只在浮层打开时创建一次，不随按键重建。
@@ -130,9 +185,13 @@ final class OverlayUIState: ObservableObject {
     @Published var showScreenRecordingReminder = false
     @Published var frontAppName: String?
     @Published var menuIndex = 0
-    @Published var menuConfirming = false
+    @Published var dangerHold: DangerHoldState = .idle
     @Published var wheelEntries: [AppWheelView.Entry] = []
     @Published var wheelIndex = 0
+    @Published var wheelCumulativeAngle: Double = 0
+    @Published var wheelDirection: Int = 0
+    @Published var wheelIdleDeadline: Date? = nil
+    @Published var wheelFixedIdleFraction: Double? = nil
 }
 
 /// App 控制模式（层 2）顶部灵动岛持久数据源（跨切场景复用同一宿主视图，无重建闪烁）。
@@ -205,11 +264,14 @@ final class OverlayCenter {
     private let previewCapturer = WindowPreviewCapturer()
     // 系统功能菜单状态
     private var menuIndex = 0
-    // App 轮盘状态（停留式，DESIGN §3.1b：TV 长按弹出后松手停留，3s 无操作自动关）
+    // App 轮盘状态（停留式，DESIGN §3.1b：TV 长按弹出后松手停留，3s 无操作自动关，最多 8 节点）
     private var wheelApps: [NSRunningApplication] = []
     private var wheelIndex = 0
+    private var wheelCumulativeAngle: Double = 0
+    private var wheelDirection: Int = 0
+    private var wheelIdleDeadline: Date?
     private var wheelIdleTimer: Timer?
-    /// 窗口选择/系统菜单/教程不应无限占用遥控路由；10s 无操作自动收起。
+    /// 窗口选择/系统菜单/教程不应无限占用遥控路由；10s 无操作自动收起（高危 3s 确认期间自动暂停）。
     private static let overlayIdleSeconds: TimeInterval = 10
     private var overlayIdleTimer: Timer?
     // App 控制模式顶部灵动岛（层 2 持久宿主）
@@ -224,9 +286,14 @@ final class OverlayCenter {
     // 列表导航按住加速（gamepad-ux D3）：400ms 起连发，1.5s 后提速
     private var repeatKey: RemoteKey?
     private var repeatTimer: Timer?
-    // 危险动作 hold-to-confirm（gamepad-ux D2）
+    // 危险动作 3.0s 向上填满确认（遥控 OK 与鼠标左键共用同一状态机）
     private var confirmTimer: Timer?
     private var confirmingIndex: Int?
+    private var dangerHoldState: DangerHoldState = .idle
+
+    /// 供自测核验：当前是否正处于高危 3.0s 确认中 / 10s 空闲计时是否运行。
+    var isConfirmingDanger: Bool { confirmingIndex != nil }
+    var isOverlayIdleTimerRunning: Bool { overlayIdleTimer != nil }
 
     init(model: AppModel, services: AppServices?) {
         self.model = model
@@ -297,11 +364,17 @@ final class OverlayCenter {
                                  appName: activeSceneDisplayName,
                                  frontAppPid: frontApp?.processIdentifier)
         case .appWheel:
-            // 数据源 = KeyMapperApp 的 MRU 栈（[0]=当前前台，[1..]=最近用过，主线程读）
-            wheelApps = services?.keyMapper?.mruExternalApplications.filter { !$0.isTerminated } ?? []
+            // 数据源 = KeyMapperApp 的 MRU 栈（[0]=当前前台，[1..7]=最近用过，最多 8 节点）
+            let rawMRU = services?.keyMapper?.mruExternalApplications.filter { !$0.isTerminated } ?? []
+            wheelApps = Array(rawMRU.prefix(KeyMapperApp.mruCapacity))
             wheelIndex = wheelApps.count > 1 ? 1 : 0   // 默认选「上一个 App」，一确认即回切
-            showPanel()
+            wheelCumulativeAngle = wheelApps.count > 1
+                ? (360.0 / Double(wheelApps.count)) * Double(wheelIndex)
+                : 0
+            wheelDirection = 0
+            uiState.wheelFixedIdleFraction = nil
             restartWheelIdleTimer()
+            showPanel()
         }
         if kind != .appWheel { restartOverlayIdleTimer() }
         installEscMonitor()
@@ -467,14 +540,7 @@ final class OverlayCenter {
             menuStep(key)
             startRepeat(key) { [weak self] in self?.menuStep(key) }
         case .ok:
-            let item = SystemMenuCatalog.items[menuIndex]
-            if item.dangerous {
-                beginConfirm(item: item)
-            } else {
-                close()
-                // 先关浮层再执行：目标动作（如聚焦输入框）需要落在真实前台 App 上。
-                runner.run(item.action)
-            }
+            triggerSystemMenuItem(at: menuIndex, allowDangerHold: true)
         case .back, .menu, .youtube, .home:
             close()
         default:
@@ -482,17 +548,42 @@ final class OverlayCenter {
         }
     }
 
-    // MARK: 危险动作 hold-to-confirm（OK 按住 0.6s 填充环，中途松开取消）
+    /// 供遥控 OK 与鼠标点击共用：常规项立即关浮层并执行，高危项进入 3.0s 向上填满确认。
+    private func triggerSystemMenuItem(at index: Int, allowDangerHold: Bool) {
+        guard SystemMenuCatalog.items.indices.contains(index) else { return }
+        menuIndex = index
+        let item = SystemMenuCatalog.items[index]
+        if item.dangerous {
+            if allowDangerHold {
+                beginConfirm(index: index)
+            }
+        } else {
+            close()
+            // 先关浮层再执行：目标动作（如聚焦输入框）需要落在真实前台 App 上。
+            runner.run(item.action)
+        }
+    }
 
-    private func beginConfirm(item: SystemMenuItem) {
-        guard confirmingIndex == nil else { return }
-        confirmingIndex = menuIndex
-        let index = menuIndex
-        sync()
+    // MARK: 危险动作 3.0s 向上填满安全确认（OK 与鼠标左键双通道共用，断连/休眠立即取消）
+
+    func beginConfirm(index: Int) {
+        guard SystemMenuCatalog.items.indices.contains(index),
+              SystemMenuCatalog.items[index].dangerous,
+              confirmingIndex == nil else { return }
+        menuIndex = index
+        confirmingIndex = index
+        // 确认期间暂停 10s 自动收起计时，避免用户按住 3 秒中途被空闲定时打断。
+        overlayIdleTimer?.invalidate()
+        overlayIdleTimer = nil
+        dangerHoldState = DangerHoldState(activeIndex: index,
+                                          startedAt: Date(),
+                                          duration: SystemMenuCatalog.confirmHoldSeconds)
+        sync(animated: false)
         let t = Timer(timeInterval: SystemMenuCatalog.confirmHoldSeconds, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.confirmingIndex == index else { return }
                 self.confirmingIndex = nil
+                self.dangerHoldState = .idle
                 self.close()
                 self.runner.run(SystemMenuCatalog.items[index].action)
             }
@@ -501,31 +592,34 @@ final class OverlayCenter {
         confirmTimer = t
     }
 
-    private func cancelConfirm(refresh: Bool) {
+    func cancelConfirm(refresh: Bool) {
         confirmTimer?.invalidate()
         confirmTimer = nil
-        guard confirmingIndex != nil else { return }
+        guard confirmingIndex != nil || dangerHoldState.isConfirming else { return }
         confirmingIndex = nil
-        if refresh, active == .systemMenu { sync() }
+        dangerHoldState = .idle
+        if active == .systemMenu {
+            restartOverlayIdleTimer()
+            if refresh { sync(animated: false) }
+        }
     }
 
-    /// App 轮盘（停留式）：方向环选 App、OK 或再按 TV 确认切换、返回取消，
-    /// 每次按键重置 3s 无操作自动关闭计时。
+    /// 蓝牙断连 / 系统睡眠 / 遥控暂停 / Secure Input 切入时由 MappingEngine.onCancelOverlayConfirm 调用，立即终止未完成的高危确认。
+    func cancelActiveConfirmForSafety() {
+        cancelConfirm(refresh: true)
+    }
+
+    /// App 轮盘（停留式）：方向环沿最短弧连续旋转选 App、OK 或再按 TV 确认切换、返回取消，
+    /// 每次按键重置 3s 无操作自动关闭计时与中心透镜倒计时表圈。
     private func handleWheelKey(_ key: RemoteKey) {
         restartWheelIdleTimer()
         switch key {
         case .left, .up:
-            guard !wheelApps.isEmpty else { return }
-            wheelIndex = (wheelIndex - 1 + wheelApps.count) % wheelApps.count
-            sync()
+            stepWheel(delta: -1)
         case .right, .down:
-            guard !wheelApps.isEmpty else { return }
-            wheelIndex = (wheelIndex + 1) % wheelApps.count
-            sync()
+            stepWheel(delta: 1)
         case let k where AppWheelFlow.isConfirmKey(k):
-            let target = wheelApps.indices.contains(wheelIndex) ? wheelApps[wheelIndex] : nil
-            close()
-            if let target { WindowSwitcher.activateApplication(target) }
+            activateWheelApp(at: wheelIndex)
         case let k where AppWheelFlow.isCancelKey(k):
             close()
         default:
@@ -533,8 +627,27 @@ final class OverlayCenter {
         }
     }
 
+    private func stepWheel(delta: Int) {
+        let res = AppWheelRotation.step(currentIndex: wheelIndex,
+                                        delta: delta,
+                                        count: wheelApps.count,
+                                        cumulativeAngle: wheelCumulativeAngle)
+        wheelIndex = res.nextIndex
+        wheelCumulativeAngle = res.nextAngle
+        wheelDirection = res.direction
+        sync()
+    }
+
+    private func activateWheelApp(at index: Int) {
+        let target = wheelApps.indices.contains(index) ? wheelApps[index] : nil
+        close()
+        if let target { WindowSwitcher.activateApplication(target) }
+    }
+
     private func restartWheelIdleTimer() {
         wheelIdleTimer?.invalidate()
+        wheelIdleDeadline = Date().addingTimeInterval(3.0)
+        uiState.wheelIdleDeadline = wheelIdleDeadline
         wheelIdleTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.close() }
         }
@@ -604,12 +717,21 @@ final class OverlayCenter {
             uiState.pickerCurrentAppOnly = pickerCurrentAppOnly
             uiState.frontAppName = frontApp?.localizedName
             uiState.menuIndex = menuIndex
-            uiState.menuConfirming = confirmingIndex != nil
+            uiState.dangerHold = dangerHoldState
             uiState.wheelEntries = wheelApps.map {
-                AppWheelView.Entry(name: $0.localizedName ?? $0.bundleIdentifier ?? "App",
-                                   bundleID: $0.bundleIdentifier)
+                let bid = $0.bundleIdentifier
+                let desc = bid.flatMap { SceneCatalog.descriptor(for: $0) }
+                return AppWheelView.Entry(
+                    name: desc?.displayName ?? ($0.localizedName ?? bid ?? "App"),
+                    bundleID: bid,
+                    profileID: desc?.profileID ?? bid,
+                    categoryBadge: desc?.badge
+                )
             }
             uiState.wheelIndex = wheelIndex
+            uiState.wheelCumulativeAngle = wheelCumulativeAngle
+            uiState.wheelDirection = wheelDirection
+            uiState.wheelIdleDeadline = wheelIdleDeadline
         }
         if animated {
             withAnimation(Motion.select) { apply() }
@@ -637,7 +759,11 @@ final class OverlayCenter {
             onDismiss: { [weak self] in self?.close() },
             onPickWindow: { [weak self] idx in self?.activatePickerEntry(at: idx) },
             onDismissScreenRecordingReminder: { [weak self] in self?.dismissScreenRecordingReminder() },
-            onRequestScreenRecording: { [weak self] in self?.openScreenRecordingSettings() }
+            onRequestScreenRecording: { [weak self] in self?.openScreenRecordingSettings() },
+            onTriggerSystemMenuItem: { [weak self] idx in self?.triggerSystemMenuItem(at: idx, allowDangerHold: false) },
+            onBeginDangerHold: { [weak self] idx in self?.beginConfirm(index: idx) },
+            onCancelDangerHold: { [weak self] in self?.cancelConfirm(refresh: true) },
+            onPickWheelApp: { [weak self] idx in self?.activateWheelApp(at: idx) }
         ))
         host.appearance = NSAppearance(named: .darkAqua)
         p.contentView = host
@@ -907,7 +1033,7 @@ enum HintBarCatalog {
                     Hint(keys: [.back], text: "关闭")]
         case .systemMenu:
             return [Hint(keys: [.up, .down, .left, .right], text: "选择"),
-                    Hint(keys: [.ok], text: "执行 · 红色项按住"),
+                    Hint(keys: [.ok], text: "执行 · 红色项按住 3 秒"),
                     Hint(keys: [.back], text: "关闭")]
         case .appWheel:
             return [Hint(keys: [.up, .down, .left, .right], text: "选 App"),
@@ -1128,6 +1254,10 @@ private struct OverlayRootView: View {
     let onPickWindow: (Int) -> Void
     let onDismissScreenRecordingReminder: () -> Void
     let onRequestScreenRecording: () -> Void
+    let onTriggerSystemMenuItem: (Int) -> Void
+    let onBeginDangerHold: (Int) -> Void
+    let onCancelDangerHold: () -> Void
+    let onPickWheelApp: (Int) -> Void
 
     private var visible: Bool { state.kind != nil }
 
@@ -1153,9 +1283,23 @@ private struct OverlayRootView: View {
                         onRequestScreenRecording: onRequestScreenRecording
                     )
                 case .systemMenu:
-                    SystemMenuView(selected: state.menuIndex, confirming: state.menuConfirming)
+                    SystemMenuView(
+                        selected: state.menuIndex,
+                        dangerHold: state.dangerHold,
+                        onTriggerRegular: onTriggerSystemMenuItem,
+                        onBeginDangerHold: onBeginDangerHold,
+                        onCancelDangerHold: onCancelDangerHold
+                    )
                 case .appWheel:
-                    AppWheelView(apps: state.wheelEntries, selected: state.wheelIndex)
+                    AppWheelView(
+                        apps: state.wheelEntries,
+                        selected: state.wheelIndex,
+                        cumulativeAngle: state.wheelCumulativeAngle,
+                        direction: state.wheelDirection,
+                        idleDeadline: state.wheelIdleDeadline,
+                        fixedIdleFraction: state.wheelFixedIdleFraction,
+                        onSelectIndex: onPickWheelApp
+                    )
                 default:
                     EmptyView()
                 }
@@ -1419,192 +1563,478 @@ private struct WindowPickerView: View {
     }
 }
 
-/// 系统功能菜单：3 列网格，方向键选择、OK 执行；危险项标红且 OK 按住填充确认。
-private struct SystemMenuView: View {
+/// 系统功能菜单（V1 恒暗黑曜玻璃 3×3 原生 SF Symbols 网格 + 分隔红标高危区 3.0s 向上填满安全确认）。
+struct SystemMenuView: View {
     let selected: Int
-    var confirming = false
+    var dangerHold: DangerHoldState = .idle
+    var onTriggerRegular: ((Int) -> Void)? = nil
+    var onBeginDangerHold: ((Int) -> Void)? = nil
+    var onCancelDangerHold: (() -> Void)? = nil
+
+    @Namespace private var sysTileFocusNS
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pointerHoldingIndex: Int? = nil
 
     var body: some View {
-        VStack(spacing: 12) {
-            // 操作提示只保留屏底 HintBar 一份（权威），头部不再重复
-            HStack(spacing: 8) {
+        let shouldAnimateTimeline = dangerHold.isConfirming && dangerHold.fixedProgress == nil
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldAnimateTimeline)) { context in
+            menuSurface(now: context.date)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func menuSurface(now: Date) -> some View {
+        let panelShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let normal = SystemMenuCatalog.items.enumerated().filter { !$0.element.dangerous }
+        let dangerous = SystemMenuCatalog.items.enumerated().filter { $0.element.dangerous }
+        let columns = Array(repeating: GridItem(.fixed(184), spacing: 10),
+                            count: SystemMenuCatalog.columns)
+        let dangerStatusText: String = {
+            if let activeIdx = dangerHold.activeIndex {
+                return dangerHold.countdownLabel(at: now, for: activeIdx)
+            }
+            return "按住 3.0s 填满方框确认"
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: "square.grid.3x3")
-                Text("系统功能").font(.headline)
-                Spacer()
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("系统功能菜单")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("方向键 2D 滑移选择 · 底部高危项需持续按住 OK 或左键 3 秒自下而上填满确认")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.60))
+                }
+                Spacer(minLength: 8)
             }
-            let normal = SystemMenuCatalog.items.enumerated().filter { !$0.element.dangerous }
-            let dangerous = SystemMenuCatalog.items.enumerated().filter { $0.element.dangerous }
-            let columns = Array(repeating: GridItem(.fixed(180), spacing: 12),
-                                count: SystemMenuCatalog.columns)
-            LazyVGrid(columns: columns, spacing: 12) {
+
+            LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(normal, id: \.offset) { index, item in
-                    tile(item, index: index)
+                    regularTile(item, index: index, isSelected: index == selected)
                 }
             }
-            Divider().padding(.vertical, 2)
-            HStack(spacing: 12) {
-                ForEach(dangerous, id: \.offset) { index, item in
-                    tile(item, index: index)
+
+            VStack(alignment: .leading, spacing: 9) {
+                Rectangle()
+                    .fill(Color(red: 0.97, green: 0.44, blue: 0.44).opacity(0.28))
+                    .frame(height: 1)
+                HStack {
+                    Text("高危操作安全区 · 持续按住 3 秒确认")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(red: 0.99, green: 0.65, blue: 0.65))
+                    Spacer()
+                    Text(dangerStatusText)
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(dangerHold.isConfirming ? Color(red: 1.0, green: 0.80, blue: 0.80) : Color.white.opacity(0.60))
+                }
+                HStack(spacing: 10) {
+                    ForEach(dangerous, id: \.offset) { index, item in
+                        dangerTile(item, index: index, isSelected: index == selected, now: now)
+                    }
                 }
             }
+            .padding(.top, 2)
         }
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.vertical, 16)
-        .padding(.horizontal, 18)
-        .glassSurface(.overlay, in: RoundedRectangle(cornerRadius: Radius.overlay))
-        .overlay(RoundedRectangle(cornerRadius: Radius.overlay)
-            .stroke(Color(nsColor: .separatorColor), lineWidth: 1))
-        .shadow(radius: 24, y: 8)
+        .padding(.vertical, 18)
+        .padding(.horizontal, 20)
+        .glassSurface(.darkOverlay, in: panelShape)
+        .shadow(color: .black.opacity(0.58), radius: 34, y: 14)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: selected)
+    }
+
+    private func regularTile(_ item: SystemMenuItem, index: Int, isSelected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(spacing: 7) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(medallionGradient(for: index))
+                Image(systemName: item.symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 32, height: 32)
+            Text(item.title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .frame(width: 184, height: 78)
+        .background(shape.fill(isSelected ? Color.white.opacity(0.12) : Color.white.opacity(0.05)))
+        .overlay {
+            if isSelected {
+                shape
+                    .stroke(Palette.primary(.dark), lineWidth: 2)
+                    .matchedGeometryEffect(id: "sysTileFocus", in: sysTileFocusNS)
+                    .shadow(color: Palette.primary(.dark).opacity(0.42), radius: 8)
+            } else {
+                shape.stroke(Color.white.opacity(0.10), lineWidth: 0.85)
+            }
+        }
+        .contentShape(shape)
+        .onTapGesture { onTriggerRegular?(index) }
+    }
+
+    private func dangerTile(_ item: SystemMenuItem, index: Int, isSelected: Bool, now: Date) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let fillProgress = dangerHold.progress(at: now, for: index)
+        let countdownText = dangerHold.countdownLabel(at: now, for: index)
+        let isHoldingThis = dangerHold.activeIndex == index
+
+        return ZStack {
+            // 持久向上填充红底：自下而上按 3.0s 推进，提前松手 .smooth(0.18s) 回退归零
+            Rectangle()
+                .fill(LinearGradient(
+                    colors: [Palette.dangerFill.opacity(0.86), Palette.danger(.dark).opacity(0.46)],
+                    startPoint: .bottom,
+                    endPoint: .top
+                ))
+                .overlay(alignment: .top) {
+                    if fillProgress > 0.005 {
+                        Rectangle()
+                            .fill(Color(red: 1.0, green: 0.79, blue: 0.79).opacity(0.90))
+                            .frame(height: 1.5)
+                    }
+                }
+                .scaleEffect(y: fillProgress, anchor: .bottom)
+                .animation(fillProgress == 0 && !reduceMotion ? .smooth(duration: 0.18) : nil,
+                           value: fillProgress)
+
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(LinearGradient(
+                            colors: [Palette.dangerFill, Color(red: 0.60, green: 0.11, blue: 0.11)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ))
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 28, height: 28)
+
+                Text(item.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(countdownText)
+                    .font(.system(size: 10, weight: isHoldingThis ? .semibold : .medium).monospacedDigit())
+                    .contentTransition(.numericText(countsDown: true))
+                    .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.80))
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: 184, height: 82)
+        .background(
+            shape.fill(isSelected
+                       ? Palette.danger(.dark).opacity(0.20)
+                       : Palette.danger(.dark).opacity(0.09))
+        )
+        .clipShape(shape)
+        .overlay {
+            if isSelected {
+                shape
+                    .stroke(Palette.danger(.dark), lineWidth: 2)
+                    .matchedGeometryEffect(id: "sysTileFocus", in: sysTileFocusNS)
+                    .shadow(color: Palette.danger(.dark).opacity(0.45), radius: 10)
+            } else {
+                shape.stroke(Palette.danger(.dark).opacity(0.28), lineWidth: 0.9)
+            }
+        }
+        .contentShape(shape)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    if pointerHoldingIndex != index {
+                        pointerHoldingIndex = index
+                        onBeginDangerHold?(index)
+                    }
+                }
+                .onEnded { _ in
+                    if pointerHoldingIndex == index {
+                        pointerHoldingIndex = nil
+                        onCancelDangerHold?()
+                    }
+                }
+        )
+    }
+
+    private func medallionGradient(for index: Int) -> LinearGradient {
+        let palette: [(Color, Color)] = [
+            (Color(red: 0.23, green: 0.51, blue: 0.96), Color(red: 0.14, green: 0.35, blue: 0.80)),
+            (Color(red: 0.31, green: 0.44, blue: 0.92), Color(red: 0.21, green: 0.29, blue: 0.72)),
+            (Color(red: 0.06, green: 0.65, blue: 0.78), Color(red: 0.04, green: 0.45, blue: 0.58)),
+            (Color(red: 0.36, green: 0.42, blue: 0.52), Color(red: 0.24, green: 0.29, blue: 0.38)),
+            (Color(red: 0.36, green: 0.42, blue: 0.52), Color(red: 0.24, green: 0.29, blue: 0.38)),
+            (Color(red: 0.55, green: 0.34, blue: 0.94), Color(red: 0.39, green: 0.20, blue: 0.74)),
+            (Color(red: 0.11, green: 0.67, blue: 0.38), Color(red: 0.07, green: 0.49, blue: 0.27)),
+            (Color(red: 0.85, green: 0.47, blue: 0.08), Color(red: 0.65, green: 0.33, blue: 0.05)),
+            (Color(red: 0.33, green: 0.37, blue: 0.45), Color(red: 0.21, green: 0.24, blue: 0.31)),
+        ]
+        let pair = palette[index % palette.count]
+        return LinearGradient(colors: [pair.0, pair.1], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// 悬浮环形液态玻璃 App 轮盘（无外围矩形框，最多 8 节点 + 最短弧连续旋转指示点 + 172px 磨砂中心透镜 + 3.0s 径向表圈）。
+struct AppWheelView: View {
+    struct Entry: Equatable {
+        let name: String
+        let bundleID: String?
+        var profileID: String? = nil
+        var categoryBadge: String? = nil
+
+        var logoProfileID: String {
+            profileID ?? bundleID ?? "global"
+        }
+    }
+
+    let apps: [Entry]
+    let selected: Int
+    var cumulativeAngle: Double = 0
+    var direction: Int = 0
+    var idleDeadline: Date? = nil
+    var fixedIdleFraction: Double? = nil
+    var onSelectIndex: ((Int) -> Void)? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let orbitRadius: CGFloat = 148
+    private let wheelSize: CGFloat = 400
+    private let lensSize: CGFloat = 172
+
+    var body: some View {
+        let shouldTickBezel = idleDeadline != nil && fixedIdleFraction == nil && !apps.isEmpty
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldTickBezel)) { context in
+            content(now: context.date)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func remainingBezelFraction(at now: Date) -> CGFloat {
+        if let fixed = fixedIdleFraction {
+            return CGFloat(min(1.0, max(0.0, fixed)))
+        }
+        guard let deadline = idleDeadline else { return 0.78 }
+        let rem = max(0, deadline.timeIntervalSince(now))
+        return CGFloat(min(1.0, rem / 3.0))
     }
 
     @ViewBuilder
-    private func tile(_ item: SystemMenuItem, index: Int) -> some View {
-        let isSelected = index == selected
-        VStack(spacing: 6) {
-            Image(systemName: item.symbol).font(.system(size: 24))
-            Text(item.title).font(.system(size: 12.5))
-            if item.dangerous {
-                Text("按住 OK 确认").font(.system(size: 10.5)).foregroundStyle(.secondary)
-            }
+    private func content(now: Date) -> some View {
+        if apps.isEmpty {
+            emptyLens
+        } else if apps.count == 1 {
+            singleAppLens(entry: apps[0], bezelFraction: remainingBezelFraction(at: now))
+        } else {
+            orbitWheel(bezelFraction: remainingBezelFraction(at: now))
         }
-        .foregroundStyle(item.dangerous ? Color.red : Color.primary)
-        .frame(width: 180, height: 96)
-        .cardBackground(in: RoundedRectangle(cornerRadius: Radius.hud))
-        .opacity(isSelected ? 1 : 0.85)
-        .overlay(RoundedRectangle(cornerRadius: Radius.hud)
-            .stroke(isSelected ? (item.dangerous ? Color.red : Color.accentColor) : .clear, lineWidth: 2.5))
-        .overlay(alignment: .topTrailing) {
-            if isSelected, confirming {
-                ConfirmRingView(duration: SystemMenuCatalog.confirmHoldSeconds)
-                    .padding(5)
-            }
-        }
-        .shadow(color: isSelected ? (item.dangerous ? Color.red : Color.accentColor).opacity(0.4) : .clear,
-                radius: 6)
-        .scaleEffect(isSelected ? 1.06 : 1)
     }
-}
 
-/// hold-to-confirm 填充环：出现后在 duration 内线性填满（执行时机由 OverlayCenter 计时器掌握）。
-private struct ConfirmRingView: View {
-    let duration: TimeInterval
-    @State private var progress: Double = 0
+    private var emptyLens: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "circle.dashed")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.65))
+            Text("暂无最近使用的 App")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.white)
+            Text("切换应用后自动记录最近 8 项")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .multilineTextAlignment(.center)
+        }
+        .padding(20)
+        .frame(width: 220, height: 220)
+        .glassSurface(.darkOverlay, in: Circle())
+        .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
+    }
 
-    var body: some View {
+    private func singleAppLens(entry: Entry, bezelFraction: CGFloat) -> some View {
         ZStack {
-            Circle().stroke(Color.red.opacity(0.25), lineWidth: 3)
             Circle()
-                .trim(from: 0, to: progress)
-                .stroke(Color.red, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .stroke(Color.white.opacity(0.14), lineWidth: 1.5)
+                .frame(width: 212, height: 212)
+            Circle()
+                .trim(from: 0, to: bezelFraction)
+                .stroke(Color(red: 0.45, green: 0.70, blue: 1.0).opacity(0.88),
+                        style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-        }
-        .frame(width: 24, height: 24)
-        .onAppear { withAnimation(.linear(duration: duration)) { progress = 1 } }
-    }
-}
+                .frame(width: 212, height: 212)
 
-/// App 轮盘（停留式）：图标沿圆环排布，中心显示选中 App 名与操作提示。
-struct AppWheelView: View {
-    struct Entry {
-        let name: String
-        let bundleID: String?
-    }
-    let apps: [Entry]
-    let selected: Int
-
-    private let radius: CGFloat = 140
-
-    var body: some View {
-        VStack(spacing: 10) {
-            if apps.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "circle.dashed").font(.system(size: 28)).foregroundStyle(.secondary)
-                    Text("暂无最近使用的 App").font(.callout)
-                    Text("切换过几个 App 后再试；3 秒后自动关闭").font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 30)
-            } else {
-                wheel
+            VStack(spacing: 6) {
+                wheelLogo(entry: entry, size: 46)
+                Text(entry.name)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("当前唯一活跃 App")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Palette.success(.dark))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Palette.success(.dark).opacity(0.16), in: Capsule())
+                Text("按 OK 保持当前 · 返回关闭")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.white.opacity(0.68))
             }
-            Text("3 秒无操作自动关闭")
-                .font(.callout).foregroundStyle(.secondary)
+            .padding(18)
         }
-        .padding(Spacing.sheetPadding)
-        .glassSurface(.overlay, in: RoundedRectangle(cornerRadius: Radius.overlay))
-        .overlay(RoundedRectangle(cornerRadius: Radius.overlay)
-            .stroke(Color(nsColor: .separatorColor), lineWidth: 1))
-        .shadow(radius: 24, y: 8)
+        .frame(width: 216, height: 216)
+        .glassSurface(.darkOverlay, in: Circle())
+        .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
+        .onTapGesture { onSelectIndex?(0) }
     }
 
-    private var wheel: some View {
-        ZStack {
+    private func orbitWheel(bezelFraction: CGFloat) -> some View {
+        let clampedSelected = apps.indices.contains(selected) ? selected : 0
+        let activeEntry = apps[clampedSelected]
+        let ringOuter: CGFloat = 382
+        let ringStroke: CGFloat = 94
+
+        return ZStack {
+            // 1. 悬浮恒暗液态玻璃圆环（严格无外围矩形底框）
             Circle()
-                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
-                .frame(width: radius * 2, height: radius * 2)
-            wheelCenter
-            wheelIcons
-        }
-        .frame(width: radius * 2 + 104, height: radius * 2 + 104)
-    }
+                .strokeBorder(Color.clear, lineWidth: 0)
+                .frame(width: ringOuter, height: ringOuter)
+                .glassSurface(.darkOverlay, in: Circle())
+                .mask(
+                    Circle()
+                        .strokeBorder(Color.white, lineWidth: ringStroke)
+                        .frame(width: ringOuter, height: ringOuter)
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
+                        .frame(width: ringOuter, height: ringOuter)
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                        .frame(width: ringOuter - ringStroke * 2, height: ringOuter - ringStroke * 2)
+                )
+                .shadow(color: .black.opacity(0.54), radius: 30, y: 14)
 
-    private var wheelIcons: some View {
-        ForEach(apps.indices, id: \.self) { index in
-            let angle = Double(index) / Double(apps.count) * 2 * .pi - .pi / 2
-            WheelIcon(
-                entry: apps[index],
-                isSelected: index == selected,
-                x: radius * CGFloat(cos(angle)),
-                y: radius * CGFloat(sin(angle))
-            )
-        }
-    }
-
-    private var wheelCenter: some View {
-        VStack(spacing: 3) {
-            Text(apps.indices.contains(selected) ? apps[selected].name : "")
-                .font(.title3.weight(.semibold))
-                .lineLimit(1)
-                .frame(maxWidth: radius * 1.3)
-            Text(selected == 0 ? "当前前台" : "最近使用")
-                .font(.callout).foregroundStyle(.secondary)
-            HStack(spacing: 3) {
-                Image(systemName: "xmark.circle.fill")
-                Text("返回取消")
+            // 2. 沿 cumulativeAngle 最短弧连续旋转的蓝光指示轨道点
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    .frame(width: 214, height: 214)
+                Circle()
+                    .fill(Color(red: 0.38, green: 0.65, blue: 0.98))
+                    .frame(width: 9, height: 9)
+                    .shadow(color: Palette.primary(.dark), radius: 8)
+                    .shadow(color: .white.opacity(0.85), radius: 2)
+                    .offset(y: -107)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.top, 3)
-        }
-    }
+            .rotationEffect(.degrees(cumulativeAngle))
+            .animation(reduceMotion ? nil : .interactiveSpring(response: 0.30, dampingFraction: 0.82),
+                       value: cumulativeAngle)
+            .allowsHitTesting(false)
 
-}
+            // 3. 居中 172px 磨砂透镜 + 3.0s 径向倒计时外圈
+            ZStack {
+                Circle()
+                    .fill(RadialGradient(
+                        colors: [Color.white.opacity(0.14), Palette.surfaceGlassDark.opacity(0.86)],
+                        center: .topLeading,
+                        startRadius: 10,
+                        endRadius: 130
+                    ))
+                    .frame(width: lensSize, height: lensSize)
+                    .glassSurface(.darkOverlay, in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.26), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.48), radius: 24, y: 10)
 
-private struct WheelIcon: View {
-    let entry: AppWheelView.Entry
-    let isSelected: Bool
-    let x: CGFloat
-    let y: CGFloat
+                Circle()
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1.5)
+                    .frame(width: lensSize + 4, height: lensSize + 4)
+                Circle()
+                    .trim(from: 0, to: bezelFraction)
+                    .stroke(Color(red: 0.45, green: 0.70, blue: 1.0).opacity(0.88),
+                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: lensSize + 4, height: lensSize + 4)
 
-    var body: some View {
-        VStack(spacing: 4) {
-            Group {
-                if let bundleID = entry.bundleID,
-                   let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-                } else {
-                    Image(systemName: "app.dashed").font(.title).foregroundStyle(.secondary)
+                VStack(spacing: 4) {
+                    wheelLogo(entry: activeEntry, size: 42)
+                    Text(activeEntry.name)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .frame(maxWidth: 134)
+                    Text(activeEntry.categoryBadge ?? (clampedSelected == 0 ? "当前前台" : "最近使用"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.success(.dark))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Palette.success(.dark).opacity(0.16), in: Capsule())
+                        .noWrap()
+                    Text("按 OK 切换并套用场景")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
                 }
+                .id(clampedSelected)
+                .transition(reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .offset(x: CGFloat(direction == 0 ? 1 : direction) * 16).combined(with: .opacity),
+                                removal: .offset(x: CGFloat(direction == 0 ? -1 : -direction) * 16).combined(with: .opacity)
+                            ))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: clampedSelected)
             }
-            .frame(width: isSelected ? 78 : 58, height: isSelected ? 78 : 58)
-            .background(Circle().fill(Color(nsColor: .controlBackgroundColor))
-                .padding(-7)
-                .shadow(color: isSelected ? Color.accentColor.opacity(0.5) : .clear, radius: 6))
-            .overlay(Circle()
-                .stroke(isSelected ? Color.accentColor : .clear, lineWidth: 2.5)
-                .padding(-7))
+
+            // 4. 最多 8 枚环轨应用图标节点（支持鼠标点击直达）
+            ForEach(Array(apps.enumerated()), id: \.offset) { index, entry in
+                let rad = (Double(index) * (360.0 / Double(apps.count)) - 90.0) * .pi / 180.0
+                let isSel = index == clampedSelected
+                let orbShape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+                Button {
+                    onSelectIndex?(index)
+                } label: {
+                    ZStack {
+                        orbShape
+                            .fill(isSel ? Color.white.opacity(0.22) : Color.white.opacity(0.09))
+                        wheelLogo(entry: entry, size: 34)
+                    }
+                    .frame(width: 56, height: 56)
+                    .overlay(
+                        orbShape.stroke(isSel ? Color.white.opacity(0.90) : Color.white.opacity(0.18),
+                                        lineWidth: isSel ? 1.6 : 0.9)
+                    )
+                    .shadow(color: isSel ? Palette.primary(.dark).opacity(0.55) : .black.opacity(0.32),
+                            radius: isSel ? 14 : 6, y: 4)
+                    .scaleEffect(isSel ? 1.20 : 1.0)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: isSel)
+                }
+                .buttonStyle(.plain)
+                .offset(x: orbitRadius * CGFloat(cos(rad)), y: orbitRadius * CGFloat(sin(rad)))
+                .zIndex(isSel ? 6 : 4)
+                .help(entry.name)
+            }
         }
-        .animation(Motion.select, value: isSelected)
-        .offset(x: x, y: y)
+        .frame(width: wheelSize, height: wheelSize)
+    }
+
+    @ViewBuilder
+    private func wheelLogo(entry: Entry, size: CGFloat) -> some View {
+        if let profileID = entry.profileID, SceneCatalog.descriptor(for: profileID) != nil {
+            SceneBrandLogoView(profileID: profileID, size: size)
+        } else if let bundleID = entry.bundleID {
+            SceneBrandLogoView(profileID: bundleID, size: size)
+        } else {
+            Image(systemName: "app.dashed")
+                .font(.system(size: size * 0.58))
+                .foregroundStyle(Color.white.opacity(0.72))
+                .frame(width: size, height: size)
+        }
     }
 }
 

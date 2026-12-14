@@ -4130,5 +4130,50 @@ enum SelfTest {
                    "进入层 2、切前台场景与多屏偏好切换同步驱动三件套无重建闪烁",
                    "island=\(islandTexts) fullCount=\(fullRows.count) badgeFS=\(badgeFullScreenOK)")
         }
+
+        // ===== Subproject #5 T07: 系统菜单 3.0s 向上填满安全确认与 8 节点轮盘最短弧旋转 =====
+        do {
+            let dangerTitles = SystemMenuCatalog.items.filter(\.dangerous).map(\.title)
+            let catalogOK = SystemMenuCatalog.confirmHoldSeconds == 3.0
+                && dangerTitles == ["退出当前 App", "锁定屏幕", "显示器睡眠"]
+
+            let t0 = Date(timeIntervalSince1970: 1_000)
+            let hold = DangerHoldState(activeIndex: 10, startedAt: t0, duration: 3.0)
+            let progressOK = abs(hold.progress(at: t0, for: 10) - 0.0) < 0.001
+                && abs(hold.progress(at: t0.addingTimeInterval(1.5), for: 10) - 0.5) < 0.001
+                && abs(hold.progress(at: t0.addingTimeInterval(3.0), for: 10) - 1.0) < 0.001
+                && hold.progress(at: t0.addingTimeInterval(1.5), for: 9) == 0.0
+                && hold.countdownLabel(at: t0.addingTimeInterval(1.5), for: 10) == "还需 1.5s"
+                && hold.countdownLabel(at: t0.addingTimeInterval(3.0), for: 10) == "已确认触发"
+
+            let safetyCancelOK = MainActor.assumeIsolated { () -> Bool in
+                let tmpDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ac-s5-t07-\(UUID().uuidString)")
+                try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: tmpDir) }
+                let am = AppModel(configURL: tmpDir.appendingPathComponent("config.json"), services: nil)
+                let center = OverlayCenter(model: am, services: nil)
+                center.beginConfirm(index: 10)
+                let startedAndPaused = center.isConfirmingDanger && !center.isOverlayIdleTimerRunning
+                center.cancelActiveConfirmForSafety()
+                let cancelled = !center.isConfirmingDanger
+                return startedAndPaused && cancelled
+            }
+            expect(catalogOK && progressOK && safetyCancelOK,
+                   "持续按住高危项满 3.0s 执行，提前松手或蓝牙断连立即取消",
+                   "sec=\(SystemMenuCatalog.confirmHoldSeconds) titles=\(dangerTitles) prog=\(progressOK) safety=\(safetyCancelOK)")
+
+            let rWrapFwd = AppWheelRotation.step(currentIndex: 7, delta: 1, count: 8, cumulativeAngle: 315.0)
+            let rWrapBack = AppWheelRotation.step(currentIndex: 0, delta: -1, count: 8, cumulativeAngle: 360.0)
+            let rSingle = AppWheelRotation.step(currentIndex: 0, delta: 1, count: 1, cumulativeAngle: 0.0)
+            let rEmpty = AppWheelRotation.step(currentIndex: 0, delta: 1, count: 0, cumulativeAngle: 0.0)
+            let wheelRotOK = rWrapFwd == (0, 360.0, 1)
+                && rWrapBack == (7, 315.0, -1)
+                && rSingle == (0, 0.0, 0)
+                && rEmpty == (0, 0.0, 0)
+            expect(wheelRotOK,
+                   "8 节点跨首尾连续累进角度且 0/1 节点边界安全不异常",
+                   "fwd=\(rWrapFwd) back=\(rWrapBack) single=\(rSingle) empty=\(rEmpty)")
+        }
     }
 }
