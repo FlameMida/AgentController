@@ -4175,5 +4175,42 @@ enum SelfTest {
                    "8 节点跨首尾连续累进角度且 0/1 节点边界安全不异常",
                    "fwd=\(rWrapFwd) back=\(rWrapBack) single=\(rSingle) empty=\(rEmpty)")
         }
+
+        // ===== Subproject #5 T08: --snapshot-preset 解析与 V1 / README 快照清单完整性 =====
+        do {
+            let pDefault = SnapshotPreset.parse(["--snapshot", "out"])
+            let pAll = SnapshotPreset.parse(["--snapshot", "out", "--snapshot-preset", "all"])
+            let pReadme = SnapshotPreset.parse(["--snapshot", "out", "--snapshot-preset", "readme"])
+            let pInvalid = SnapshotPreset.parse(["--snapshot", "out", "--snapshot-preset", "invalid"])
+            let pMissing = SnapshotPreset.parse(["--snapshot", "out", "--snapshot-preset"])
+            let parseOK: Bool = {
+                guard case .success(.all) = pDefault,
+                      case .success(.all) = pAll,
+                      case .success(.readme) = pReadme,
+                      case .failure = pInvalid,
+                      case .failure = pMissing else { return false }
+                return true
+            }()
+            let v1List = SnapshotRunner.v1UISnapshotNames
+            let rdList = SnapshotRunner.readmeSnapshotNames
+            let listOK = !v1List.isEmpty
+                && Set(v1List).count == v1List.count
+                && !rdList.isEmpty
+                && Set(rdList).count == rdList.count
+                && v1List.contains("mapping-wide-1160-light")
+                && v1List.contains("mapping-narrow-800-light")
+                && v1List.contains("sheet-profile-modal-dark")
+                && v1List.contains("general-v1-light")
+                && v1List.contains("menubar-connected-glass-dark")
+                && v1List.contains("ov-window-dark")
+                && v1List.contains("ov-appmode-hud-dark")
+                && v1List.contains("ov-system-danger-hold-dark")
+                && v1List.contains("ov-wheel-dark")
+                && rdList.contains("mapping-wide-dark")
+                && rdList.contains("overlay-app-wheel-dark")
+            expect(parseOK && listOK,
+                   "CI 校验 V1 与 README 预设快照零缺失且未知预设以退出码 2 拒绝",
+                   "parse=\(parseOK) v1=\(v1List.count) rd=\(rdList.count)")
+        }
     }
 }

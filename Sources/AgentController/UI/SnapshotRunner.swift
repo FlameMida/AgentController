@@ -1,11 +1,38 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 隐藏的 --snapshot <outdir> 渲染模式（开发 / CI 视觉核对专用，不在 --help 中）
-//
-// 用真实 NSWindow 依次摆出设置窗各页、侧栏收起、窄窗、问题态、sheet、首启向导、
-// 菜单栏面板与浮层，在彩色桌面背景（原型 .desk 渐变）上用 screencapture 区域截图，
-// 失败时回退 cacheDisplay（回退图不含系统玻璃 / 模糊）。引擎不启动，配置写临时目录。
+// MARK: - 快照预设解析（all = CI 视觉回归全集；readme = 暗色黑曜石展台精选实拍图）
+
+struct SnapshotPresetError: Error, Equatable, Sendable, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
+enum SnapshotPreset: String, CaseIterable, Equatable, Sendable {
+    case all
+    case readme
+
+    static func parse(_ args: [String]) -> Result<SnapshotPreset, SnapshotPresetError> {
+        var idx = 0
+        while idx < args.count {
+            if args[idx] == "--snapshot-preset" {
+                guard idx + 1 < args.count else {
+                    return .failure(SnapshotPresetError(message: "--snapshot-preset 需要参数：all 或 readme"))
+                }
+                let raw = args[idx + 1]
+                guard let preset = SnapshotPreset(rawValue: raw) else {
+                    let valid = Self.allCases.map(\.rawValue).joined(separator: "|")
+                    return .failure(SnapshotPresetError(message: "未知快照预设「\(raw)」，仅支持：\(valid)"))
+                }
+                return .success(preset)
+            }
+            idx += 1
+        }
+        return .success(.all)
+    }
+}
+
+// MARK: - 隐藏的 --snapshot <outdir> [--snapshot-preset all|readme] 渲染模式（开发 / CI 视觉核对与 README 实图专用）
 
 @MainActor
 final class SnapshotRunner: NSObject, NSApplicationDelegate {
@@ -25,7 +52,44 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         "profiles-agent-light",
         "profiles-music-dark",
     ]
+    /// V1 全量 UI 还原核验清单（CI 强门禁：全部非空 PNG 且 snapshot.log 零截图失败）。
+    nonisolated static let v1UISnapshotNames: [String] = [
+        "mapping-wide-1160-light",
+        "mapping-wide-1160-dark",
+        "mapping-narrow-800-light",
+        "mapping-narrow-800-dark",
+        "remote-fs3d-rc003-dark",
+        "remote-2d-gy3le-light",
+        "voice-probed-light",
+        "profiles-all-light",
+        "sheet-profile-modal-light",
+        "sheet-profile-modal-dark",
+        "general-v1-light",
+        "general-v1-dark",
+        "menubar-connected-glass-dark",
+        "menubar-connected-fallback-dark",
+        "ov-window-dark",
+        "ov-appmode-hud-dark",
+        "ov-system-danger-hold-dark",
+        "ov-wheel-dark",
+    ]
+    /// README 方案 B（黑曜石暗色展台）精选实拍截图清单。
+    nonisolated static let readmeSnapshotNames: [String] = [
+        "mapping-wide-dark",
+        "mapping-narrow-dark",
+        "fullscreen-3d-dark",
+        "profiles-modal-dark",
+        "voice-studio-dark",
+        "general-permissions-dark",
+        "menubar-obsidian-dark",
+        "overlay-window-picker-dark",
+        "overlay-control-island-dark",
+        "overlay-system-menu-hold-dark",
+        "overlay-app-wheel-dark",
+    ]
+
     private let outDir: URL
+    private let preset: SnapshotPreset
     private var model: AppModel!
     private var nav: SettingsNav!
     private var permissions: PermissionStatus!
@@ -36,8 +100,9 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
     private var overlayCenter: OverlayCenter?
     private var logLines: [String] = []
 
-    init(outDir: String) {
+    init(outDir: String, preset: SnapshotPreset = .all) {
         self.outDir = URL(fileURLWithPath: outDir, isDirectory: true)
+        self.preset = preset
         super.init()
     }
 
@@ -46,7 +111,6 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         let delay: TimeInterval
         let setup: () -> Void
         let capture: () -> CGRect?
-        /// 截图完成后执行（关面板 / 浮层）；不能放在 capture 里，否则截图前就已关闭
         var teardown: (() -> Void)? = nil
     }
 
@@ -54,19 +118,24 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         PermissionGate.suppressLaunchGate = true
         PermissionStatus.snapshotMode = true
-        // runner 开着「降低透明度」；环境变量 AGENTCONTROLLER_SNAPSHOT_RT=1（兼容旧 MIREMOTE_SNAPSHOT_RT=1）时保留系统设置
         let env = ProcessInfo.processInfo.environment
         let keepRT = (env["AGENTCONTROLLER_SNAPSHOT_RT"] ?? env["MIREMOTE_SNAPSHOT_RT"]) == "1"
         GlassSurface.snapshotIgnoresReduceTransparency = !keepRT
         NSApp.setActivationPolicy(.regular)
         Prefs.registerDefaults()
 
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("agentcontroller-snapshot-\(getpid())")
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agentcontroller-snapshot-\(preset.rawValue)-\(getpid())")
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         model = AppModel(configURL: tmp.appendingPathComponent("config.json"), services: nil)
         nav = SettingsNav()
         permissions = PermissionStatus()
-        permissions.setSnapshotMissing(nil)
+        permissions.setSnapshotPermissions(
+            accessibility: .granted,
+            inputMonitoring: .granted,
+            bluetooth: .granted,
+            screenRecording: .denied
+        )
         setConnected()
 
         showBackdrop()
@@ -74,15 +143,27 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         badgeController = FloatingBadgeController(model: model)
         overlayCenter = OverlayCenter(model: model, services: nil)
         NSApp.activate(ignoringOtherApps: true)
-        note("glassAvailable=\(GlassSurface.glassAvailable) reduceTransparency=\(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) screen=\(NSScreen.main?.frame ?? .zero)")
-        run(steps: makeSteps(), index: 0)
+        note("preset=\(preset.rawValue) glassAvailable=\(GlassSurface.glassAvailable) reduceTransparency=\(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) screen=\(NSScreen.main?.frame ?? .zero)")
+        let steps = preset == .readme ? makeReadmeSteps() : makeAllSteps()
+        run(steps: steps, index: 0)
     }
 
-    // MARK: 状态
+    // MARK: 确定性状态与样例数据
 
-    private func setConnected(battery: Int? = 82) {
+    private func setConnected(battery: Int? = 86,
+                              remoteModel: RemoteModel = .rc003,
+                              activeSceneID: String = SceneCatalog.claudeCodeID) {
         model.connected = true
-        model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "小米蓝牙语音遥控器"))
+        let detected: DetectedRemote = {
+            switch remoteModel {
+            case .rc003:   return DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "小米蓝牙语音遥控器")
+            case .rc001:   return DetectedRemote(model: .rc001, vendorID: 0x2717, productID: 0x32B9, productName: "小米蓝牙遥控器 2")
+            case .g9n9n:   return DetectedRemote(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450, productName: "Chromecast Voice Remote")
+            case .gy3le:   return DetectedRemote(model: .gy3le, vendorID: 0x18D1, productID: 0x9999, productName: "Google TV Streamer Remote")
+            case .generic: return DetectedRemote(model: .generic, vendorID: 0x05AC, productID: 0x0001, productName: "Generic HID Remote")
+            }
+        }()
+        model.noteDetectedRemote(detected)
         model.batteryPercent = battery
         model.degraded = false
         model.remoteSuspended = false
@@ -90,11 +171,25 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         model.activeLayer = 0
         nav.remoteViewMode = .threeD
         nav.remoteAnnotationLayer = .base
-        permissions.setSnapshotMissing(nil)
+        nav.mappingLayerExpanded = false
+        nav.generalAdvancedExpanded = false
+        permissions.setSnapshotPermissions(
+            accessibility: .granted,
+            inputMonitoring: .granted,
+            bluetooth: .granted,
+            screenRecording: .denied
+        )
+        let desc = SceneCatalog.descriptor(for: activeSceneID)
+        model.noteActiveScene(ResolvedScene(
+            profileID: activeSceneID,
+            matchedSceneID: activeSceneID == "global" ? nil : activeSceneID,
+            displayName: desc?.displayName ?? profileDisplayName(activeSceneID),
+            bundleID: desc?.primaryBundleID ?? (activeSceneID == SceneCatalog.claudeCodeID ? "com.mitchellh.ghostty" : nil)
+        ))
+        model.mappingViewScope = .activeScene
         seedVoiceSnapshotState()
     }
 
-    /// 为语音页、首启第 2 步与体检页注入确定性探测与 BlackHole 状态，避免 CI 依赖宿主机环境。
     private func seedVoiceSnapshotState(
         toolID: VoiceToolID = .chatterfly,
         blackHole: BlackHoleStatus = .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
@@ -158,15 +253,60 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         model.selectVoiceTool(toolID, for: "global")
     }
 
+    private func sampleWindowEntries() -> [WindowSwitcher.PickerEntry] {
+        [
+            WindowSwitcher.PickerEntry(
+                window: WindowSwitcher.WindowInfo(pid: 1001, windowID: 1001, title: "claude — AgentController", isMinimized: false, onOtherSpace: false),
+                appName: "Claude Code",
+                bundleID: SceneCatalog.claudeCodeID
+            ),
+            WindowSwitcher.PickerEntry(
+                window: WindowSwitcher.WindowInfo(pid: 1002, windowID: 1002, title: "v1-ui-redesign — Antigravity", isMinimized: false, onOtherSpace: false),
+                appName: "Antigravity",
+                bundleID: SceneCatalog.antigravityID
+            ),
+            WindowSwitcher.PickerEntry(
+                window: WindowSwitcher.WindowInfo(pid: 1003, windowID: 1003, title: "Deep Focus — Lo-Fi Coding", isMinimized: false, onOtherSpace: true),
+                appName: "Spotify",
+                bundleID: SceneCatalog.spotifyID
+            ),
+            WindowSwitcher.PickerEntry(
+                window: WindowSwitcher.WindowInfo(pid: 1004, windowID: 1004, title: "AgentController CI · GitHub Actions", isMinimized: true, onOtherSpace: false),
+                appName: "Google Chrome",
+                bundleID: SceneCatalog.chromeID
+            ),
+        ]
+    }
+
+    private func sampleWheelEntries() -> [AppWheelView.Entry] {
+        let ids: [String] = [
+            SceneCatalog.claudeCodeID,
+            SceneCatalog.antigravityID,
+            SceneCatalog.codexCLIID,
+            SceneCatalog.claudeDesktopID,
+            SceneCatalog.spotifyID,
+            SceneCatalog.chromeID,
+            SceneCatalog.feishuID,
+            SceneCatalog.chatGPTAppID,
+        ]
+        return ids.map { pid in
+            let desc = SceneCatalog.descriptor(for: pid)
+            return AppWheelView.Entry(
+                name: desc?.displayName ?? profileDisplayName(pid),
+                bundleID: desc?.primaryBundleID ?? pid,
+                profileID: pid,
+                categoryBadge: desc?.badge
+            )
+        }
+    }
+
     private func setTheme(dark: Bool) {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         backdrop?.contentView?.needsDisplay = true
     }
 
-    private func openSettings(size requested: CGSize? = nil, sidebarHidden: Bool = false,
-                              page: SidebarItem) {
-        // 与正式启动一致：默认尺寸按屏幕可见区收窄（runner 屏幕仅 1024×768）
-        let size = requested ?? GUIAppDelegate.initialWindowSize()
+    private func openSettings(size requested: CGSize? = nil, sidebarHidden: Bool = false, page: SidebarItem) {
+        let size = requested ?? SettingsWindowLayout.defaultSize
         model.sidebarHidden = sidebarHidden
         nav.page = page
         if assembly == nil {
@@ -174,13 +314,16 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             assembly = a
         }
         guard let w = assembly?.window else { return }
-        if w.frame.size != w.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size {
+        let targetFrameSize = w.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
+        if w.frame.size != targetFrameSize {
             w.setContentSize(size)
         }
         w.center()
-        // 比 runner 屏幕宽的窗（原型标准 1120）贴左摆放，整窗用 screencapture -l 按窗口截
-        if let sf = NSScreen.main?.visibleFrame, w.frame.width > sf.width {
-            w.setFrameOrigin(NSPoint(x: sf.minX, y: w.frame.minY))
+        if let sf = NSScreen.main?.visibleFrame {
+            var origin = w.frame.origin
+            if w.frame.width > sf.width { origin.x = sf.minX }
+            if w.frame.height > sf.height { origin.y = sf.minY }
+            w.setFrameOrigin(origin)
         }
         w.makeKeyAndOrderFront(nil)
     }
@@ -190,6 +333,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         nav.showHealthCheck = false
         nav.showReauth = false
         nav.showFullscreen3D = false
+        nav.editingProfileModalID = nil
     }
 
     private var windowRect: CGRect? {
@@ -197,325 +341,279 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         return w.frame.insetBy(dx: -24, dy: -24)
     }
 
-    // MARK: 步骤
+    // MARK: 全量 V1 视觉回归步骤（--snapshot-preset all）
 
-    private func makeSteps() -> [Step] {
+    private func makeAllSteps() -> [Step] {
         var steps: [Step] = []
-        func win(_ name: String, delay: TimeInterval = 1.2, _ setup: @escaping () -> Void) {
+        func win(_ name: String, delay: TimeInterval = 1.4, _ setup: @escaping () -> Void) {
             steps.append(Step(name: name, delay: delay, setup: setup, capture: { [weak self] in self?.windowRect }))
         }
+
+        // 1. 宽窗 1160×744 映射页（浅/深）
         for dark in [false, true] {
-            let t = dark ? "dark" : "light"
-            for page in SidebarItem.allCases {
-                win("\(page.rawValue)-\(t)", delay: 1.4) { [self] in
-                    closeSheets(); setTheme(dark: dark); setConnected(); openSettings(page: page)
-                }
-            }
-        }
-        win("mapping-sidebar-hidden-light") { [self] in
-            setTheme(dark: false); openSettings(sidebarHidden: true, page: .mapping)
-        }
-        // 与原型截图同尺寸：01 / 22 为 1120×700 标准窗，30 / 48 为 780×580 窄窗；另截 1024 宽窗
-        for (w, h, tag) in [(1120, 700, "1120"), (1024, 700, "1024")] {
-            for dark in [false, true] where !dark || tag == "1120" {
-                win("mapping-\(tag)-\(dark ? "dark" : "light")", delay: 1.4) { [self] in
-                    setTheme(dark: dark); setConnected()
-                    openSettings(size: CGSize(width: w, height: h), page: .mapping)
-                }
-            }
-        }
-        win("mapping-narrow-light") { [self] in
-            setTheme(dark: false)
-            openSettings(size: CGSize(width: 780, height: 580), page: .mapping)
-        }
-        win("mapping-disconnected-light") { [self] in
-            openSettings(page: .mapping)
-            model.connected = false; model.batteryPercent = nil
-        }
-        win("mapping-permission-light") { [self] in
-            setConnected(); permissions.setSnapshotMissing("输入监控")
-        }
-        win("mapping-degraded-light") { [self] in
-            permissions.setSnapshotMissing(nil); model.degraded = true
-        }
-        win("mapping-battery-low-light") { [self] in
-            setConnected(battery: 12)
-        }
-        win("mapping-paused-light") { [self] in
-            setConnected(); model.remoteSuspended = true
-        }
-        for dark in [false, true] {
-            win("mapping-secure-input-\(dark ? "dark" : "light")", delay: 1.4) { [self] in
+            win("mapping-wide-1160-\(dark ? "dark" : "light")", delay: 1.8) { [self] in
                 closeSheets(); setTheme(dark: dark); setConnected()
-                model.secureInputActive = true
-                openSettings(page: .mapping)
+                model.selectedKey = .ok
+                openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
             }
         }
-        win("profiles-layer-light") { [self] in
-            setConnected(); model.activeLayer = 2; nav.page = .profile
-        }
-        win("sheet-health-light", delay: 1.8) { [self] in
-            setTheme(dark: false); setConnected(); permissions.setSnapshotMissing("输入监控"); nav.page = .general
-            model.blackHoleStatus = .updateAvailable(installedVersion: "0.6.1", bundledVersion: "0.7.1")
-            nav.showHealthCheck = true
-        }
-        win("sheet-reauth-light", delay: 1.8) { [self] in
-            closeSheets(); setTheme(dark: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.nav.showReauth = true }
-        }
-        for step in 0..<3 {
-            win("onb-\(step + 1)-light", delay: 1.8) { [self] in
-                closeSheets(); setTheme(dark: false); setConnected(); nav.page = .mapping
-                if step == 1 {
-                    model.blackHoleStatus = .notInstalled(bundledVersion: "0.7.1")
-                }
-                if step == 2 { model.connected = false; model.batteryPercent = nil }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    self.nav.onboardingStep = step
-                    self.nav.showOnboarding = true
-                }
-            }
-        }
-        win("general-sheet-closed-dark", delay: 1.4) { [self] in
-            closeSheets(); setTheme(dark: true); setConnected(); nav.page = .general
-        }
-        // 展开组：折叠 / 展开两态同尺寸，核对上方布局不动（检查器头部 y 一致）
-        for expanded in [false, true] {
-            win("mapping-layer-\(expanded ? "expanded" : "collapsed")-dark", delay: 1.4) { [self] in
-                closeSheets(); setTheme(dark: true); setConnected()
-                nav.mappingLayerExpanded = expanded
-                openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
-            }
-            win("general-advanced-\(expanded ? "expanded" : "collapsed")-dark", delay: 1.4) { [self] in
-                closeSheets(); setTheme(dark: true); setConnected()
-                nav.generalAdvancedExpanded = expanded
-                openSettings(page: .general)
-            }
-        }
-        // 滚动后的详情页：标题栏下不得透出正文（原型 .win 标题栏独立一行）
-        for page in SidebarItem.allCases {
-            win("\(page.rawValue)-scrolled-dark", delay: 1.6) { [self] in
-                closeSheets(); setTheme(dark: true); setConnected()
-                nav.mappingLayerExpanded = true; nav.generalAdvancedExpanded = true
-                openSettings(page: page)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.scrollDetail(by: 260) }
-            }
-        }
-        steps.append(Step(name: "reset-expanded", delay: 0.2, setup: { [self] in
-            nav.mappingLayerExpanded = false; nav.generalAdvancedExpanded = false
-        }, capture: { nil }))
-        // 菜单栏面板：玻璃 / 回退两种外观 × 状态
-        let panelStates: [(String, () -> Void)] = [
-            ("connected", { [self] in setConnected() }),
-            ("disconnected", { [self] in setConnected(); model.connected = false; model.batteryPercent = nil }),
-            ("paused", { [self] in setConnected(); model.remoteSuspended = true }),
-            ("degraded", { [self] in setConnected(); model.degraded = true }),
-            ("battery-low", { [self] in setConnected(battery: 12) }),
-            ("layer", { [self] in setConnected(); model.activeLayer = 2 }),
-            ("secure-input", { [self] in setConnected(); model.secureInputActive = true }),
-        ]
+        // 2. 窄窗 800×816 映射页（浅/深：左 172px 底座 + 右 2 列全键矩阵零滚动 + 下方满宽检查器）
         for dark in [false, true] {
-            for (state, apply) in panelStates where !dark || state == "connected" || state == "layer" {
-                for glass in [true, false] {
-                    let name = "menubar-\(state)-\(glass ? "glass" : "fallback")-\(dark ? "dark" : "light")"
-                    var panel: NSWindow?
-                    steps.append(Step(name: name, delay: 1.0, setup: { [self] in
-                        closeSheets()
-                        assembly?.window.orderOut(nil)
-                        setTheme(dark: dark)
-                        apply()
-                        panel = statusController?.snapshotPanel(anchor: menubarAnchor(), glass: glass)
-                    }, capture: {
-                        guard let f = panel?.frame, let screen = NSScreen.main?.frame else { return nil }
-                        return CGRect(x: f.minX - 60, y: f.minY - 40, width: f.width + 120,
-                                      height: screen.maxY - (f.minY - 40))
-                    }, teardown: {
-                        panel?.orderOut(nil); panel = nil
-                    }))
-                }
-            }
-        }
-        // 浮层（引擎未启动：窗口列表 / 轮盘可能为空，仅核对外框与玻璃）
-        for (kind, title) in [("window_picker", "ov-window"), ("system_menu", "ov-system"),
-                              ("tutorial", "ov-tutorial"), ("app_wheel", "ov-wheel")] {
-            for dark in [false, true] {
-                steps.append(Step(name: "\(title)-\(dark ? "dark" : "light")", delay: 1.4, setup: { [self] in
-                    setTheme(dark: dark); setConnected()
-                    assembly?.window.orderOut(nil)
-                    overlayCenter?.open(kind)
-                }, capture: {
-                    NSScreen.main?.frame
-                }, teardown: { [self] in
-                    overlayCenter?.close()
-                }))
-            }
-        }
-        // 功能层屏底提示条（全文不省略、按内容加宽）+ 层 2 角落 HUD
-        for layer in [1, 2, 3] {
-            for dark in [false, true] where dark || layer == 2 {
-                steps.append(Step(name: "hint-layer\(layer)-\(dark ? "dark" : "light")", delay: 1.2, setup: { [self] in
-                    closeSheets(); setTheme(dark: dark); setConnected()
-                    assembly?.window.orderOut(nil)
-                    model.activeLayer = layer
-                    overlayCenter?.noteLayer(layer)
-                }, capture: {
-                    NSScreen.main?.frame
-                }, teardown: { [self] in
-                    model.activeLayer = 0
-                    overlayCenter?.noteLayer(0)
-                }))
-            }
-        }
-        // Secure Input 桌面非抢焦双提示（活跃屏右下角点穿胶囊 + 屏底提示条，浅/深双色）
-        for dark in [false, true] {
-            steps.append(Step(name: "secure-input-tips-\(dark ? "dark" : "light")", delay: 1.4, setup: { [self] in
+            win("mapping-narrow-800-\(dark ? "dark" : "light")", delay: 1.8) { [self] in
                 closeSheets(); setTheme(dark: dark); setConnected()
-                assembly?.window.orderOut(nil)
-                model.secureInputActive = true
-                badgeController?.refresh()
-                overlayCenter?.noteSecureInput(true)
-            }, capture: {
-                NSScreen.main?.frame
-            }, teardown: { [self] in
-                model.secureInputActive = false
-                badgeController?.refresh()
-                overlayCenter?.noteSecureInput(false)
-            }))
+                model.selectedKey = .up
+                openSettings(size: SettingsWindowLayout.narrowSize, page: .mapping)
+            }
         }
-        // 多遥控器真实 3D / 静态 2D / G9N9N 侧键 / 全屏 3D 交互预览快照（子项目 #2 验收图集，直接消费唯一清单）
-        let snaps = Self.multiRemoteSnapshotNames
-        win(snaps[0], delay: 2.0) { [self] in
-            closeSheets(); setTheme(dark: false); setConnected()
-            model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "MI RC"))
+        // 3. 多遥控器真实 3D / 静态 2D / G9N9N 侧键 / 全屏 3D 交互预览（兼容 multiRemoteSnapshotNames）
+        let multiSnaps = Self.multiRemoteSnapshotNames
+        win(multiSnaps[0], delay: 2.0) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected(remoteModel: .rc003)
             nav.remoteAnnotationLayer = .base
             nav.remoteViewMode = .threeD
             model.selectedKey = .up
-            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
         }
-        win(snaps[1], delay: 1.6) { [self] in
-            closeSheets(); setTheme(dark: false); setConnected()
-            model.noteDetectedRemote(DetectedRemote(model: .gy3le, vendorID: 0x18D1, productID: 0x9999, productName: "Google TV Streamer Remote"))
+        win(multiSnaps[1], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected(remoteModel: .gy3le)
             nav.remoteAnnotationLayer = .base
             nav.remoteViewMode = .flat2D
             model.selectedKey = .star
-            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
         }
-        win(snaps[2], delay: 2.0) { [self] in
-            closeSheets(); setTheme(dark: true); setConnected()
-            model.noteDetectedRemote(DetectedRemote(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450, productName: "Chromecast Remote"))
+        win(multiSnaps[2], delay: 2.0) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected(remoteModel: .g9n9n)
             nav.remoteAnnotationLayer = .base
             nav.remoteViewMode = .sideKeys
             model.selectedKey = .volUp
-            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
         }
-        win(snaps[3], delay: 2.2) { [self] in
-            closeSheets(); setTheme(dark: true); setConnected()
-            model.noteDetectedRemote(DetectedRemote(model: .rc003, vendorID: 0x2717, productID: 0x32B8, productName: "MI RC"))
+        win(multiSnaps[3], delay: 2.2) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected(remoteModel: .rc003)
             nav.remoteAnnotationLayer = .base
             nav.remoteViewMode = .threeD
             model.selectedKey = .ok
-            openSettings(size: CGSize(width: 1120, height: 700), page: .mapping)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
             nav.showFullscreen3D = true
         }
-        // 语音工作台确定性快照（已探测 Chatterfly + BlackHole 缺失态，直接消费唯一清单）
+        // 4. 语音工作台（兼容 voiceSnapshotNames）
         let voiceSnaps = Self.voiceSnapshotNames
         win(voiceSnaps[0], delay: 1.6) { [self] in
             closeSheets(); setTheme(dark: false); setConnected()
-            seedVoiceSnapshotState(
-                toolID: .chatterfly,
-                blackHole: .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
-                upstream: .upToDate(bundledVersion: "0.7.1"),
-                voiceMode: .remoteMic,
-                gainDb: 6.0
-            )
-            openSettings(size: CGSize(width: 1120, height: 700), page: .voice)
+            seedVoiceSnapshotState(toolID: .chatterfly,
+                                   blackHole: .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
+                                   upstream: .upToDate(bundledVersion: "0.7.1"),
+                                   voiceMode: .remoteMic, gainDb: 6.0)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .voice)
         }
         win(voiceSnaps[1], delay: 1.6) { [self] in
             closeSheets(); setTheme(dark: true); setConnected()
-            seedVoiceSnapshotState(
-                toolID: .bageshuo,
-                blackHole: .notInstalled(bundledVersion: "0.7.1"),
-                upstream: .upstreamNewer(
-                    latestVersion: "0.8.0",
-                    bundledVersion: "0.7.1",
-                    releaseURL: URL(string: "https://github.com/ExistentialAudio/BlackHole/releases/tag/v0.8.0")!
-                ),
-                voiceMode: .remoteMic,
-                gainDb: 3.0
-            )
-            openSettings(size: CGSize(width: 1120, height: 700), page: .voice)
+            seedVoiceSnapshotState(toolID: .bageshuo,
+                                   blackHole: .notInstalled(bundledVersion: "0.7.1"),
+                                   upstream: .upstreamNewer(latestVersion: "0.8.0", bundledVersion: "0.7.1",
+                                                            releaseURL: URL(string: "https://github.com/ExistentialAudio/BlackHole/releases/tag/v0.8.0")!),
+                                   voiceMode: .remoteMic, gainDb: 3.0)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .voice)
         }
         win(voiceSnaps[2], delay: 1.6) { [self] in
             closeSheets(); setTheme(dark: false); setConnected()
-            seedVoiceSnapshotState(
-                toolID: .chatterfly,
-                blackHole: .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
-                upstream: .upToDate(bundledVersion: "0.7.1"),
-                voiceMode: .remoteMic,
-                gainDb: 6.0
-            )
-            openSettings(size: CGSize(width: 780, height: 580), page: .voice)
+            openSettings(size: SettingsWindowLayout.narrowSize, page: .voice)
         }
-        // 主流 AI Agent + 音乐播放器官方品牌场景确定性快照（子项目 #4 验收图集）
+        // 5. 场景配置页 + 非生效场景独立编辑弹窗（970×642）
         let sceneSnaps = Self.sceneSnapshotNames
         win(sceneSnaps[0], delay: 1.6) { [self] in
-            closeSheets(); setTheme(dark: false); setConnected()
-            model.noteActiveScene(ResolvedScene(
-                profileID: SceneCatalog.claudeCodeID,
-                matchedSceneID: SceneCatalog.claudeCodeID,
-                displayName: "Claude Code",
-                bundleID: "com.mitchellh.ghostty"
-            ))
+            closeSheets(); setTheme(dark: false); setConnected(activeSceneID: SceneCatalog.claudeCodeID)
             nav.profileFilter = .all
-            openSettings(size: CGSize(width: 1120, height: 700), page: .profile)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .profile)
         }
         win(sceneSnaps[1], delay: 1.6) { [self] in
-            closeSheets(); setTheme(dark: false); setConnected()
-            model.noteActiveScene(ResolvedScene(
-                profileID: SceneCatalog.claudeCodeID,
-                matchedSceneID: SceneCatalog.claudeCodeID,
-                displayName: "Claude Code",
-                bundleID: "com.mitchellh.ghostty"
-            ))
+            closeSheets(); setTheme(dark: false); setConnected(activeSceneID: SceneCatalog.claudeCodeID)
             nav.profileFilter = .agent
-            openSettings(size: CGSize(width: 1120, height: 700), page: .profile)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .profile)
         }
         win(sceneSnaps[2], delay: 1.6) { [self] in
-            closeSheets(); setTheme(dark: true); setConnected()
-            model.noteActiveScene(ResolvedScene(
-                profileID: SceneCatalog.spotifyID,
-                matchedSceneID: SceneCatalog.spotifyID,
-                displayName: "Spotify",
-                bundleID: SceneCatalog.spotifyID
-            ))
+            closeSheets(); setTheme(dark: true); setConnected(activeSceneID: SceneCatalog.spotifyID)
             nav.profileFilter = .music
-            openSettings(size: CGSize(width: 1120, height: 700), page: .profile)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .profile)
         }
+        for dark in [false, true] {
+            win("sheet-profile-modal-\(dark ? "dark" : "light")", delay: 2.0) { [self] in
+                closeSheets(); setTheme(dark: dark); setConnected(activeSceneID: SceneCatalog.claudeCodeID)
+                nav.profileFilter = .all
+                openSettings(size: SettingsWindowLayout.defaultSize, page: .profile)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    self.nav.editingProfileModalID = SceneCatalog.spotifyID
+                }
+            }
+        }
+        // 6. 通用页（硬件护照 + 外观常驻 + 4 项实时权限授权卡 + 安全引擎）
+        for dark in [false, true] {
+            win("general-v1-\(dark ? "dark" : "light")", delay: 1.6) { [self] in
+                closeSheets(); setTheme(dark: dark); setConnected()
+                openSettings(size: SettingsWindowLayout.defaultSize, page: .general)
+            }
+        }
+        // 7. 异常态与引导/体检回归
+        win("mapping-secure-input-dark", delay: 1.4) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected()
+            model.secureInputActive = true
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
+        }
+        win("sheet-health-light", delay: 1.8) { [self] in
+            closeSheets(); setTheme(dark: false); setConnected()
+            permissions.setSnapshotMissing("输入监控")
+            model.blackHoleStatus = .updateAvailable(installedVersion: "0.6.1", bundledVersion: "0.7.1")
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .general)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.nav.showHealthCheck = true }
+        }
+        // 8. 恒暗黑曜石菜单栏面板（玻璃态 / 不透明降级态）
+        for glass in [true, false] {
+            let name = "menubar-connected-\(glass ? "glass" : "fallback")-dark"
+            var panel: NSWindow?
+            steps.append(Step(name: name, delay: 1.2, setup: { [self] in
+                closeSheets()
+                assembly?.window.orderOut(nil)
+                setTheme(dark: true)
+                setConnected(activeSceneID: SceneCatalog.claudeCodeID)
+                panel = statusController?.snapshotPanel(anchor: menubarAnchor(), glass: glass)
+            }, capture: {
+                guard let f = panel?.frame, let screen = NSScreen.main?.frame else { return nil }
+                return CGRect(x: f.minX - 48, y: f.minY - 36, width: f.width + 96,
+                              height: screen.maxY - (f.minY - 36))
+            }, teardown: {
+                panel?.orderOut(nil); panel = nil
+            }))
+        }
+        // 9. 四套非空 V1 系统浮层（窗口选择器 / 控制模式顶部灵动岛三件套 / 系统菜单 62% 向上红底确认 / 8 节点液态玻璃轮盘）
+        steps.append(Step(name: "ov-window-dark", delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotWindowPicker(entries: sampleWindowEntries(),
+                                                    selectedIndex: 1,
+                                                    currentAppOnly: false,
+                                                    frontAppName: "Claude Code",
+                                                    showScreenRecordingReminder: true)
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in overlayCenter?.close() }))
+
+        steps.append(Step(name: "ov-appmode-hud-dark", delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotControlModeHUD(profileID: SceneCatalog.claudeCodeID, sceneName: "Claude Code")
+            badgeController?.refresh()
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in
+            model.activeLayer = 0
+            overlayCenter?.noteLayer(0)
+            badgeController?.refresh()
+        }))
+
+        steps.append(Step(name: "ov-system-danger-hold-dark", delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotSystemMenuHold(selectedIndex: 10, holdProgress: 0.62)
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in overlayCenter?.close() }))
+
+        steps.append(Step(name: "ov-wheel-dark", delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotAppWheel(entries: sampleWheelEntries(), selectedIndex: 1, idleFraction: 0.76)
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in overlayCenter?.close() }))
+
         return steps
     }
 
-    /// 把设置窗详情区最大的滚动视图向下滚 dy 点（SwiftUI ScrollView 底层为 NSScrollView）。
-    private func scrollDetail(by dy: CGFloat) {
-        guard let root = assembly?.window.contentView else { return }
-        var found: [NSScrollView] = []
-        func walk(_ v: NSView) {
-            if let sv = v as? NSScrollView { found.append(sv) }
-            v.subviews.forEach(walk)
+    // MARK: README 暗色黑曜石展台精选实图步骤（--snapshot-preset readme）
+
+    private func makeReadmeSteps() -> [Step] {
+        var steps: [Step] = []
+        func win(_ name: String, delay: TimeInterval = 1.6, _ setup: @escaping () -> Void) {
+            steps.append(Step(name: name, delay: delay, setup: setup, capture: { [weak self] in self?.windowRect }))
         }
-        walk(root)
-        guard let sv = found.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
-              let doc = sv.documentView else {
-            note("scrollDetail: 未找到滚动视图"); return
+        let r = Self.readmeSnapshotNames
+        // 0. 宽窗 3D 映射页（1160×744）
+        win(r[0], delay: 2.0) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected(remoteModel: .rc003, activeSceneID: SceneCatalog.claudeCodeID)
+            nav.remoteViewMode = .threeD; nav.remoteAnnotationLayer = .base; model.selectedKey = .ok
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
         }
-        let clip = sv.contentView
-        let maxY = max(0, doc.frame.height - clip.bounds.height)
-        let y = doc.isFlipped ? min(clip.bounds.origin.y + dy, maxY) : max(clip.bounds.origin.y - dy, 0)
-        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
-        sv.reflectScrolledClipView(clip)
-        note("scrollDetail: \(Int(dy)) → y=\(Int(y)) doc=\(Int(doc.frame.height)) clip=\(Int(clip.bounds.height))")
+        // 1. 窄窗 2 列全键矩阵映射页（800×816）
+        win(r[1], delay: 1.8) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected(remoteModel: .rc003, activeSceneID: SceneCatalog.claudeCodeID)
+            nav.remoteViewMode = .threeD; nav.remoteAnnotationLayer = .base; model.selectedKey = .up
+            openSettings(size: SettingsWindowLayout.narrowSize, page: .mapping)
+        }
+        // 2. 全屏 3D 交互预览
+        win(r[2], delay: 2.2) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected(remoteModel: .rc003, activeSceneID: SceneCatalog.claudeCodeID)
+            nav.remoteViewMode = .threeD; nav.remoteAnnotationLayer = .base; model.selectedKey = .ok
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
+            nav.showFullscreen3D = true
+        }
+        // 3. 场景配置与非生效场景独立弹窗编辑
+        win(r[3], delay: 2.0) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected(activeSceneID: SceneCatalog.claudeCodeID)
+            nav.profileFilter = .all
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .profile)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                self.nav.editingProfileModalID = SceneCatalog.spotifyID
+            }
+        }
+        // 4. 语音工作台（内置 BlackHole 2ch + 4 品牌输入法自动探测）
+        win(r[4], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected()
+            seedVoiceSnapshotState(toolID: .chatterfly,
+                                   blackHole: .ready(installedVersion: "0.7.1", bundledVersion: "0.7.1"),
+                                   upstream: .upToDate(bundledVersion: "0.7.1"),
+                                   voiceMode: .remoteMic, gainDb: 6.0)
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .voice)
+        }
+        // 5. 通用页（硬件护照 + 4 项实时权限授权卡 + Dock 防孤儿策略）
+        win(r[5], delay: 1.6) { [self] in
+            closeSheets(); setTheme(dark: true); setConnected()
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .general)
+        }
+        // 6. 恒暗黑曜石液态玻璃菜单栏面板
+        do {
+            var panel: NSWindow?
+            steps.append(Step(name: r[6], delay: 1.2, setup: { [self] in
+                closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true)
+                setConnected(activeSceneID: SceneCatalog.claudeCodeID)
+                panel = statusController?.snapshotPanel(anchor: menubarAnchor(), glass: true)
+            }, capture: {
+                guard let f = panel?.frame, let screen = NSScreen.main?.frame else { return nil }
+                return CGRect(x: f.minX - 48, y: f.minY - 36, width: f.width + 96,
+                              height: screen.maxY - (f.minY - 36))
+            }, teardown: {
+                panel?.orderOut(nil); panel = nil
+            }))
+        }
+        // 7. 窗口选择器浮层
+        steps.append(Step(name: r[7], delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotWindowPicker(entries: sampleWindowEntries(),
+                                                    selectedIndex: 1,
+                                                    currentAppOnly: false,
+                                                    frontAppName: "Claude Code",
+                                                    showScreenRecordingReminder: true)
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in overlayCenter?.close() }))
+        // 8. App 控制模式顶部灵动岛三件套
+        steps.append(Step(name: r[8], delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotControlModeHUD(profileID: SceneCatalog.claudeCodeID, sceneName: "Claude Code")
+            badgeController?.refresh()
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in
+            model.activeLayer = 0; overlayCenter?.noteLayer(0); badgeController?.refresh()
+        }))
+        // 9. 系统功能菜单（高危 62% 向上红底确认进行态）
+        steps.append(Step(name: r[9], delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotSystemMenuHold(selectedIndex: 10, holdProgress: 0.62)
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in overlayCenter?.close() }))
+        // 10. 8 节点悬浮液态玻璃 App 轮盘
+        steps.append(Step(name: r[10], delay: 1.4, setup: { [self] in
+            closeSheets(); assembly?.window.orderOut(nil); setTheme(dark: true); setConnected()
+            overlayCenter?.seedSnapshotAppWheel(entries: sampleWheelEntries(), selectedIndex: 1, idleFraction: 0.76)
+        }, capture: { NSScreen.main?.frame }, teardown: { [self] in overlayCenter?.close() }))
+
+        return steps
     }
 
-    /// 状态栏图标位置（有真实图标用真实位置，否则取屏幕右上角假定位置）。
+    /// 状态栏图标位置（取屏幕右上角假定位置）。
     private func menubarAnchor() -> CGRect {
         let screen = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let barHeight = screen.maxY - (NSScreen.main?.visibleFrame.maxY ?? screen.maxY - 24)
@@ -534,23 +632,26 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
                 self.note("\(step.name): 无可截图区域")
             }
             step.teardown?()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 self.run(steps: steps, index: index + 1)
             }
         }
     }
 
-    // MARK: 截图
+    // MARK: 截图（超屏宽/高自动切换 screencapture -l 整窗截防裁切；有附加 sheet 时优先区域或 sheet 截）
 
     private func capture(rect: CGRect, name: String) {
         guard let screen = NSScreen.screens.first?.frame else { return }
-        // 设置窗超出屏幕（runner 屏 1024×768 放不下 1120 标准窗）时按窗口 ID 截整窗
-        if let win = assembly?.window, win.isVisible, !screen.contains(win.frame),
-           rect == windowRect, captureWindow(win, name: name) {
-            return
+        if let win = assembly?.window, win.isVisible, rect == windowRect {
+            let sheet = win.attachedSheet
+            let winExceedsScreen = win.frame.width > screen.width || win.frame.height > screen.height || !screen.contains(win.frame)
+            if let sheet, sheet.isVisible, !screen.contains(sheet.frame) {
+                if captureWindow(sheet, name: name) { return }
+            } else if sheet == nil && winExceedsScreen {
+                if captureWindow(win, name: name) { return }
+            }
         }
         let r = rect.intersection(screen)
-        // screencapture -R 用左上原点的全局坐标
         let x = Int(r.minX), y = Int(screen.maxY - r.maxY), w = Int(r.width), h = Int(r.height)
         let path = outDir.appendingPathComponent("\(name).png").path
         let p = Process()
@@ -612,7 +713,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         exit(0)
     }
 
-    // MARK: 桌面背景（原型 .desk 渐变：橙 / 紫 / 青 径向渐变叠在粉底上）
+    // MARK: 桌面展台背景（all 用原型彩色渐变衬托玻璃，readme 用方案 B 黑曜石暗色展台）
 
     private func showBackdrop() {
         guard let screen = NSScreen.main else { return }
@@ -620,9 +721,34 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         w.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
         w.isReleasedWhenClosed = false
         w.collectionBehavior = [.stationary, .canJoinAllSpaces]
-        w.contentView = NSHostingView(rootView: SnapshotDesk())
+        if preset == .readme {
+            w.contentView = NSHostingView(rootView: ObsidianSnapshotDesk())
+        } else {
+            w.contentView = NSHostingView(rootView: SnapshotDesk())
+        }
         w.orderFront(nil)
         backdrop = w
+    }
+}
+
+/// 方案 B 黑曜石暗色展台（与 assets/readme/source/style-brief.md `#0B0D12` 暗夜棚拍视觉一致）。
+private struct ObsidianSnapshotDesk: View {
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color(hex: 0x0B0D12)
+                RadialGradient(colors: [Color(hex: 0x1D4ED8).opacity(0.28), .clear],
+                               center: UnitPoint(x: 0.18, y: 0.15), startRadius: 0,
+                               endRadius: max(geo.size.width, geo.size.height) * 0.52)
+                RadialGradient(colors: [Color(hex: 0x7C3AED).opacity(0.20), .clear],
+                               center: UnitPoint(x: 0.85, y: 0.25), startRadius: 0,
+                               endRadius: max(geo.size.width, geo.size.height) * 0.48)
+                RadialGradient(colors: [Color(hex: 0xB45309).opacity(0.14), .clear],
+                               center: UnitPoint(x: 0.55, y: 0.92), startRadius: 0,
+                               endRadius: max(geo.size.width, geo.size.height) * 0.42)
+            }
+        }
+        .ignoresSafeArea()
     }
 }
 
@@ -633,7 +759,7 @@ private struct SnapshotDesk: View {
         let dark = colorScheme == .dark
         GeometryReader { geo in
             ZStack {
-                Color(hex: dark ? 0x2A1430 : 0xF4B8D0)
+                Color(hex: dark ? 0x1E1428 : 0xF4B8D0)
                 RadialGradient(colors: [Color(hex: dark ? 0x8A2F1A : 0xFF8A5C), .clear],
                                center: UnitPoint(x: 0.15, y: 0.1), startRadius: 0,
                                endRadius: max(geo.size.width, geo.size.height) * 0.55)

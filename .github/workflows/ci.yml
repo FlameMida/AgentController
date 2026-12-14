@@ -221,8 +221,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: 构建用于界面快照
         run: ./build.sh
-      - name: 严格界面快照（--snapshot）
-        timeout-minutes: 6
+      - name: 严格界面快照与清单门禁（--snapshot all + readme）
+        timeout-minutes: 8
         shell: bash
         run: |
           set -euo pipefail
@@ -233,14 +233,75 @@ jobs:
             "/Library/Application Support/Veertu/Anka/addons/change_res" 1600x1000x32@30 || true
           fi
           sleep 2
-          .build/AgentController --snapshot snapshots 2>&1 | tail -80
-          COUNT=$(find snapshots -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')
-          echo "Generated snapshots: $COUNT"
-          [ "$COUNT" -gt 0 ]
-      - name: 上传界面快照
+
+          # 负例门禁：未知 --snapshot-preset 必须以退出码 2 拒绝
+          set +e
+          .build/AgentController --snapshot snapshots-invalid --snapshot-preset invalid >/dev/null 2>invalid-preset.err
+          BAD_CODE=$?
+          set -e
+          if [ "$BAD_CODE" != "2" ]; then
+            echo "::error::未知 --snapshot-preset 应返回退出码 2，实得 ${BAD_CODE}"
+            exit 1
+          fi
+          cat invalid-preset.err
+
+          .build/AgentController --snapshot snapshots --snapshot-preset all 2>&1 | tail -80
+          .build/AgentController --snapshot snapshots-readme --snapshot-preset readme 2>&1 | tail -80
+
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def verify(dir_path: str, expected: list[str]):
+              d = pathlib.Path(dir_path)
+              log = (d / "snapshot.log").read_text(encoding="utf-8", errors="replace") if (d / "snapshot.log").exists() else ""
+              if "截图失败" in log:
+                  print(f"::error::{dir_path}/snapshot.log 含「截图失败」记录")
+                  sys.exit(1)
+              missing = []
+              too_small = []
+              for name in expected:
+                  p = d / f"{name}.png"
+                  if not p.exists():
+                      missing.append(name)
+                  elif p.stat().st_size <= 2000:
+                      too_small.append((name, p.stat().st_size))
+              if missing or too_small:
+                  print(f"::error::{dir_path} 快照缺失={missing} 过小={too_small}")
+                  sys.exit(1)
+              print(f"OK {dir_path}: {len(expected)} expected PNGs verified (zero failures)")
+
+          verify("snapshots", [
+              "mapping-wide-1160-light", "mapping-wide-1160-dark",
+              "mapping-narrow-800-light", "mapping-narrow-800-dark",
+              "remote-3d-rc003-dpad-light", "remote-2d-gy3le-light",
+              "remote-3d-g9n9n-side-dark", "remote-fs3d-rc003-dark",
+              "voice-probed-light", "voice-bh-missing-dark", "voice-narrow-light",
+              "profiles-all-light", "profiles-agent-light", "profiles-music-dark",
+              "sheet-profile-modal-light", "sheet-profile-modal-dark",
+              "general-v1-light", "general-v1-dark",
+              "menubar-connected-glass-dark", "menubar-connected-fallback-dark",
+              "ov-window-dark", "ov-appmode-hud-dark",
+              "ov-system-danger-hold-dark", "ov-wheel-dark",
+          ])
+          verify("snapshots-readme", [
+              "mapping-wide-dark", "mapping-narrow-dark", "fullscreen-3d-dark",
+              "profiles-modal-dark", "voice-studio-dark", "general-permissions-dark",
+              "menubar-obsidian-dark", "overlay-window-picker-dark",
+              "overlay-control-island-dark", "overlay-system-menu-hold-dark",
+              "overlay-app-wheel-dark",
+          ])
+          PY
+      - name: 上传界面快照（all）
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ui-snapshots
           path: snapshots/
+          if-no-files-found: error
+      - name: 上传 README 暗色实拍截图（readme）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: readme-screenshots
+          path: snapshots-readme/
           if-no-files-found: error

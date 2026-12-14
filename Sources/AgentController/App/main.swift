@@ -21,6 +21,7 @@ var cliServiceMode = false
 var uiPreview = false
 /// 隐藏的开发 / CI 视觉核对模式（不列入 --help）：渲染各窗口状态并截图到目录后退出。
 var snapshotDir: String?
+var snapshotPreset: SnapshotPreset = .all
 
 var args = startupArgs
 while let argument = args.first {
@@ -101,6 +102,19 @@ while let argument = args.first {
         }
         snapshotDir = args.removeFirst()
         uiPreview = true
+    case "--snapshot-preset":
+        guard !args.isEmpty else {
+            FileHandle.standardError.write("--snapshot-preset 需要参数：all 或 readme\n".data(using: .utf8)!)
+            exit(2)
+        }
+        let rawPreset = args.removeFirst()
+        switch SnapshotPreset.parse(["--snapshot-preset", rawPreset]) {
+        case .success(let preset):
+            snapshotPreset = preset
+        case .failure(let err):
+            FileHandle.standardError.write("\(err.message)\n".data(using: .utf8)!)
+            exit(2)
+        }
     case "--config":
         if !args.isEmpty { opts.configPath = args.removeFirst() }
     // 语音触发三件套：既立即生效（--run-action 在参数解析期执行），也记录进 opts，
@@ -251,7 +265,7 @@ if cliServiceMode && !uiPreview {
 } else {
     let app = NSApplication.shared
     let delegate: NSApplicationDelegate = MainActor.assumeIsolated {
-        if let snapshotDir { return SnapshotRunner(outDir: snapshotDir) }
+        if let snapshotDir { return SnapshotRunner(outDir: snapshotDir, preset: snapshotPreset) }
         return GUIAppDelegate(uiPreview: uiPreview)
     }
     app.delegate = delegate

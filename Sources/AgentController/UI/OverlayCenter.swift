@@ -290,6 +290,9 @@ final class OverlayCenter {
     private var confirmTimer: Timer?
     private var confirmingIndex: Int?
     private var dangerHoldState: DangerHoldState = .idle
+    /// 仅限 SnapshotRunner 确定性截屏注入的覆盖数据源，close() 时自动清空。
+    private var snapshotWheelEntries: [AppWheelView.Entry]?
+    private var snapshotFrontAppName: String?
 
     /// 供自测核验：当前是否正处于高危 3.0s 确认中 / 10s 空闲计时是否运行。
     var isConfirmingDanger: Bool { confirmingIndex != nil }
@@ -399,6 +402,9 @@ final class OverlayCenter {
         cancelConfirm(refresh: false)
         previewCapturer.resetSession()
         uiState.pickerThumbnails.removeAll()
+        snapshotWheelEntries = nil
+        snapshotFrontAppName = nil
+        uiState.wheelFixedIdleFraction = nil
         // 消失过渡：SwiftUI 侧 kind→nil 驱动缩放淡出，动画结束后仅 orderOut（面板常驻不销毁）
         withAnimation(Motion.overlay) { uiState.kind = nil }
         let closing = panel
@@ -715,10 +721,10 @@ final class OverlayCenter {
             uiState.pickerEntries = pickerEntries
             uiState.pickerIndex = pickerIndex
             uiState.pickerCurrentAppOnly = pickerCurrentAppOnly
-            uiState.frontAppName = frontApp?.localizedName
+            uiState.frontAppName = snapshotFrontAppName ?? frontApp?.localizedName
             uiState.menuIndex = menuIndex
             uiState.dangerHold = dangerHoldState
-            uiState.wheelEntries = wheelApps.map {
+            uiState.wheelEntries = snapshotWheelEntries ?? wheelApps.map {
                 let bid = $0.bundleIdentifier
                 let desc = bid.flatMap { SceneCatalog.descriptor(for: $0) }
                 return AppWheelView.Entry(
@@ -1005,6 +1011,68 @@ final class OverlayCenter {
     }
 
     private func log(_ msg: String) { NSLog("[OverlayCenter] %@", msg) }
+
+    // MARK: 快照确定性 Fixture 注入（仅限 --snapshot 模式调用）
+
+    func seedSnapshotWindowPicker(entries: [WindowSwitcher.PickerEntry],
+                                  selectedIndex: Int = 1,
+                                  currentAppOnly: Bool = false,
+                                  frontAppName: String? = "Claude Code",
+                                  showScreenRecordingReminder: Bool = true) {
+        close()
+        active = .windowPicker
+        pickerEntries = entries
+        pickerIndex = entries.isEmpty ? 0 : min(max(0, selectedIndex), entries.count - 1)
+        pickerCurrentAppOnly = currentAppOnly
+        snapshotFrontAppName = frontAppName
+        uiState.pickerThumbnails = [:]
+        uiState.showScreenRecordingReminder = showScreenRecordingReminder
+        showPanel()
+        showHintBar(HintBarCatalog.hints(for: .windowPicker, model: model?.displayRemoteModel ?? .rc003))
+    }
+
+    func seedSnapshotSystemMenuHold(selectedIndex: Int = 10, holdProgress: Double = 0.62) {
+        close()
+        active = .systemMenu
+        let idx = SystemMenuCatalog.items.indices.contains(selectedIndex) ? selectedIndex : 10
+        menuIndex = idx
+        dangerHoldState = DangerHoldState(
+            activeIndex: idx,
+            startedAt: Date(),
+            duration: SystemMenuCatalog.confirmHoldSeconds,
+            fixedProgress: holdProgress
+        )
+        showPanel()
+        showHintBar(HintBarCatalog.hints(for: .systemMenu, model: model?.displayRemoteModel ?? .rc003))
+    }
+
+    func seedSnapshotAppWheel(entries: [AppWheelView.Entry],
+                              selectedIndex: Int = 1,
+                              idleFraction: Double = 0.76) {
+        close()
+        active = .appWheel
+        snapshotWheelEntries = entries
+        let idx = entries.isEmpty ? 0 : min(max(0, selectedIndex), entries.count - 1)
+        wheelIndex = idx
+        wheelCumulativeAngle = entries.count > 1 ? (360.0 / Double(entries.count)) * Double(idx) : 0
+        wheelDirection = 1
+        uiState.wheelFixedIdleFraction = idleFraction
+        showPanel()
+        showHintBar(HintBarCatalog.hints(for: .appWheel, model: model?.displayRemoteModel ?? .rc003))
+    }
+
+    func seedSnapshotControlModeHUD(profileID: String, sceneName: String) {
+        guard let model else { return }
+        close()
+        model.noteActiveScene(ResolvedScene(
+            profileID: profileID,
+            matchedSceneID: profileID == "global" ? nil : profileID,
+            displayName: sceneName,
+            bundleID: SceneCatalog.descriptor(for: profileID)?.primaryBundleID
+        ))
+        model.activeLayer = 2
+        noteLayer(2)
+    }
 }
 
 // MARK: - 按键提示条（gamepad-ux B1：PS5 glyph bar 范式）
