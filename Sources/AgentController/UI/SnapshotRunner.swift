@@ -749,7 +749,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
     }
 }
 
-/// 方案 B 黑曜石暗色展台（与 assets/readme/source/style-brief.md `#0B0D12` 暗夜棚拍视觉一致）。
+/// 暗色黑曜石展台（#0B0D12 暗夜棚拍背景，衬托 README 界面实拍截图与液态玻璃窗体）。
 private struct ObsidianSnapshotDesk: View {
     var body: some View {
         GeometryReader { geo in

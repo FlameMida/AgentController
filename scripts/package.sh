@@ -61,6 +61,9 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 cp .build/AgentController "$APP/Contents/MacOS/AgentController"
 chmod +x "$APP/Contents/MacOS/AgentController"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Resources/AppIcon-master.png "$APP/Contents/Resources/AppIcon-master.png"
+cp Resources/MenuBarTemplate.png "$APP/Contents/Resources/MenuBarTemplate.png"
+cp Resources/MenuBarTemplate@2x.png "$APP/Contents/Resources/MenuBarTemplate@2x.png"
 
 if [ -f "Resources/default-config.json" ]; then
     cp Resources/default-config.json "$APP/Contents/Resources/"

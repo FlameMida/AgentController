@@ -1,0 +1,464 @@
+{
+  "RC003-MS": {
+    "crop": "References/m3.png",
+    "body_bounds_px": [
+      13.6,
+      19.0,
+      165.4,
+      617.65
+    ],
+    "centres": {
+      "power": {
+        "photo_px": [
+          50.55,
+          59.6
+        ],
+        "projection_px": [
+          50.422,
+          59.604
+        ],
+        "distance_px": 0.128
+      },
+      "voice": {
+        "photo_px": [
+          128.7,
+          59.6
+        ],
+        "projection_px": [
+          128.578,
+          59.604
+        ],
+        "distance_px": 0.122
+      },
+      "select": {
+        "photo_px": [
+          89.6,
+          154.25
+        ],
+        "projection_px": [
+          89.5,
+          154.173
+        ],
+        "distance_px": 0.126
+      },
+      "back": {
+        "photo_px": [
+          58.1,
+          248.3
+        ],
+        "projection_px": [
+          57.947,
+          248.309
+        ],
+        "distance_px": 0.153
+      },
+      "home": {
+        "photo_px": [
+          58.1,
+          305.9
+        ],
+        "projection_px": [
+          57.947,
+          305.701
+        ],
+        "distance_px": 0.251
+      },
+      "menu": {
+        "photo_px": [
+          58.1,
+          363.45
+        ],
+        "projection_px": [
+          57.947,
+          363.094
+        ],
+        "distance_px": 0.388
+      },
+      "vol_up": {
+        "photo_px": [
+          121.2,
+          248.3
+        ],
+        "projection_px": [
+          121.053,
+          248.309
+        ],
+        "distance_px": 0.148
+      },
+      "vol_down": {
+        "photo_px": [
+          121.2,
+          305.9
+        ],
+        "projection_px": [
+          121.053,
+          305.701
+        ],
+        "distance_px": 0.247
+      },
+      "tv": {
+        "photo_px": [
+          121.2,
+          363.45
+        ],
+        "projection_px": [
+          121.053,
+          363.094
+        ],
+        "distance_px": 0.386
+      }
+    }
+  },
+  "RC001-MS": {
+    "crop": "References/m1.png",
+    "body_bounds_px": [
+      10.25,
+      13.7,
+      141.07,
+      534.0
+    ],
+    "centres": {
+      "power": {
+        "photo_px": [
+          44.7,
+          50.95
+        ],
+        "projection_px": [
+          44.511,
+          50.849
+        ],
+        "distance_px": 0.215
+      },
+      "voice": {
+        "photo_px": [
+          107,
+          50.95
+        ],
+        "projection_px": [
+          106.809,
+          50.849
+        ],
+        "distance_px": 0.216
+      },
+      "select": {
+        "photo_px": [
+          75.85,
+          135.8
+        ],
+        "projection_px": [
+          75.66,
+          135.731
+        ],
+        "distance_px": 0.202
+      },
+      "back": {
+        "photo_px": [
+          48.7,
+          218.5
+        ],
+        "projection_px": [
+          48.506,
+          218.339
+        ],
+        "distance_px": 0.252
+      },
+      "home": {
+        "photo_px": [
+          48.7,
+          266.5
+        ],
+        "projection_px": [
+          48.506,
+          266.676
+        ],
+        "distance_px": 0.262
+      },
+      "menu": {
+        "photo_px": [
+          48.7,
+          315.1
+        ],
+        "projection_px": [
+          48.506,
+          315.012
+        ],
+        "distance_px": 0.213
+      },
+      "vol_up": {
+        "photo_px": [
+          103.0,
+          218.5
+        ],
+        "projection_px": [
+          102.814,
+          218.339
+        ],
+        "distance_px": 0.246
+      },
+      "vol_down": {
+        "photo_px": [
+          103.0,
+          266.5
+        ],
+        "projection_px": [
+          102.814,
+          266.676
+        ],
+        "distance_px": 0.256
+      },
+      "tv": {
+        "photo_px": [
+          103.0,
+          315.1
+        ],
+        "projection_px": [
+          102.814,
+          315.012
+        ],
+        "distance_px": 0.206
+      }
+    }
+  },
+  "G9N9N": {
+    "crop": "References/g9.png",
+    "body_bounds_px": [
+      12.25,
+      19.74,
+      183.6,
+      570.25
+    ],
+    "centres": {
+      "select": {
+        "photo_px": [
+          98.5,
+          104.3
+        ],
+        "projection_px": [
+          97.925,
+          104.392
+        ],
+        "distance_px": 0.582
+      },
+      "back": {
+        "photo_px": [
+          55.35,
+          217.25
+        ],
+        "projection_px": [
+          55.219,
+          217.247
+        ],
+        "distance_px": 0.131
+      },
+      "assistant": {
+        "photo_px": [
+          140.7,
+          217.25
+        ],
+        "projection_px": [
+          140.631,
+          217.247
+        ],
+        "distance_px": 0.069
+      },
+      "home": {
+        "photo_px": [
+          55.35,
+          288.0
+        ],
+        "projection_px": [
+          55.219,
+          287.956
+        ],
+        "distance_px": 0.138
+      },
+      "mute": {
+        "photo_px": [
+          140.7,
+          288.0
+        ],
+        "projection_px": [
+          140.631,
+          287.956
+        ],
+        "distance_px": 0.082
+      },
+      "youtube": {
+        "photo_px": [
+          55.35,
+          358.6
+        ],
+        "projection_px": [
+          55.219,
+          358.665
+        ],
+        "distance_px": 0.146
+      },
+      "netflix": {
+        "photo_px": [
+          140.7,
+          358.6
+        ],
+        "projection_px": [
+          140.631,
+          358.665
+        ],
+        "distance_px": 0.095
+      },
+      "power": {
+        "photo_px": [
+          55.4,
+          426
+        ],
+        "projection_px": [
+          55.219,
+          426.012
+        ],
+        "distance_px": 0.181
+      },
+      "input": {
+        "photo_px": [
+          140.2,
+          426
+        ],
+        "projection_px": [
+          140.631,
+          426.012
+        ],
+        "distance_px": 0.431
+      }
+    }
+  },
+  "GY3LE": {
+    "crop": "References/gy.png",
+    "body_bounds_px": [
+      20.55,
+      18.11,
+      151.1,
+      491.3
+    ],
+    "centres": {
+      "select": {
+        "photo_px": [
+          86,
+          82.8
+        ],
+        "projection_px": [
+          85.825,
+          82.768
+        ],
+        "distance_px": 0.178
+      },
+      "back": {
+        "photo_px": [
+          53.9,
+          168.8
+        ],
+        "projection_px": [
+          53.6,
+          168.736
+        ],
+        "distance_px": 0.307
+      },
+      "home": {
+        "photo_px": [
+          118.36,
+          168.8
+        ],
+        "projection_px": [
+          118.05,
+          168.736
+        ],
+        "distance_px": 0.316
+      },
+      "assistant": {
+        "photo_px": [
+          53.9,
+          222.2
+        ],
+        "projection_px": [
+          53.6,
+          222.514
+        ],
+        "distance_px": 0.435
+      },
+      "vol_up": {
+        "photo_px": [
+          118.36,
+          222.2
+        ],
+        "projection_px": [
+          118.05,
+          222.514
+        ],
+        "distance_px": 0.441
+      },
+      "mute": {
+        "photo_px": [
+          53.9,
+          276.3
+        ],
+        "projection_px": [
+          53.6,
+          276.292
+        ],
+        "distance_px": 0.3
+      },
+      "vol_down": {
+        "photo_px": [
+          118.36,
+          276.3
+        ],
+        "projection_px": [
+          118.05,
+          276.292
+        ],
+        "distance_px": 0.31
+      },
+      "youtube": {
+        "photo_px": [
+          53.9,
+          330.1
+        ],
+        "projection_px": [
+          53.6,
+          330.07
+        ],
+        "distance_px": 0.302
+      },
+      "netflix": {
+        "photo_px": [
+          118.36,
+          330.1
+        ],
+        "projection_px": [
+          118.05,
+          330.07
+        ],
+        "distance_px": 0.311
+      },
+      "power": {
+        "photo_px": [
+          53.9,
+          381.2
+        ],
+        "projection_px": [
+          53.6,
+          381.119
+        ],
+        "distance_px": 0.311
+      },
+      "star": {
+        "photo_px": [
+          118.36,
+          381.2
+        ],
+        "projection_px": [
+          118.05,
+          381.119
+        ],
+        "distance_px": 0.32
+      }
+    }
+  }
+}

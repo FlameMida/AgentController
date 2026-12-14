@@ -766,11 +766,18 @@ struct GeneralPage: View {
     private var versionFooterCard: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         return HStack(spacing: 12) {
-            medallion(
-                symbol: "av.remote",
-                colors: [Color(red: 0.14, green: 0.15, blue: 0.20), Color(red: 0.24, green: 0.26, blue: 0.34)],
-                size: 30
-            )
+            if let appIcon = BrandAppIcons.appIconImage() {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 34, height: 34)
+            } else {
+                medallion(
+                    symbol: "av.remote",
+                    colors: [Color(red: 0.14, green: 0.15, blue: 0.20), Color(red: 0.24, green: 0.26, blue: 0.34)],
+                    size: 30
+                )
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text("AgentController v1.0.0")

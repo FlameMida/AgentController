@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/zh-CN/hero.svg" width="100%" alt="AgentController 把蓝牙电视遥控器变成 Mac 上的单手控制器，并把遥控器麦克风接入语音输入。">
+  <img src="./assets/brand-e/readme/zh-CN/hero.svg" width="100%" alt="AgentController 把蓝牙电视遥控器变成 Mac 上的单手控制器，并把遥控器麦克风接入语音输入。">
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 
 <a id="01-项目简介"></a>
 <p align="center">
-  <img src="./assets/readme/zh-CN/section-01.svg" width="100%" alt="01 项目简介：双输入端子与 BLE HID / ATVV 独立通道概览。">
+  <img src="./assets/brand-e/readme/zh-CN/section-01.svg" width="100%" alt="01 项目简介：双输入端子与 BLE HID / ATVV 独立通道概览。">
 </p>
 
 **AgentController** 是一款为 macOS AI Agent 开发者打造的原生单手控制台（Bundle ID：`com.agentcontroller.app`）。它通过两条完全独立的低功耗蓝牙通道，把常见蓝牙电视遥控器直接变成桌面指令终端：
@@ -45,7 +45,7 @@
 
 <a id="02-实拍图"></a>
 <p align="center">
-  <img src="./assets/readme/zh-CN/section-02.svg" width="100%" alt="02 实拍图：自动识别的四款硬件遥控器与 V1 实机界面展示。">
+  <img src="./assets/brand-e/readme/zh-CN/section-02.svg" width="100%" alt="02 实拍图：自动识别的四款硬件遥控器与 V1 实机界面展示。">
 </p>
 
 ### 自动识别硬件矩阵（Blender 同尺度正投影）
@@ -53,7 +53,7 @@
 接入蓝牙时按 HID `VID/PID` 或 BLE 设备信息服务（DIS）自动加载专属 SceneKit 3D 模型、2D 立绘与物理键表，无需手动切换型号：
 
 <p align="center">
-  <img src="./assets/readme/hardware-lineup.png" width="100%" alt="四款自动识别的遥控器按实际尺寸比例排列，从左至右为 RC003-MS、RC001-MS、G9N9N 和 GY3LE。Blender 正投影渲染。">
+  <img src="./assets/brand-e/readme/hardware-lineup.png" width="100%" alt="四款自动识别的遥控器按实际尺寸比例排列，从左至右为 RC003-MS、RC001-MS、G9N9N 和 GY3LE。Blender 正投影渲染。">
 </p>
 
 | 型号 | 显示名称 | 物理尺寸（mm） | 键数 | 自动识别标记 |
@@ -133,11 +133,11 @@
 
 <a id="03-安装方法"></a>
 <p align="center">
-  <img src="./assets/readme/zh-CN/section-03.svg" width="100%" alt="03 安装方法：遥控器配对、获取与构建应用、权限授权及可选 BlackHole 驱动安装。">
+  <img src="./assets/brand-e/readme/zh-CN/section-03.svg" width="100%" alt="03 安装方法：遥控器配对、获取与构建应用、权限授权及可选 BlackHole 驱动安装。">
 </p>
 
 <p align="center">
-  <img src="./assets/readme/zh-CN/install-path.svg" width="100%" alt="安装流程图：蓝牙配对 -> 安装或构建 AgentController.app -> 授予辅助功能/输入监控/蓝牙权限 -> 按需安装内置 BlackHole 2ch。">
+  <img src="./assets/brand-e/readme/zh-CN/install-path.svg" width="100%" alt="安装流程图：蓝牙配对 -> 安装或构建 AgentController.app -> 授予辅助功能/输入监控/蓝牙权限 -> 按需安装内置 BlackHole 2ch。">
 </p>
 
 ### 系统要求
@@ -195,13 +195,13 @@ open /Applications/AgentController.app
 
 <a id="04-功能介绍与技术介绍"></a>
 <p align="center">
-  <img src="./assets/readme/zh-CN/section-04.svg" width="100%" alt="04 功能介绍与技术介绍：双 BLE 通道架构、自动跟随场景与语音输入拓扑。">
+  <img src="./assets/brand-e/readme/zh-CN/section-04.svg" width="100%" alt="04 功能介绍与技术介绍：双 BLE 通道架构、自动跟随场景与语音输入拓扑。">
 </p>
 
 ### 4.1 物理隔离的双 BLE 通道架构
 
 <p align="center">
-  <img src="./assets/readme/zh-CN/ble-channels.svg" width="100%" alt="双 BLE 通道架构图：上方 HID 按键通道经 hidutil 与 CGEventTap 到 MappingEngine，下方 ATVV 语音通道经 16kHz IMA ADPCM 与 AudioBridge 精确写入 BlackHole2ch_UID。">
+  <img src="./assets/brand-e/readme/zh-CN/ble-channels.svg" width="100%" alt="双 BLE 通道架构图：上方 HID 按键通道经 hidutil 与 CGEventTap 到 MappingEngine，下方 ATVV 语音通道经 16kHz IMA ADPCM 与 AudioBridge 精确写入 BlackHole2ch_UID。">
 </p>
 
 - **按键**：BLE HID（`0x07` + `0x0C`）→ `hidutil` 重映射 → `CGEventTap` / 安全输入混合接管 → `MappingEngine` → 前台应用的操作。
@@ -210,7 +210,7 @@ open /Applications/AgentController.app
 ### 4.2 自动跟随场景与独立语音工作台
 
 <p align="center">
-  <img src="./assets/readme/zh-CN/scene-voice-map.svg" width="100%" alt="场景与语音映射拓扑图：上层 7 款 AI Agent 与 4 款音乐播放器自动跟随前台切换，下层 4 款语音输入法独立于场景并支持热键自动探测。">
+  <img src="./assets/brand-e/readme/zh-CN/scene-voice-map.svg" width="100%" alt="场景与语音映射拓扑图：上层 7 款 AI Agent 与 4 款音乐播放器自动跟随前台切换，下层 4 款语音输入法独立于场景并支持热键自动探测。">
 </p>
 
 | 能力维度 | V1 实装能力说明 |
@@ -229,7 +229,7 @@ open /Applications/AgentController.app
 
 <a id="05-开源鸣谢"></a>
 <p align="center">
-  <img src="./assets/readme/zh-CN/section-05.svg" width="100%" alt="05 开源鸣谢：AgentController GPL-3.0、MiRemote MIT 与 BlackHole 2ch GPL-3.0 协议与致谢。">
+  <img src="./assets/brand-e/readme/zh-CN/section-05.svg" width="100%" alt="05 开源鸣谢：AgentController GPL-3.0、MiRemote MIT 与 BlackHole 2ch GPL-3.0 协议与致谢。">
 </p>
 
 | 项目 / 组件 | 许可证 | 说明与归属 |
@@ -244,7 +244,7 @@ open /Applications/AgentController.app
 
 <a id="06-贡献与反馈"></a>
 <p align="center">
-  <img src="./assets/readme/zh-CN/section-06.svg" width="100%" alt="06 贡献与反馈：Issue 反馈、Pull Request 协作与安全漏洞私密通报。">
+  <img src="./assets/brand-e/readme/zh-CN/section-06.svg" width="100%" alt="06 贡献与反馈：Issue 反馈、Pull Request 协作与安全漏洞私密通报。">
 </p>
 
 欢迎为 AgentController 补充更多蓝牙遥控器型号（`.usdz` / 2D 立绘 / 键表）、新的 AI Agent 场景预设、语音输入法热键探测器或修复任何问题：

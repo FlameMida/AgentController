@@ -62,7 +62,25 @@ if [ -n "$JUNK" ]; then
     FAIL=1
 fi
 
+# 校验 AgentController 自身品牌图标（AppIcon.icns / AppIcon-master.png / MenuBarTemplate 1x&2x）
+for app_asset in AppIcon.icns AppIcon-master.png MenuBarTemplate.png MenuBarTemplate@2x.png; do
+    ASSET_PATH="$RES_DIR/$app_asset"
+    if [ -L "$ASSET_PATH" ]; then
+        echo "FAIL  拒绝符号链接应用品牌图标: $ASSET_PATH" >&2
+        FAIL=1
+    elif [ ! -f "$ASSET_PATH" ] || [ ! -s "$ASSET_PATH" ]; then
+        echo "FAIL  缺少或空文件应用品牌图标: $ASSET_PATH" >&2
+        FAIL=1
+    elif [[ "$app_asset" == *.png ]] && ! file -b -- "$ASSET_PATH" | grep -q "^PNG image data"; then
+        echo "FAIL  应用品牌图标非 PNG 格式: $ASSET_PATH" >&2
+        FAIL=1
+    elif [[ "$app_asset" == *.icns ]] && ! file -b -- "$ASSET_PATH" | grep -q "Mac OS X icon"; then
+        echo "FAIL  应用图标非有效 ICNS 格式: $ASSET_PATH" >&2
+        FAIL=1
+    fi
+done
+
 if [ "$FAIL" -eq 0 ]; then
-    echo "PASS  全部 ${#EXPECTED_LOGOS[@]} 项官方品牌 PNG 完整且格式校验通过"
+    echo "PASS  全部 ${#EXPECTED_LOGOS[@]} 项场景品牌 PNG 与 4 项小遥应用/菜单栏图标完整且格式校验通过"
 fi
 exit "$FAIL"

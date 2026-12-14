@@ -1,0 +1,135 @@
+{
+  "model": "RC003-MS",
+  "nominal_sag_mm": 0.42,
+  "method": "16 radial profiles per key, excluding the printed artwork. The target is estimated from photos.",
+  "measurements": {
+    "before": {
+      "back": {
+        "center_mm": 0.528,
+        "depth_min_mm": 0.082,
+        "depth_max_mm": 0.082
+      },
+      "home": {
+        "center_mm": 0.528,
+        "depth_min_mm": 0.082,
+        "depth_max_mm": 0.082
+      },
+      "menu": {
+        "center_mm": 0.528,
+        "depth_min_mm": 0.082,
+        "depth_max_mm": 0.082
+      },
+      "tv": {
+        "center_mm": 0.528,
+        "depth_min_mm": 0.082,
+        "depth_max_mm": 0.082
+      },
+      "vol_up": {
+        "center_mm": 0.61,
+        "depth_min_mm": 0.0,
+        "depth_max_mm": 0.0
+      },
+      "vol_down": {
+        "center_mm": 0.61,
+        "depth_min_mm": 0.0,
+        "depth_max_mm": 0.0
+      }
+    },
+    "blend": {
+      "back": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "home": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "menu": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "tv": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "vol_up": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "vol_down": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      }
+    },
+    "glb": {
+      "back": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "home": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "menu": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "tv": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "vol_up": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "vol_down": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      }
+    },
+    "usdz": {
+      "back": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "home": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "menu": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "tv": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "vol_up": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      },
+      "vol_down": {
+        "center_mm": 0.203,
+        "depth_min_mm": 0.42,
+        "depth_max_mm": 0.42
+      }
+    }
+  }
+}

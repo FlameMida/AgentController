@@ -50,6 +50,9 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.registerDefaults()
+        if let appIcon = BrandAppIcons.appIconImage() {
+            NSApp.applicationIconImage = appIcon
+        }
         configureMainMenu()
 
         var opts = AppServices.Options()

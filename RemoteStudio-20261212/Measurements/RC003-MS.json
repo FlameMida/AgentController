@@ -1,0 +1,134 @@
+{
+  "reference_dimensions_mm": [
+    138.0,
+    35.0,
+    8.9
+  ],
+  "mesh_dimensions_mm": [
+    138.00002,
+    35.0,
+    8.9
+  ],
+  "mesh_count": 106,
+  "vertices": 186887,
+  "non_manifold_edges": [],
+  "keys": {
+    "right": {
+      "side": "front",
+      "x_mm": 11.01,
+      "from_top_mm": 31.16,
+      "z_mm": 0.588,
+      "width_mm": 6.66,
+      "height_mm": 20.2798
+    },
+    "up": {
+      "side": "front",
+      "x_mm": 0.0,
+      "from_top_mm": 20.15,
+      "z_mm": 0.588,
+      "width_mm": 20.2798,
+      "height_mm": 6.66
+    },
+    "left": {
+      "side": "front",
+      "x_mm": -11.01,
+      "from_top_mm": 31.16,
+      "z_mm": 0.588,
+      "width_mm": 6.66,
+      "height_mm": 20.2798
+    },
+    "down": {
+      "side": "front",
+      "x_mm": -0.0,
+      "from_top_mm": 42.17,
+      "z_mm": 0.588,
+      "width_mm": 20.2798,
+      "height_mm": 6.66
+    },
+    "select": {
+      "side": "front",
+      "x_mm": 0,
+      "from_top_mm": 31.16,
+      "z_mm": 0.429,
+      "width_mm": 15.056,
+      "height_mm": 15.056
+    },
+    "power": {
+      "side": "front",
+      "x_mm": -9.01,
+      "from_top_mm": 9.36,
+      "z_mm": 0.459,
+      "width_mm": 7.59,
+      "height_mm": 7.59
+    },
+    "voice": {
+      "side": "front",
+      "x_mm": 9.01,
+      "from_top_mm": 9.36,
+      "z_mm": 0.459,
+      "width_mm": 7.59,
+      "height_mm": 7.59
+    },
+    "back": {
+      "side": "front",
+      "x_mm": -7.275,
+      "from_top_mm": 52.86,
+      "z_mm": 0.203,
+      "width_mm": 11.14,
+      "height_mm": 11.14,
+      "dish_depth_mm": 0.42,
+      "rim_z_mm": 0.623
+    },
+    "home": {
+      "side": "front",
+      "x_mm": -7.275,
+      "from_top_mm": 66.09,
+      "z_mm": 0.203,
+      "width_mm": 11.14,
+      "height_mm": 11.14,
+      "dish_depth_mm": 0.42,
+      "rim_z_mm": 0.623
+    },
+    "menu": {
+      "side": "front",
+      "x_mm": -7.275,
+      "from_top_mm": 79.32,
+      "z_mm": 0.203,
+      "width_mm": 11.14,
+      "height_mm": 11.14,
+      "dish_depth_mm": 0.42,
+      "rim_z_mm": 0.623
+    },
+    "tv": {
+      "side": "front",
+      "x_mm": 7.275,
+      "from_top_mm": 79.32,
+      "z_mm": 0.203,
+      "width_mm": 11.14,
+      "height_mm": 11.14,
+      "dish_depth_mm": 0.42,
+      "rim_z_mm": 0.623
+    },
+    "vol_up": {
+      "side": "front",
+      "x_mm": 7.275,
+      "from_top_mm": 52.86,
+      "z_mm": 0.203,
+      "width_mm": 11.14,
+      "height_mm": 12.185,
+      "dish_depth_mm": 0.42,
+      "rim_z_mm": 0.623
+    },
+    "vol_down": {
+      "side": "front",
+      "x_mm": 7.275,
+      "from_top_mm": 66.09,
+      "z_mm": 0.203,
+      "width_mm": 11.14,
+      "height_mm": 12.185,
+      "dish_depth_mm": 0.42,
+      "rim_z_mm": 0.623
+    }
+  },
+  "dish_basis": "Visual estimate. Vertical distance from the outer lip to the centre of the six lower keys, excluding print."
+}

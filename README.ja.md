@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/ja/hero.svg" width="100%" alt="AgentController は Bluetooth TV リモコンを Mac の片手コントローラーに変え、リモコンのマイクを音声入力へ接続します。">
+  <img src="./assets/brand-e/readme/ja/hero.svg" width="100%" alt="AgentController は Bluetooth TV リモコンを Mac の片手コントローラーに変え、リモコンのマイクを音声入力へ接続します。">
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 
 <a id="01-概要"></a>
 <p align="center">
-  <img src="./assets/readme/ja/section-01.svg" width="100%" alt="01 プロジェクト概要：BLE HID と ATVV の独立 2 チャンネル構成。">
+  <img src="./assets/brand-e/readme/ja/section-01.svg" width="100%" alt="01 プロジェクト概要：BLE HID と ATVV の独立 2 チャンネル構成。">
 </p>
 
 **AgentController** は、macOS 上で AI Agent を活用する開発者のためのネイティブ片手操作コンソールです（Bundle ID：`com.agentcontroller.app`）。2 本の独立した BLE チャンネルにより、市販の Bluetooth TV リモコンをデスク上のコマンド端末へ変えます：
@@ -45,7 +45,7 @@
 
 <a id="02-スクリーンショット"></a>
 <p align="center">
-  <img src="./assets/readme/ja/section-02.svg" width="100%" alt="02 実機画面：自動認識ハードウェア 4 機種と V1 ネイティブ画面キャプチャ。">
+  <img src="./assets/brand-e/readme/ja/section-02.svg" width="100%" alt="02 実機画面：自動認識ハードウェア 4 機種と V1 ネイティブ画面キャプチャ。">
 </p>
 
 ### 自動認識ハードウェア（Blender 正投影レンダリング）
@@ -53,7 +53,7 @@
 Bluetooth 接続時に HID の `VID/PID` または BLE Device Information Service（DIS）を読み取り、該当する SceneKit 3D モデル・2D アートワーク・物理キー配列を自動ロードします：
 
 <p align="center">
-  <img src="./assets/readme/hardware-lineup.png" width="100%" alt="自動認識に対応する4機種を同じ縮尺で並べた Blender の正投影図。左から RC003-MS、RC001-MS、G9N9N、GY3LE。">
+  <img src="./assets/brand-e/readme/hardware-lineup.png" width="100%" alt="自動認識に対応する4機種を同じ縮尺で並べた Blender の正投影図。左から RC003-MS、RC001-MS、G9N9N、GY3LE。">
 </p>
 
 | 型番 | 表示名 | 外形寸法（mm） | キー数 | 自動認識識別子 |
@@ -133,11 +133,11 @@ Bluetooth 接続時に HID の `VID/PID` または BLE Device Information Servic
 
 <a id="03-インストール"></a>
 <p align="center">
-  <img src="./assets/readme/ja/section-03.svg" width="100%" alt="03 インストール手順：ペアリング、導入またはビルド、権限付与、任意で BlackHole 2ch を導入。">
+  <img src="./assets/brand-e/readme/ja/section-03.svg" width="100%" alt="03 インストール手順：ペアリング、導入またはビルド、権限付与、任意で BlackHole 2ch を導入。">
 </p>
 
 <p align="center">
-  <img src="./assets/readme/ja/install-path.svg" width="100%" alt="Bluetooth ペアリングからアプリ署名、TCC 権限設定、BlackHole 2ch 仮想声カード導入までのフロー図。">
+  <img src="./assets/brand-e/readme/ja/install-path.svg" width="100%" alt="Bluetooth ペアリングからアプリ署名、TCC 権限設定、BlackHole 2ch 仮想声カード導入までのフロー図。">
 </p>
 
 ### 動作環境
@@ -195,13 +195,13 @@ open /Applications/AgentController.app
 
 <a id="04-機能と技術アーキテクチャ"></a>
 <p align="center">
-  <img src="./assets/readme/ja/section-04.svg" width="100%" alt="04 機能と技術アーキテクチャ：独立した BLE 2 チャンネル、自動追従シーン、音声スタジオ。">
+  <img src="./assets/brand-e/readme/ja/section-04.svg" width="100%" alt="04 機能と技術アーキテクチャ：独立した BLE 2 チャンネル、自動追従シーン、音声スタジオ。">
 </p>
 
 ### 4.1 物理分離されたデュアル BLE チャンネル
 
 <p align="center">
-  <img src="./assets/readme/ja/ble-channels.svg" width="100%" alt="HID キー再マッピング経路と ATVV 16 kHz IMA ADPCM 音声ストリーミング経路を完全分離したアーキテクチャ図。">
+  <img src="./assets/brand-e/readme/ja/ble-channels.svg" width="100%" alt="HID キー再マッピング経路と ATVV 16 kHz IMA ADPCM 音声ストリーミング経路を完全分離したアーキテクチャ図。">
 </p>
 
 - **キー入力**：BLE HID（`0x07` + `0x0C`）→ `hidutil` 再マッピング → `CGEventTap` / セキュア入力ハイブリッド制御 → `MappingEngine` → 前面アプリの操作。
@@ -210,7 +210,7 @@ open /Applications/AgentController.app
 ### 4.2 自動追従シーンと独立音声スタジオ
 
 <p align="center">
-  <img src="./assets/readme/ja/scene-voice-map.svg" width="100%" alt="上段に 7 種の AI Agent と 4 種の音楽プレイヤー、下段にシーン独立の 4 種の音声入力ツールを配置した構成図。">
+  <img src="./assets/brand-e/readme/ja/scene-voice-map.svg" width="100%" alt="上段に 7 種の AI Agent と 4 種の音楽プレイヤー、下段にシーン独立の 4 種の音声入力ツールを配置した構成図。">
 </p>
 
 | 機能領域 | V1 実装内容 |
@@ -229,7 +229,7 @@ open /Applications/AgentController.app
 
 <a id="05-ライセンスと謝辞"></a>
 <p align="center">
-  <img src="./assets/readme/ja/section-05.svg" width="100%" alt="05 オープンソースライセンスと謝辞：AgentController GPL-3.0、MiRemote MIT、BlackHole 2ch GPL-3.0。">
+  <img src="./assets/brand-e/readme/ja/section-05.svg" width="100%" alt="05 オープンソースライセンスと謝辞：AgentController GPL-3.0、MiRemote MIT、BlackHole 2ch GPL-3.0。">
 </p>
 
 | プロジェクト / コンポーネント | ライセンス | 帰属と補足 |
@@ -244,7 +244,7 @@ open /Applications/AgentController.app
 
 <a id="06-コントリビューションとフィードバック"></a>
 <p align="center">
-  <img src="./assets/readme/ja/section-06.svg" width="100%" alt="06 コントリビューションとフィードバック：Issue、Pull Request、セキュリティ報告窓口。">
+  <img src="./assets/brand-e/readme/ja/section-06.svg" width="100%" alt="06 コントリビューションとフィードバック：Issue、Pull Request、セキュリティ報告窓口。">
 </p>
 
 新しい Bluetooth リモコンの対応（`.usdz` モデル・2D アートワーク・キー配列）、AI Agent シーンプリセット、音声入力ツールの検出対応や不具合修正のコントリビューションを歓迎します：

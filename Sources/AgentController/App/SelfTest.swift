@@ -3471,7 +3471,16 @@ enum SelfTest {
                         }
                     }
                     ctrl.setSelectedKey(.back)
-                    if !ctrl.silkMaterialUnchanged(nodeName: "Silk_·_back") {
+                    if !ctrl.silkMaterialUnchanged(nodeName: "Print_back") {
+                        silkUntouchedOK = false
+                    }
+                    ctrl.setSelectedKey(.volUp)
+                    if !ctrl.silkMaterialUnchanged(nodeName: "Print_vol_up") {
+                        silkUntouchedOK = false
+                    }
+                } else {
+                    ctrl.setSelectedKey(.voice)
+                    if !ctrl.silkMaterialUnchanged(nodeName: "Print_assistant") {
                         silkUntouchedOK = false
                     }
                 }
@@ -3481,6 +3490,14 @@ enum SelfTest {
                    && dpadHighlightOK && dpadRestoreOK && silkUntouchedOK,
                    "四款 USDZ 零丢材质加载与小米方向环双材质统一高亮（丝印清晰）",
                    "ok=\(allLoadedOK) keys=\(totalKeysLoaded) zeroMat=\(totalZeroMat) dpadHi=\(dpadHighlightOK) dpadRest=\(dpadRestoreOK) silk=\(silkUntouchedOK)")
+
+            // 新版小遥品牌应用图标与菜单栏模板图标文件路径完备性（渲染态校验见 StatusItemController.selfCheck）
+            let appIconURLsOK = RemoteAssetBundle.appIconURL() != nil
+                && RemoteAssetBundle.appIconMasterURL() != nil
+                && RemoteAssetBundle.menuBarTemplateURL(scale: 1) != nil
+                && RemoteAssetBundle.menuBarTemplateURL(scale: 2) != nil
+            expect(appIconURLsOK,
+                   "新版小遥 AppIcon 与 22pt 菜单栏模板图标文件齐备")
 
             let op0 = CoplanarAnnotationLayout.backfaceOpacity(frontDot: 1.0)
             let op35 = CoplanarAnnotationLayout.backfaceOpacity(frontDot: cos(35.0 * .pi / 180.0))

@@ -1,0 +1,137 @@
+{
+  "reference_dimensions_mm": [
+    137.0,
+    38.0,
+    16.0
+  ],
+  "mesh_dimensions_mm": [
+    137.00002,
+    38.0,
+    15.99999
+  ],
+  "mesh_count": 75,
+  "vertices": 171264,
+  "non_manifold_edges": [],
+  "keys": {
+    "right": {
+      "side": "front",
+      "x_mm": 11.4195,
+      "from_top_mm": 18.72,
+      "z_mm": 1.02,
+      "width_mm": 10.621,
+      "height_mm": 23.6598
+    },
+    "up": {
+      "side": "front",
+      "x_mm": 0.0,
+      "from_top_mm": 7.3005,
+      "z_mm": 1.02,
+      "width_mm": 23.6598,
+      "height_mm": 10.621
+    },
+    "left": {
+      "side": "front",
+      "x_mm": -11.4195,
+      "from_top_mm": 18.72,
+      "z_mm": 1.02,
+      "width_mm": 10.621,
+      "height_mm": 23.6598
+    },
+    "down": {
+      "side": "front",
+      "x_mm": -0.0,
+      "from_top_mm": 30.1395,
+      "z_mm": 1.02,
+      "width_mm": 23.6598,
+      "height_mm": 10.621
+    },
+    "select": {
+      "side": "front",
+      "x_mm": 0,
+      "from_top_mm": 18.72,
+      "z_mm": 0.35,
+      "width_mm": 11.958,
+      "height_mm": 11.958
+    },
+    "back": {
+      "side": "front",
+      "x_mm": -9.38,
+      "from_top_mm": 43.61,
+      "z_mm": 1.034,
+      "width_mm": 11.68,
+      "height_mm": 11.68
+    },
+    "home": {
+      "side": "front",
+      "x_mm": 9.38,
+      "from_top_mm": 43.61,
+      "z_mm": 1.034,
+      "width_mm": 11.68,
+      "height_mm": 11.68
+    },
+    "assistant": {
+      "side": "front",
+      "x_mm": -9.38,
+      "from_top_mm": 59.18,
+      "z_mm": 0.989,
+      "width_mm": 11.68,
+      "height_mm": 11.68
+    },
+    "mute": {
+      "side": "front",
+      "x_mm": -9.38,
+      "from_top_mm": 74.75,
+      "z_mm": 1.034,
+      "width_mm": 11.68,
+      "height_mm": 11.68
+    },
+    "youtube": {
+      "side": "front",
+      "x_mm": -9.38,
+      "from_top_mm": 90.32,
+      "z_mm": 1.062,
+      "width_mm": 11.68,
+      "height_mm": 11.68
+    },
+    "netflix": {
+      "side": "front",
+      "x_mm": 9.38,
+      "from_top_mm": 90.32,
+      "z_mm": 1.062,
+      "width_mm": 11.68,
+      "height_mm": 11.68
+    },
+    "vol_up": {
+      "side": "front",
+      "x_mm": 9.38,
+      "from_top_mm": 59.18,
+      "z_mm": 1.093,
+      "width_mm": 11.68,
+      "height_mm": 13.625
+    },
+    "vol_down": {
+      "side": "front",
+      "x_mm": 9.38,
+      "from_top_mm": 74.75,
+      "z_mm": 1.093,
+      "width_mm": 11.68,
+      "height_mm": 13.625
+    },
+    "power": {
+      "side": "front",
+      "x_mm": -9.38,
+      "from_top_mm": 105.1,
+      "z_mm": 0.424,
+      "width_mm": 6.66,
+      "height_mm": 6.66
+    },
+    "star": {
+      "side": "front",
+      "x_mm": 9.38,
+      "from_top_mm": 105.1,
+      "z_mm": 0.424,
+      "width_mm": 6.66,
+      "height_mm": 6.66
+    }
+  }
+}

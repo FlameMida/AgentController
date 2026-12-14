@@ -10,6 +10,60 @@ import Combine
 // 用户 Cmd+拖走可在当前会话隐藏，但下次启动（或开关重开）会按偏好恢复，
 // 避免旧 autosave 的 false 让图标永久消失。
 
+/// 新版小遥品牌应用图标与 macOS 菜单栏模板图标加载器（兼容 .app Bundle 与 ./build.sh 目录）。
+enum BrandAppIcons {
+    static let menuBarLogicalSize = NSSize(width: 22, height: 22)
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var dataCache: [String: Data] = [:]
+
+    private static func cachedData(key: String, url: URL?) -> Data? {
+        lock.lock()
+        if let hit = dataCache[key] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        guard let url, let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        lock.lock()
+        dataCache[key] = data
+        lock.unlock()
+        return data
+    }
+
+    static func menuBarTemplateImage(accessibilityDescription: String? = nil) -> NSImage? {
+        let rep1x = cachedData(key: "menubar1x", url: RemoteAssetBundle.menuBarTemplateURL(scale: 1))
+            .flatMap { NSBitmapImageRep(data: $0) }
+        let rep2x = cachedData(key: "menubar2x", url: RemoteAssetBundle.menuBarTemplateURL(scale: 2))
+            .flatMap { NSBitmapImageRep(data: $0) }
+        guard rep1x != nil || rep2x != nil else { return nil }
+        let image = NSImage(size: menuBarLogicalSize)
+        if let rep1x {
+            rep1x.size = menuBarLogicalSize
+            image.addRepresentation(rep1x)
+        }
+        if let rep2x {
+            rep2x.size = menuBarLogicalSize
+            image.addRepresentation(rep2x)
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = accessibilityDescription
+        return image
+    }
+
+    static func appIconImage() -> NSImage? {
+        if let data = cachedData(key: "appIconMaster", url: RemoteAssetBundle.appIconMasterURL()),
+           let image = NSImage(data: data) {
+            return image
+        }
+        if let data = cachedData(key: "appIconICNS", url: RemoteAssetBundle.appIconURL()),
+           let image = NSImage(data: data) {
+            return image
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class StatusItemController: NSObject, NSPopoverDelegate {
 
@@ -76,25 +130,44 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         guard let button = statusItem?.button else { return }
         let (tint, dimmed, desc) = iconState()
-        // 模板底图恒为遥控器轮廓，状态用着色/透明度表达（失联=降透明度）
-        var img = NSImage(systemSymbolName: "av.remote", accessibilityDescription: desc)
-        if dimmed, let base = img {
-            let faded = NSImage(size: base.size, flipped: false) { rect in
-                base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.35)
-                return true
-            }
-            faded.isTemplate = true
-            img = faded
-        } else {
-            img?.isTemplate = tint == nil
-        }
-        button.image = img
-        button.contentTintColor = tint
+        button.image = Self.statusBarImage(tint: tint, dimmed: dimmed, accessibilityDescription: desc)
+        button.contentTintColor = nil
         // 层激活时叠加语义短名（P3：显示名字而非数字）；精简模式仅图标
         button.title = (!model.statusItemCompact && model.activeLayer != 0)
             ? " \(layerShortText(model.activeLayer))" : ""
         button.toolTip = tooltipText()
         button.imagePosition = .imageLeading
+    }
+
+    /// 优先使用新版小遥 22pt 菜单栏模板图标（1×/2×），缺失时回退系统 av.remote 符号。
+    /// 失联降透明度并保持模板着色；异常/语音/鼠标/层态按语义色实填，确保自定义位图与符号行为一致。
+    nonisolated static func statusBarImage(tint: NSColor?, dimmed: Bool, accessibilityDescription desc: String) -> NSImage? {
+        guard let base = BrandAppIcons.menuBarTemplateImage(accessibilityDescription: desc)
+            ?? NSImage(systemSymbolName: "av.remote", accessibilityDescription: desc) else {
+            return nil
+        }
+        if let tint {
+            let tinted = NSImage(size: base.size, flipped: false) { rect in
+                base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                tint.setFill()
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.isTemplate = false
+            tinted.accessibilityDescription = desc
+            return tinted
+        }
+        if dimmed {
+            let faded = NSImage(size: base.size, flipped: false) { rect in
+                base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.35)
+                return true
+            }
+            faded.isTemplate = true
+            faded.accessibilityDescription = desc
+            return faded
+        }
+        base.isTemplate = true
+        return base
     }
 
     /// 6 态：故障红 > 语音 > 鼠标 > 层 > 未连接（降透明度）> 空闲
@@ -248,6 +321,16 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                    "StatusItemController 玻璃面板阴影边距定位")
         ctx.expect(mid.midX == 1015 && mid.maxY == 867 && edge.maxX == 1432 && edge.width == 300,
                    "StatusItemController 玻璃面板居中与边缘夹紧")
+        let appIconOK = BrandAppIcons.appIconImage() != nil
+        let idleImg = statusBarImage(tint: nil, dimmed: false, accessibilityDescription: "已连接")
+        let dimmedImg = statusBarImage(tint: nil, dimmed: true, accessibilityDescription: "未连接")
+        let faultImg = statusBarImage(tint: .systemRed, dimmed: false, accessibilityDescription: "故障")
+        ctx.expect(appIconOK
+                   && idleImg?.isTemplate == true
+                   && idleImg?.size == BrandAppIcons.menuBarLogicalSize
+                   && dimmedImg?.isTemplate == true
+                   && faultImg?.isTemplate == false,
+                   "StatusItemController 新版小遥 AppIcon 与 22pt 菜单栏模板图标加载与着色态")
     }
 
     private func showGlassPanel(below button: NSStatusBarButton) {

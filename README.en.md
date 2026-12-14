@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/en/hero.svg" width="100%" alt="AgentController turns a Bluetooth TV remote into a one-handed macOS controller and routes its microphone into voice input.">
+  <img src="./assets/brand-e/readme/en/hero.svg" width="100%" alt="AgentController turns a Bluetooth TV remote into a one-handed macOS controller and routes its microphone into voice input.">
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 
 <a id="01-overview"></a>
 <p align="center">
-  <img src="./assets/readme/en/section-01.svg" width="100%" alt="01 Overview: dual BLE HID and ATVV channels for one-handed macOS AI Agent control.">
+  <img src="./assets/brand-e/readme/en/section-01.svg" width="100%" alt="01 Overview: dual BLE HID and ATVV channels for one-handed macOS AI Agent control.">
 </p>
 
 **AgentController** is a native one-handed macOS control console built for AI Agent developers (Bundle ID: `com.agentcontroller.app`). It turns an off-the-shelf Bluetooth TV remote into a tactile desktop command deck through two physically isolated BLE channels:
@@ -45,7 +45,7 @@
 
 <a id="02-gallery"></a>
 <p align="center">
-  <img src="./assets/readme/en/section-02.svg" width="100%" alt="02 Gallery: auto-detected remotes and real V1 macOS interface captures.">
+  <img src="./assets/brand-e/readme/en/section-02.svg" width="100%" alt="02 Gallery: auto-detected remotes and real V1 macOS interface captures.">
 </p>
 
 ### Auto-Detected Hardware Lineup (Orthographic Blender Renders)
@@ -53,7 +53,7 @@
 When paired over Bluetooth, AgentController reads HID `VID/PID` or BLE Device Information Service (DIS) identifiers to load the matching SceneKit 3D mesh, 2D artwork, and physical keymap automatically:
 
 <p align="center">
-  <img src="./assets/readme/hardware-lineup.png" width="100%" alt="Four auto-detected remotes at a common physical scale. From left to right, RC003-MS, RC001-MS, G9N9N and GY3LE. Orthographic Blender renders.">
+  <img src="./assets/brand-e/readme/hardware-lineup.png" width="100%" alt="Four auto-detected remotes at a common physical scale. From left to right, RC003-MS, RC001-MS, G9N9N and GY3LE. Orthographic Blender renders.">
 </p>
 
 | Model | Display Name | Dimensions (mm) | Keys | Auto-Detection Signature |
@@ -133,11 +133,11 @@ When paired over Bluetooth, AgentController reads HID `VID/PID` or BLE Device In
 
 <a id="03-installation"></a>
 <p align="center">
-  <img src="./assets/readme/en/section-03.svg" width="100%" alt="03 Installation: pair remote, install or build AgentController, grant macOS permissions, and optionally install BlackHole 2ch.">
+  <img src="./assets/brand-e/readme/en/section-03.svg" width="100%" alt="03 Installation: pair remote, install or build AgentController, grant macOS permissions, and optionally install BlackHole 2ch.">
 </p>
 
 <p align="center">
-  <img src="./assets/readme/en/install-path.svg" width="100%" alt="Installation workflow from Bluetooth pairing through app signing, TCC permissions, and optional BlackHole 2ch audio setup.">
+  <img src="./assets/brand-e/readme/en/install-path.svg" width="100%" alt="Installation workflow from Bluetooth pairing through app signing, TCC permissions, and optional BlackHole 2ch audio setup.">
 </p>
 
 ### Requirements
@@ -195,13 +195,13 @@ open /Applications/AgentController.app
 
 <a id="04-features--architecture"></a>
 <p align="center">
-  <img src="./assets/readme/en/section-04.svg" width="100%" alt="04 Features and Architecture: isolated BLE HID and ATVV pipelines, auto-follow scenes, and voice studio.">
+  <img src="./assets/brand-e/readme/en/section-04.svg" width="100%" alt="04 Features and Architecture: isolated BLE HID and ATVV pipelines, auto-follow scenes, and voice studio.">
 </p>
 
 ### 4.1 Physically Isolated Dual BLE Channels
 
 <p align="center">
-  <img src="./assets/readme/en/ble-channels.svg" width="100%" alt="Dual BLE channel architecture separating HID key remapping from ATVV 16 kHz IMA ADPCM voice streaming to BlackHole2ch_UID.">
+  <img src="./assets/brand-e/readme/en/ble-channels.svg" width="100%" alt="Dual BLE channel architecture separating HID key remapping from ATVV 16 kHz IMA ADPCM voice streaming to BlackHole2ch_UID.">
 </p>
 
 - **Keys**: BLE HID (`0x07` + `0x0C`) → `hidutil` remapping → `CGEventTap` / Secure Input hybrid handling → `MappingEngine` → frontmost app actions.
@@ -210,7 +210,7 @@ open /Applications/AgentController.app
 ### 4.2 Auto-Follow Scenes & Independent Voice Studio
 
 <p align="center">
-  <img src="./assets/readme/en/scene-voice-map.svg" width="100%" alt="Scene and voice map showing 7 AI Agent scenes and 4 music scenes above 4 independent auto-probed voice input tools.">
+  <img src="./assets/brand-e/readme/en/scene-voice-map.svg" width="100%" alt="Scene and voice map showing 7 AI Agent scenes and 4 music scenes above 4 independent auto-probed voice input tools.">
 </p>
 
 | Capability | V1 Implementation Details |
@@ -229,7 +229,7 @@ See [Architecture.md](./Architecture.md) and [DESIGN.md](./DESIGN.md) for full s
 
 <a id="05-acknowledgments--licenses"></a>
 <p align="center">
-  <img src="./assets/readme/en/section-05.svg" width="100%" alt="05 Acknowledgments and Licenses: AgentController GPL-3.0, MiRemote MIT, and BlackHole 2ch GPL-3.0.">
+  <img src="./assets/brand-e/readme/en/section-05.svg" width="100%" alt="05 Acknowledgments and Licenses: AgentController GPL-3.0, MiRemote MIT, and BlackHole 2ch GPL-3.0.">
 </p>
 
 | Project / Component | License | Attribution &amp; Notes |
@@ -244,7 +244,7 @@ See [Architecture.md](./Architecture.md) and [DESIGN.md](./DESIGN.md) for full s
 
 <a id="06-contributing--feedback"></a>
 <p align="center">
-  <img src="./assets/readme/en/section-06.svg" width="100%" alt="06 Contributing and Feedback: GitHub Issues, Pull Requests, and Security Advisories.">
+  <img src="./assets/brand-e/readme/en/section-06.svg" width="100%" alt="06 Contributing and Feedback: GitHub Issues, Pull Requests, and Security Advisories.">
 </p>
 
 Contributions are welcome — from new Bluetooth remote definitions (`.usdz` models, 2D artwork, keymaps) to AI Agent scene presets, voice tool hotkey probers, and bug fixes:

@@ -129,6 +129,13 @@ enum RemoteAssetBundle {
         "hotspots.json",
     ]
 
+    static let requiredBrandAppFiles: [String] = [
+        "AppIcon.icns",
+        "AppIcon-master.png",
+        "MenuBarTemplate.png",
+        "MenuBarTemplate@2x.png",
+    ]
+
     private static func hasRemoteAssets(at dir: URL) -> Bool {
         let fm = FileManager.default
         return fm.fileExists(atPath: dir.appendingPathComponent("RemoteModels/models-manifest.json").path)
@@ -200,6 +207,25 @@ enum RemoteAssetBundle {
     static func brandLogoURL(fileName: String) -> URL? {
         guard isSafeAssetFileName(fileName), let root = resourcesRoot() else { return nil }
         let url = root.appendingPathComponent("BrandLogos/\(fileName)")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    static func appIconURL() -> URL? {
+        guard let root = resourcesRoot() else { return nil }
+        let url = root.appendingPathComponent("AppIcon.icns")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    static func appIconMasterURL() -> URL? {
+        guard let root = resourcesRoot() else { return nil }
+        let url = root.appendingPathComponent("AppIcon-master.png")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    static func menuBarTemplateURL(scale: Int) -> URL? {
+        guard let root = resourcesRoot() else { return nil }
+        let fileName = scale >= 2 ? "MenuBarTemplate@2x.png" : "MenuBarTemplate.png"
+        let url = root.appendingPathComponent(fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 

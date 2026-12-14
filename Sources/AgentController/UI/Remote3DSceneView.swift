@@ -290,15 +290,21 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         placedCards.removeAll()
 
         let (bMin, bMax) = remoteNode.boundingBox
+        let rawSize = SCNVector3(bMax.x - bMin.x, bMax.y - bMin.y, bMax.z - bMin.z)
+        let maxSpan = max(rawSize.x, max(rawSize.y, rawSize.z))
+        // RemoteStudio-20261212 USDZ 几何以米为单位（约 0.138m），舞台相机与 manifest 统一按毫米计算
+        let unitScale: CGFloat = (maxSpan > 0 && maxSpan < 2.0) ? 1000.0 : 1.0
+        remoteNode.scale = SCNVector3(unitScale, unitScale, unitScale)
+
         let center = SCNVector3(
-            (bMin.x + bMax.x) * 0.5,
-            (bMin.y + bMax.y) * 0.5,
-            (bMin.z + bMax.z) * 0.5
+            (bMin.x + bMax.x) * 0.5 * unitScale,
+            (bMin.y + bMax.y) * 0.5 * unitScale,
+            (bMin.z + bMax.z) * 0.5 * unitScale
         )
         remoteNode.position = SCNVector3(-center.x, -center.y, -center.z)
         modelOffset = center
-        modelSize = SCNVector3(bMax.x - bMin.x, bMax.y - bMin.y, bMax.z - bMin.z)
-        modelFrontZ = CGFloat(bMax.z - center.z)
+        modelSize = SCNVector3(rawSize.x * unitScale, rawSize.y * unitScale, rawSize.z * unitScale)
+        modelFrontZ = CGFloat(bMax.z) * unitScale - center.z
 
         let manifest = RemoteAssetBundle.loadManifest()
         manifestEntry = model.manifestKey.flatMap { manifest?[$0] }
@@ -352,16 +358,30 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         return true
     }
 
+    private static func parseRemoteKey(_ raw: String) -> RemoteKey? {
+        if let direct = RemoteKey(rawValue: raw) {
+            return direct
+        }
+        switch raw {
+        case "select":    return .ok
+        case "vol_up":    return .volUp
+        case "vol_down":  return .volDown
+        case "assistant": return .voice
+        case "input":     return .inputSource
+        default:          return nil
+        }
+    }
+
     private static func resolveKeyBody(for node: SCNNode, stopAt root: SCNNode) -> RemoteKey? {
         var cur: SCNNode? = node
         while let c = cur, c !== root {
             if let name = c.name, name.hasPrefix("Key_") {
                 let raw = String(name.dropFirst(4))
-                if let direct = RemoteKey(rawValue: raw) {
+                if let direct = parseRemoteKey(raw) {
                     return direct
                 }
                 let stripped = stripNumericSuffix(raw)
-                if let matched = RemoteKey(rawValue: stripped) {
+                if let matched = parseRemoteKey(stripped) {
                     return matched
                 }
             }
@@ -371,10 +391,14 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
     }
 
     private static func parseSilkOrPrintKey(_ name: String) -> RemoteKey? {
-        let prefixes = ["Silk_·_", "Silk · ", "Silk_", "Print_·_", "Print · ", "Print_"]
+        let prefixes = [
+            "Silk_·_", "Silk · ", "Silk_",
+            "Print_·_", "Print · ", "Print_",
+            "Legend_", "Recess_index_",
+        ]
         for p in prefixes where name.hasPrefix(p) {
             let raw = stripNumericSuffix(String(name.dropFirst(p.count)))
-            return RemoteKey(rawValue: raw)
+            return parseRemoteKey(raw)
         }
         return nil
     }
@@ -928,16 +952,23 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             }
         }
 
-        // 2. 透传命中下方 3D Key_* / Silk_·_* 网格；遇到外壳 Body 即截断（不穿模选中背面键）
+        // 2. 透传命中下方 3D Key_* / Print_* 网格；先命中的非按键机身外壳网格立即截断（防止穿模选中背面键）
         for hit in hits {
             if let anno = annoNode, hit.node === anno { continue }
             var cur: SCNNode? = hit.node
+            var belongsToRemote = false
             while let node = cur {
                 if let key = hitNodeToKey[ObjectIdentifier(node)] {
                     return key
                 }
-                if node.name == "Body" { return nil }
+                if node === modelContainer {
+                    belongsToRemote = true
+                    break
+                }
                 cur = node.parent
+            }
+            if belongsToRemote {
+                return nil
             }
         }
         return nil

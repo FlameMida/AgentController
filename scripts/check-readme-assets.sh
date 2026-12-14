@@ -1,7 +1,7 @@
 #!/bin/bash
 # check-readme-assets.sh — 校验四语言 V1 README（README.md / README.en.md / README.ja.md / README.ko.md）
-# 完整性、顶部四语互链、全部相对图片与本地文档路径有效、10 张方案 B 语言 SVG + 硬件图 + 真实 V1 截图齐全、
-# 零 Emoji 与零旧上游 godarrenw/mi_remote_control 死链。
+# 完整性、顶部四语互链、全部相对图片与本地文档路径有效、10 张新版 brand-e（小遥）语言 SVG + 硬件图 + 真实 V1 截图齐全、
+# 旧版方案 B 品牌素材已彻底清理、零 Emoji 与零旧上游 godarrenw/mi_remote_control 死链。
 # 用法：scripts/check-readme-assets.sh [repo_root]
 
 set -euo pipefail
@@ -86,6 +86,27 @@ else:
         if junk.name == ".DS_Store" or junk.name.startswith("._"):
             errors.append(f"截图目录发现旁车污染文件: {junk}")
 
+# 1b. 确认旧版方案 B 品牌素材已从 assets/readme 删除，且 assets/brand-e 无旁车垃圾
+LEGACY_BRAND_PATHS = [
+    root / "assets" / "readme" / "zh-CN",
+    root / "assets" / "readme" / "en",
+    root / "assets" / "readme" / "ja",
+    root / "assets" / "readme" / "ko",
+    root / "assets" / "readme" / "source",
+    root / "assets" / "readme" / "hardware-lineup.png",
+]
+for legacy in LEGACY_BRAND_PATHS:
+    if legacy.exists():
+        errors.append(f"检测到残留的旧版品牌素材路径: {legacy.relative_to(root)}")
+
+brand_dir = root / "assets" / "brand-e"
+if brand_dir.is_symlink() or not brand_dir.is_dir():
+    errors.append(f"缺少新版品牌素材目录: {brand_dir}")
+else:
+    for junk in brand_dir.rglob("*"):
+        if junk.name == ".DS_Store" or junk.name.startswith("._"):
+            errors.append(f"品牌素材目录发现旁车污染文件: {junk}")
+
 # 2. 核验四份 README 存在、顶部四语互链、全量链接有效、素材齐全、零 Emoji、零旧上游死链
 for filename, lang in READMES:
     path = root / filename
@@ -115,15 +136,15 @@ for filename, lang in READMES:
             ch = m.group(0)
             errors.append(f"{filename}:{lineno}: 检测到禁止的 Emoji 字符 U+{ord(ch):04X} ({ch!r})")
 
-    # 必含 10 张语言专属 SVG
+    # 必含 10 张语言专属 SVG（新版 brand-e）
     for svg in REQUIRED_SVGS:
-        expected = f"./assets/readme/{lang}/{svg}"
+        expected = f"./assets/brand-e/readme/{lang}/{svg}"
         if expected not in text:
             errors.append(f"{filename}: 未嵌入对应语言资产 {expected}")
 
-    # 必含共用硬件陈列图
-    if "./assets/readme/hardware-lineup.png" not in text:
-        errors.append(f"{filename}: 未嵌入共用硬件陈列图 ./assets/readme/hardware-lineup.png")
+    # 必含共用硬件陈列图（新版 brand-e）
+    if "./assets/brand-e/readme/hardware-lineup.png" not in text:
+        errors.append(f"{filename}: 未嵌入共用硬件陈列图 ./assets/brand-e/readme/hardware-lineup.png")
 
     # 必含全部精选真实 V1 截图
     for png_name in REQUIRED_SCREENSHOTS:
@@ -148,13 +169,13 @@ for filename, lang in READMES:
 # 3. 同步扫描四语言 40 张 SVG 确保零 Emoji
 for _, lang in READMES:
     for svg in REQUIRED_SVGS:
-        svg_path = root / "assets" / "readme" / lang / svg
+        svg_path = root / "assets" / "brand-e" / "readme" / lang / svg
         if svg_path.is_file():
             svg_text = svg_path.read_text(encoding="utf-8")
             m = EMOJI_RE.search(svg_text)
             if m:
                 ch = m.group(0)
-                errors.append(f"assets/readme/{lang}/{svg}: 检测到禁止的 Emoji 字符 U+{ord(ch):04X}")
+                errors.append(f"assets/brand-e/readme/{lang}/{svg}: 检测到禁止的 Emoji 字符 U+{ord(ch):04X}")
 
 if errors:
     for err in errors:
@@ -162,7 +183,7 @@ if errors:
     sys.exit(1)
 
 print(
-    f"PASS  四语言 README（{len(READMES)} 份）+ {len(REQUIRED_SVGS) * len(READMES)} 张 SVG "
+    f"PASS  四语言 README（{len(READMES)} 份）+ {len(REQUIRED_SVGS) * len(READMES)} 张 brand-e SVG "
     f"+ hardware-lineup.png + {len(REQUIRED_SCREENSHOTS)} 张真实 V1 PNG 全量链接、互链与零 Emoji 校验通过"
 )
 PY

@@ -1,0 +1,154 @@
+{
+  "G9N9N": {
+    "blend": {
+      "mm": [
+        122.0,
+        38.0,
+        18.0
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 135,
+      "parts": 64
+    },
+    "glb": {
+      "mm": [
+        122.0,
+        38.0,
+        18.0
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 135,
+      "parts": 64
+    },
+    "usdz": {
+      "mm": [
+        122.0,
+        38.0,
+        18.0
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 135,
+      "parts": 64
+    },
+    "usdchecker_arkit": "passed",
+    "reference_crop": "References/g9.png",
+    "max_front_anchor_residual_px": 0.582
+  },
+  "GY3LE": {
+    "blend": {
+      "mm": [
+        137.0,
+        38.0,
+        16.0
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 135,
+      "parts": 75
+    },
+    "glb": {
+      "mm": [
+        137.0,
+        38.0,
+        16.0
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 135,
+      "parts": 75
+    },
+    "usdz": {
+      "mm": [
+        137.0,
+        38.0,
+        16.0
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 135,
+      "parts": 75
+    },
+    "usdchecker_arkit": "passed",
+    "reference_crop": "References/gy.png",
+    "max_front_anchor_residual_px": 0.441
+  },
+  "RC001-MS": {
+    "blend": {
+      "mm": [
+        146.5,
+        37.0,
+        14.3
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 117,
+      "parts": 89
+    },
+    "glb": {
+      "mm": [
+        146.5,
+        37.0,
+        14.3
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 117,
+      "parts": 89
+    },
+    "usdz": {
+      "mm": [
+        146.5,
+        37.0,
+        14.3
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 117,
+      "parts": 89
+    },
+    "usdchecker_arkit": "passed",
+    "reference_crop": "References/m1.png",
+    "max_front_anchor_residual_px": 0.262
+  },
+  "RC003-MS": {
+    "blend": {
+      "mm": [
+        138.0,
+        35.0,
+        8.9
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 117,
+      "parts": 106
+    },
+    "glb": {
+      "mm": [
+        138.0,
+        35.0,
+        8.9
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 117,
+      "parts": 106
+    },
+    "usdz": {
+      "mm": [
+        138.0,
+        35.0,
+        8.9
+      ],
+      "unshaded": [],
+      "key_failures": [],
+      "ray_count": 117,
+      "parts": 106
+    },
+    "usdchecker_arkit": "passed",
+    "reference_crop": "References/m3.png",
+    "max_front_anchor_residual_px": 0.388
+  }
+}

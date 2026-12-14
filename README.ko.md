@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/ko/hero.svg" width="100%" alt="AgentController는 블루투스 TV 리모컨을 Mac의 한 손 컨트롤러로 바꾸고, 리모컨 마이크를 음성 입력으로 연결합니다.">
+  <img src="./assets/brand-e/readme/ko/hero.svg" width="100%" alt="AgentController는 블루투스 TV 리모컨을 Mac의 한 손 컨트롤러로 바꾸고, 리모컨 마이크를 음성 입력으로 연결합니다.">
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 
 <a id="01-프로젝트-소개"></a>
 <p align="center">
-  <img src="./assets/readme/ko/section-01.svg" width="100%" alt="01 프로젝트 소개: 물리적으로 분리된 BLE HID 및 ATVV 듀얼 채널 개요.">
+  <img src="./assets/brand-e/readme/ko/section-01.svg" width="100%" alt="01 프로젝트 소개: 물리적으로 분리된 BLE HID 및 ATVV 듀얼 채널 개요.">
 </p>
 
 **AgentController**는 macOS에서 AI Agent를 사용하는 개발자를 위한 네이티브 한 손 컨트롤 콘솔입니다(Bundle ID: `com.agentcontroller.app`). 서로 완전히 독립된 두 개의 BLE 채널을 통해 일반 블루투스 TV 리모컨을 데스크톱 명령 장치로 전환합니다:
@@ -45,7 +45,7 @@
 
 <a id="02-실제-화면"></a>
 <p align="center">
-  <img src="./assets/readme/ko/section-02.svg" width="100%" alt="02 실제 화면: 자동 인식 리모컨 4종과 V1 실제 macOS 인터페이스 캡처.">
+  <img src="./assets/brand-e/readme/ko/section-02.svg" width="100%" alt="02 실제 화면: 자동 인식 리모컨 4종과 V1 실제 macOS 인터페이스 캡처.">
 </p>
 
 ### 자동 인식 하드웨어 라인업 (Blender 정투영 렌더링)
@@ -53,7 +53,7 @@
 블루투스 연결 시 HID `VID/PID` 또는 BLE Device Information Service(DIS) 식별자를 읽어 전용 SceneKit 3D 모델, 2D 일러스트, 물리 키 배열을 자동으로 불러옵니다:
 
 <p align="center">
-  <img src="./assets/readme/hardware-lineup.png" width="100%" alt="자동 인식되는 리모컨 4종을 같은 축척으로 나란히 배치한 Blender 정투영 이미지. 왼쪽부터 RC003-MS, RC001-MS, G9N9N, GY3LE.">
+  <img src="./assets/brand-e/readme/hardware-lineup.png" width="100%" alt="자동 인식되는 리모컨 4종을 같은 축척으로 나란히 배치한 Blender 정투영 이미지. 왼쪽부터 RC003-MS, RC001-MS, G9N9N, GY3LE.">
 </p>
 
 | 모델명 | 표시 이름 | 크기 (mm) | 키 수 | 자동 인식 식별자 |
@@ -133,11 +133,11 @@
 
 <a id="03-설치-방법"></a>
 <p align="center">
-  <img src="./assets/readme/ko/section-03.svg" width="100%" alt="03 설치 방법: 리모컨 페어링, 앱 설치 또는 빌드, 권한 부여 및 선택적 BlackHole 2ch 설치.">
+  <img src="./assets/brand-e/readme/ko/section-03.svg" width="100%" alt="03 설치 방법: 리모컨 페어링, 앱 설치 또는 빌드, 권한 부여 및 선택적 BlackHole 2ch 설치.">
 </p>
 
 <p align="center">
-  <img src="./assets/readme/ko/install-path.svg" width="100%" alt="블루투스 페어링부터 고정 인증서 서명, TCC 권한 설정, 선택적 BlackHole 2ch 오디오 드라이버 설치 흐름도.">
+  <img src="./assets/brand-e/readme/ko/install-path.svg" width="100%" alt="블루투스 페어링부터 고정 인증서 서명, TCC 권한 설정, 선택적 BlackHole 2ch 오디오 드라이버 설치 흐름도.">
 </p>
 
 ### 시스템 요구 사항
@@ -195,13 +195,13 @@ open /Applications/AgentController.app
 
 <a id="04-기능-및-기술-아키텍처"></a>
 <p align="center">
-  <img src="./assets/readme/ko/section-04.svg" width="100%" alt="04 기능 및 기술 아키텍처: 분리된 BLE 듀얼 채널, 자동 추종 씬, 음성 스튜디오.">
+  <img src="./assets/brand-e/readme/ko/section-04.svg" width="100%" alt="04 기능 및 기술 아키텍처: 분리된 BLE 듀얼 채널, 자동 추종 씬, 음성 스튜디오.">
 </p>
 
 ### 4.1 물리적으로 분리된 듀얼 BLE 채널
 
 <p align="center">
-  <img src="./assets/readme/ko/ble-channels.svg" width="100%" alt="HID 키 리매핑 경로와 ATVV 16 kHz IMA ADPCM 음성 스트리밍 경로를 완전히 분리한 듀얼 BLE 아키텍처 다이어그램.">
+  <img src="./assets/brand-e/readme/ko/ble-channels.svg" width="100%" alt="HID 키 리매핑 경로와 ATVV 16 kHz IMA ADPCM 음성 스트리밍 경로를 완전히 분리한 듀얼 BLE 아키텍처 다이어그램.">
 </p>
 
 - **키 입력**: BLE HID(`0x07` + `0x0C`) → `hidutil` 리매핑 → `CGEventTap` / 보안 입력 하이브리드 제어 → `MappingEngine` → 전면 앱 동작.
@@ -210,7 +210,7 @@ open /Applications/AgentController.app
 ### 4.2 자동 추종 씬 및 독립 음성 스튜디오
 
 <p align="center">
-  <img src="./assets/readme/ko/scene-voice-map.svg" width="100%" alt="상단에 7개 AI Agent와 4개 음악 플레이어, 하단에 씬 독립적인 4개 음성 입력 도구를 배치한 토폴로지 다이어그램.">
+  <img src="./assets/brand-e/readme/ko/scene-voice-map.svg" width="100%" alt="상단에 7개 AI Agent와 4개 음악 플레이어, 하단에 씬 독립적인 4개 음성 입력 도구를 배치한 토폴로지 다이어그램.">
 </p>
 
 | 기능 영역 | V1 구현 상세 |
@@ -229,7 +229,7 @@ open /Applications/AgentController.app
 
 <a id="05-오픈소스-라이선스-및-감사의-글"></a>
 <p align="center">
-  <img src="./assets/readme/ko/section-05.svg" width="100%" alt="05 오픈소스 라이선스 및 감사의 글: AgentController GPL-3.0, MiRemote MIT, BlackHole 2ch GPL-3.0.">
+  <img src="./assets/brand-e/readme/ko/section-05.svg" width="100%" alt="05 오픈소스 라이선스 및 감사의 글: AgentController GPL-3.0, MiRemote MIT, BlackHole 2ch GPL-3.0.">
 </p>
 
 | 프로젝트 / 구성 요소 | 라이선스 | 귀속 및 안내 |
@@ -244,7 +244,7 @@ open /Applications/AgentController.app
 
 <a id="06-기여-및-피드백"></a>
 <p align="center">
-  <img src="./assets/readme/ko/section-06.svg" width="100%" alt="06 기여 및 피드백: GitHub Issues, Pull Requests 및 보안 취약점 비공개 신고.">
+  <img src="./assets/brand-e/readme/ko/section-06.svg" width="100%" alt="06 기여 및 피드백: GitHub Issues, Pull Requests 및 보안 취약점 비공개 신고.">
 </p>
 
 신규 블루투스 리모컨 지원(`.usdz` 모델, 2D 일러스트, 키맵), AI Agent 씬 프리셋, 음성 입력 도구 감지기 및 버그 수정 기여를 환영합니다:
