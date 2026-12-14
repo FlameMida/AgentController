@@ -873,7 +873,7 @@ final class OverlayCenter {
         if let screen = currentDisplayScreen() {
             let f = screen.visibleFrame
             panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
-                                  y: (f.maxY - size.height - 6).rounded(),
+                                  y: (f.maxY - size.height + 6).rounded(),
                                   width: size.width, height: size.height), display: true)
         }
         panel.orderFrontRegardless()
@@ -995,7 +995,7 @@ final class OverlayCenter {
         if let screen = activeScreen {
             let f = screen.visibleFrame
             panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
-                                  y: (f.minY + 8).rounded(),
+                                  y: (f.minY - 6).rounded(),
                                   width: size.width, height: size.height), display: true)
         }
         panel.orderFrontRegardless()
@@ -1240,8 +1240,8 @@ private struct HintBarHostView: View {
                                 : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 22)
         .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: state.isVisible)
     }
@@ -2128,9 +2128,10 @@ private struct ControlModeIslandHost: View {
                                 .combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
+        // 四周预留足量透明缓冲，防止 28pt 投影被 NSPanel 边界裁成矩形暗框
+        .padding(.horizontal, 40)
+        .padding(.top, 12)
+        .padding(.bottom, 44)
         .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: state.isVisible)
     }
@@ -2185,11 +2186,11 @@ struct ControlModeIslandView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
-                                .truncationMode(.tail)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .frame(minWidth: 114, maxWidth: 148, alignment: .leading)
+                        .frame(minWidth: 116, maxWidth: 196, alignment: .leading)
                         .background(Color.white.opacity(0.08),
                                     in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                         .overlay(

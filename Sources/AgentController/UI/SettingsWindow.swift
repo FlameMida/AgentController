@@ -313,6 +313,10 @@ final class SettingsContainerViewController: NSViewController {
             removeEscMonitor()
             fullscreenOverlayView?.removeFromSuperview()
             fullscreenOverlayView = nil
+            view.needsLayout = true
+            view.needsDisplay = true
+            view.window?.viewsNeedDisplay = true
+            view.window?.displayIfNeeded()
         }
     }
 

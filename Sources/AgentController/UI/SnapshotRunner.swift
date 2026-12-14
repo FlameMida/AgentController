@@ -326,6 +326,18 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             w.setFrameOrigin(origin)
         }
         w.makeKeyAndOrderFront(nil)
+        // 首次 makeKeyAndOrderFront 在 1024×768 CI 屏上会被系统 constrainFrameRect 夹窄；
+        // 上屏后补一次 setContentSize 与侧栏重置，确保第 0 帧宽窗也稳定保持 1160px 全宽布局。
+        if w.contentLayoutRect.width < size.width - 1 || w.frame.size != targetFrameSize {
+            w.setContentSize(size)
+            if let sf = NSScreen.main?.visibleFrame {
+                var origin = w.frame.origin
+                if w.frame.width > sf.width { origin.x = sf.minX }
+                if w.frame.height > sf.height { origin.y = sf.minY }
+                w.setFrameOrigin(origin)
+            }
+        }
+        assembly?.split.resetSidebarWidth()
     }
 
     private func closeSheets() {
@@ -388,14 +400,16 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             model.selectedKey = .volUp
             openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
         }
-        win(multiSnaps[3], delay: 2.2) { [self] in
+        steps.append(Step(name: multiSnaps[3], delay: 2.2, setup: { [self] in
             closeSheets(); setTheme(dark: true); setConnected(remoteModel: .rc003)
             nav.remoteAnnotationLayer = .base
             nav.remoteViewMode = .threeD
             model.selectedKey = .ok
             openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
             nav.showFullscreen3D = true
-        }
+        }, capture: { [weak self] in self?.windowRect }, teardown: { [self] in
+            nav.showFullscreen3D = false
+        }))
         // 4. 语音工作台（兼容 voiceSnapshotNames）
         let voiceSnaps = Self.voiceSnapshotNames
         win(voiceSnaps[0], delay: 1.6) { [self] in
@@ -537,22 +551,15 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             nav.remoteViewMode = .threeD; nav.remoteAnnotationLayer = .base; model.selectedKey = .up
             openSettings(size: SettingsWindowLayout.narrowTargetSize, page: .mapping)
         }
-        // 2. 全屏 3D 交互预览
-        win(r[2], delay: 2.2) { [self] in
+        // 2. 全屏 3D 交互预览（显式 teardown 确保退出叠层并刷新窗口缓冲，避免遮挡后续步骤）
+        steps.append(Step(name: r[2], delay: 2.2, setup: { [self] in
             closeSheets(); setTheme(dark: true); setConnected(remoteModel: .rc003, activeSceneID: SceneCatalog.claudeCodeID)
             nav.remoteViewMode = .threeD; nav.remoteAnnotationLayer = .base; model.selectedKey = .ok
             openSettings(size: SettingsWindowLayout.defaultSize, page: .mapping)
             nav.showFullscreen3D = true
-        }
-        // 3. 场景配置与非生效场景独立弹窗编辑
-        win(r[3], delay: 2.0) { [self] in
-            closeSheets(); setTheme(dark: true); setConnected(activeSceneID: SceneCatalog.claudeCodeID)
-            nav.profileFilter = .all
-            openSettings(size: SettingsWindowLayout.defaultSize, page: .profile)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                self.nav.editingProfileModalID = SceneCatalog.spotifyID
-            }
-        }
+        }, capture: { [weak self] in self?.windowRect }, teardown: { [self] in
+            nav.showFullscreen3D = false
+        }))
         // 4. 语音工作台（内置 BlackHole 2ch + 4 品牌输入法自动探测）
         win(r[4], delay: 1.6) { [self] in
             closeSheets(); setTheme(dark: true); setConnected()
@@ -567,6 +574,17 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             closeSheets(); setTheme(dark: true); setConnected()
             openSettings(size: SettingsWindowLayout.defaultSize, page: .general)
         }
+        // 3. 场景配置与非生效场景独立弹窗编辑（先切场景页，充分稳定后再唤起 Spotify 独立编辑 sheet）
+        steps.append(Step(name: r[3], delay: 2.6, setup: { [self] in
+            closeSheets(); setTheme(dark: true); setConnected(activeSceneID: SceneCatalog.claudeCodeID)
+            nav.profileFilter = .all
+            openSettings(size: SettingsWindowLayout.defaultSize, page: .profile)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) {
+                self.nav.editingProfileModalID = SceneCatalog.spotifyID
+            }
+        }, capture: { [weak self] in self?.windowRect }, teardown: { [self] in
+            nav.editingProfileModalID = nil
+        }))
         // 6. 恒暗黑曜石液态玻璃菜单栏面板
         do {
             var panel: NSWindow?
@@ -645,9 +663,9 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         if let win = assembly?.window, win.isVisible, rect == windowRect {
             let sheet = win.attachedSheet
             let winExceedsScreen = win.frame.width > screen.width || win.frame.height > screen.height || !screen.contains(win.frame)
-            if let sheet, sheet.isVisible, !screen.contains(sheet.frame) {
+            if let sheet, sheet.isVisible, (preset == .readme || !screen.contains(sheet.frame)) {
                 if captureWindow(sheet, name: name) { return }
-            } else if sheet == nil && winExceedsScreen {
+            } else if sheet == nil && (preset == .readme || winExceedsScreen) {
                 if captureWindow(win, name: name) { return }
             }
         }

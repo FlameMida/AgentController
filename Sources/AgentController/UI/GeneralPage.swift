@@ -165,7 +165,7 @@ struct GeneralPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.section) {
+            VStack(alignment: .leading, spacing: 14) {
                 headerSection
                 PageStatusBanner(page: .general)
                 hardwarePassportCard
@@ -176,7 +176,7 @@ struct GeneralPage: View {
                 versionFooterCard
             }
             .padding(.horizontal, Spacing.page)
-            .padding(.vertical, 20)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear {
@@ -223,13 +223,13 @@ struct GeneralPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 68, height: 118)
+            .frame(width: 60, height: 96)
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.75)
             )
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(activeModel.displayName)
                         .font(.system(size: 16.5, weight: .bold))
@@ -273,7 +273,7 @@ struct GeneralPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
+        .padding(12)
         .cardBackground(in: shape)
         .clipShape(shape)
         .overlay(shape.stroke(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 1))
@@ -848,8 +848,8 @@ struct GeneralPage: View {
             trailing()
         }
         .padding(.horizontal, Spacing.rowH)
-        .padding(.vertical, 10)
-        .frame(minHeight: 50)
+        .padding(.vertical, 8)
+        .frame(minHeight: 46)
     }
 
     private func medallion(symbol: String, colors: [Color], size: CGFloat) -> some View {
