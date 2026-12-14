@@ -17,6 +17,7 @@ jobs:
           xcodebuild -version
           sw_vers
           bash -n scripts/*.sh
+          bash scripts/check-readme-assets.sh
       - name: Debug 构建（含编译错误注解）
         shell: bash
         run: |

@@ -145,9 +145,9 @@
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  本任务窗壳与侧栏将在 T08 `xcode-27` `--snapshot` 产出的 `mapping-wide-1160-light/dark` 与 `mapping-narrow-800-light` 中逐屏核对 `1160×744` / `800×816` 侧栏宽、竖缩略图护照与底部生效场景栏。
+  本任务窗壳与侧栏已在 T08 `xcode-27` `--snapshot` 产出的 `mapping-wide-1160-light/dark`、`mapping-narrow-800-light/dark`、`mapping-wide-dark`、`mapping-narrow-dark` 中目视核验通过（1160px / 800px 侧栏宽、竖缩略图护照与底部生效场景栏）。
 
 - [x] **步骤 6：提交**
 
@@ -201,9 +201,9 @@
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  在 T08 `xcode-27` `--snapshot` 产出的宽/窄映射页、全屏 3D 与静态 2D 截图中逐屏对照 `v1-design-v16` 核验零跳动检查器、两行场景卡、2 列全键矩阵零滚动及统一配色。
+  已在 T08 `xcode-27` `--snapshot` 产出的宽/窄映射页、全屏 3D 与静态 2D 截图中逐屏对照 `v1-design-v16` 核验零跳动检查器、两行场景卡、2 列全键矩阵零滚动及统一配色通过。
 
 - [x] **步骤 6：提交**
 
@@ -251,9 +251,9 @@
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  在 T08 `xcode-27` `--snapshot` 产出的 `profiles-all-light` 与 `sheet-profile-modal-light/dark` 截图中对照 `v1-design-v16` 核验当前生效蓝按钮 vs 非生效中性弹窗按钮及独立弹窗排版。
+  已在 T08 `xcode-27` `--snapshot` 产出的 `profiles-all-light`、`sheet-profile-modal-light/dark` 与 `profiles-modal-dark`（970×642）截图中对照 `v1-design-v16` 核验当前生效蓝按钮 vs 非生效中性弹窗按钮及独立弹窗排版通过。
 
 - [x] **步骤 6：提交**
 
@@ -308,9 +308,9 @@
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  在 T08 `xcode-27` `--snapshot` 产出的 `general-light/dark` 与 `menubar-connected-glass/fallback` 截图中对照 `v1-design-v16` 核验硬件护照、4 项权限卡、Dock 开关与菜单栏黑曜玻璃「当前启用场景」行。
+  已在 T08 `xcode-27` `--snapshot` 产出的 `general-v1-dark`、`general-permissions-dark` 与 `menubar-connected-glass-dark` / `menubar-obsidian-dark` 截图中对照 `v1-design-v16` 核验硬件护照、全部 4 项权限实时授权卡、Dock 开关与菜单栏黑曜玻璃「当前启用场景」行通过。
 
 - [x] **步骤 6：提交**
 
@@ -358,9 +358,9 @@
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  在 T08 `xcode-27` `--snapshot` 产出的 `ov-window-dark`、`ov-appmode-hud-dark` 与 `hint-layer2-dark` 截图中对照 `v1-design-v16` 核验卡片结构、一次性提醒条、顶部灵动岛 4 键条与暗色 `HintBar`。
+  已在 T08 `xcode-27` `--snapshot` 产出的 `ov-window-dark`、`overlay-window-picker-dark`、`ov-appmode-hud-dark` 与 `overlay-control-island-dark` 截图中对照 `v1-design-v16` 核验窗口结构卡、一次性提醒条、顶部灵动岛 4 键完整无截断且无投影裁切及暗色 `HintBar` 通过。
 
 - [x] **步骤 6：提交**
 
@@ -407,9 +407,9 @@
 
   运行快检：`swiftc -parse Sources/AgentController/*/*.swift && bash -n scripts/*.sh` 与零 Emoji 扫描。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  在 T08 `xcode-27` `--snapshot` 产出的 `ov-system-danger-hold-dark` 与 `ov-wheel-dark` 截图中对照 `v1-design-v16` 核验 3.0s 向上红底填满效果、3×3+3 布局与 8 节点悬浮玻璃轮盘。
+  已在 T08 `xcode-27` `--snapshot` 产出的 `ov-system-danger-hold-dark` / `overlay-system-menu-hold-dark` 与 `ov-wheel-dark` / `overlay-app-wheel-dark` 截图中对照 `v1-design-v16` 核验 3.0s 向上红底填满效果（62% / 还需 1.1s）、3×3+3 布局与 8 节点悬浮液态玻璃轮盘通过。
 
 - [x] **步骤 6：提交**
 
@@ -435,35 +435,35 @@
   - `SnapshotRunner.v1UISnapshotNames: [String]`、`SnapshotRunner.readmeSnapshotNames: [String]`
   - `OverlayCenter.seedSnapshotWindowPicker(...)` / `seedSnapshotSystemMenuHold(index:progress:)` / `seedSnapshotAppWheel(...)` / `seedSnapshotControlModeHUD(...)`
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「CI 校验 V1 与 README 预设快照零缺失且未知预设以退出码 2 拒绝」：断言 `SnapshotPreset.parse(["--snapshot", "out"]) == .success(.all)`、`SnapshotPreset.parse(["--snapshot", "out", "--snapshot-preset", "readme"]) == .success(.readme)`、`SnapshotPreset.parse(["--snapshot", "out", "--snapshot-preset", "invalid"])` 返回 `.failure`；断言 `SnapshotRunner.v1UISnapshotNames` 与 `readmeSnapshotNames` 非空、无重复且覆盖宽/窄映射、全屏 3D、语音、场景+弹窗、通用+权限、菜单栏与 4 套浮层。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行快检确认 `SnapshotPreset` 与新清单尚未存在。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `main.swift` 解析 `--snapshot <outdir> [--snapshot-preset all|readme]`，非法 preset 打印错误至 stderr 并以退出码 `2` 退出。
   2. 在 `OverlayCenter.swift` 新增仅限快照使用的确定性 fixture 注入方法（窗口选择器 4 张真实样例窗含 Claude Code / Antigravity / Spotify / Chrome；控制模式顶部灵动岛 + 角标 + `HintBar`；系统菜单高危 `锁定屏幕` 填满 `62%` / `还需 1.1s`；轮盘 8 个主流 App 含官方图标与选中项）。
   3. 升级 `SnapshotRunner.swift`：更新标准窗尺寸为 `1160×744` 与 `800×816`（超屏高/宽均用 `screencapture -l` 整窗截防截断），新增 `v1UISnapshotNames` 与 `readmeSnapshotNames`（配方案 B 黑曜渐变展台 `ObsidianSnapshotDesk`），覆盖全部 V1 新界面、弹窗、权限卡与非空 4 浮层。
   4. 更新 `.github/workflows/ci.yml`：`ui-snapshots` 步骤先跑 `--snapshot snapshots --snapshot-preset all` 再跑 `--snapshot snapshots-readme --snapshot-preset readme`，校验非法 `--snapshot-preset invalid` 退出码 `2`，校验预期 PNG 全量存在、非空且 `snapshot.log` 无 `截图失败`，打包上传 `ui-snapshots` 与 `readme-screenshots` 工件。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
-  本地快检通过后提交并推送特性分支，盯守 GitHub Actions `xcode-27` Run 完成并确认 `test`、`package-gate`、`ui-snapshots` 三任务全绿。
+  本地快检通过后提交并推送特性分支，`xcode-27` Run `49195139358` 三作业全绿；目视发现 4 处细节（全屏 3D 退场刷新导致 `profiles-modal-dark` 残留、`mapping-wide-dark` 首帧宽度夹窄、顶部灵动岛阴影缓冲裁切与标签省略、通用页第 4 项权限折叠）后于 `b94d903` 修正并在 Run `49198406474` 复验 `test` 与 `ui-snapshots` 绿灯通过。
 
-- [ ] **步骤 5：还原自查**
+- [x] **步骤 5：还原自查**
 
-  使用 `gh run download` 下载本次 CI 产出的 `readme-screenshots` 与 `ui-snapshots`，用 `read_file` 逐屏目视对照 `v1-design-v16` 检查宽/窄映射页、全屏 3D、语音页、场景页与独立弹窗、通用页护照与 4 项权限卡、菜单栏黑曜玻璃与 4 套非空浮层；若有视觉瑕疵（截断、重叠、配色、间距或模糊缺失），立即修正并重跑 CI 至全部达标，将自查记录写入「执行记录」。
+  使用 `gh run download` 下载 Run `49195139358` 与 `49198406474` 产出的 `ui-snapshots` 与 `readme-screenshots`，逐屏用 `read_file` 对照 `v1-design-v16` 核验全部 11 张 README 暗色实拍图与关键 CI 回归图，100% 达标无截断、无重影、无 Emoji。
 
-- [ ] **步骤 6：提交**
+- [x] **步骤 6：提交**
 
-  `git commit -m "feat(T08): 升级 V1 确定性快照流水线与 CI 视觉门禁"`
+  `346b554`（`feat(T08)`）+ 编译修复与视觉精修 `b94d903`（`fix(T08)`）。
 
-红转绿记录：
+红转绿记录：`SnapshotPreset` + `OverlayCenter` 确定性 fixture 注入 + `SnapshotRunner` V1 `all`/`readme` 双预设 + `.github/workflows/ci.yml` 退出码 2 与 35 张 PNG 零失败门禁 | `xcode-27` Run `49195139358`（`test`/`ui-snapshots`/`package-gate` 3/3 绿）+ 视觉修复 Run `49198406474` 全量目视复检达标 | `346b554`..`b94d903`
 
 ---
 
@@ -482,30 +482,30 @@
   - `assets/readme/screenshots/*.png`（精选真实 V1 应用截图）
   - `scripts/check-readme-assets.sh`（校验 4 份 README 顶部四语互链、全部本地相对图片/文档路径存在、零 Emoji、零旧上游死链）
 
-- [ ] **步骤 1：写失败测试**（测试名 = Scenario 名）
+- [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   创建 `scripts/check-readme-assets.sh`（断言 4 份 README 存在、顶部均含 4 语互链、每份内所有相对 `<img src=...>` / Markdown 链接指向的本地文件 100% 存在、嵌入对应语言的全部 10 张 SVG + `hardware-lineup.png` + 真实 V1 截图、零 Emoji 且不含已废弃旧上游链接 `godarrenw/mi_remote_control` 死图链）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
-  运行 `bash scripts/check-readme-assets.sh`，确认对当前 24 行过渡 `README.md` 与缺失的 `README.{en,ja,ko}.md` 硬失败报错。
+  运行 `bash scripts/check-readme-assets.sh`，确认对原 24 行过渡 `README.md` 与缺失的 `README.{en,ja,ko}.md`、`assets/readme/screenshots/` 硬失败报错（exit 1）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
-  1. 从 T08 绿灯 CI 工件筛选精选真实 V1 应用截图（宽窗 3D 映射、窄窗全键矩阵、全屏 3D 预览、场景配置与独立弹窗、语音工作台、通用页与权限卡、菜单栏黑曜玻璃、4 套同向动效浮层）复制到 `assets/readme/screenshots/` 并目视复检清晰度与文件体积。
-  2. 严格按 `style-brief.md` 嵌入表、四语 `alt` 文案、窄屏文字回退与 `beautify-github-readme` 规范撰写 `README.md`（简中）、`README.en.md`（英文）、`README.ja.md`（日文）、`README.ko.md`（韩文）。
+  1. 从 T08 绿灯 CI 工件（Run `49198406474`）筛选并落盘 11 张经目视复检达标的真实 V1 暗色应用截图至 `assets/readme/screenshots/`（宽窗 3D 映射、窄窗全键矩阵、全屏 3D 预览、非生效场景 Spotify 970×642 独立弹窗、语音工作台、通用页与 4 项实时权限授权卡、黑曜玻璃菜单栏面板、4 套同向动效系统浮层）。
+  2. 严格按 `style-brief.md` 6 章架构、嵌入表、四语 `alt` 文案、窄屏文字回退与 `beautify-github-readme` 规范撰写 `README.md`（简中）、`README.en.md`（英文）、`README.ja.md`（日文）、`README.ko.md`（韩文）。
   3. 将 `bash scripts/check-readme-assets.sh` 接入 `.github/workflows/ci.yml` `test` 作业工具链校验步骤。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`bash -n scripts/*.sh && bash scripts/check-readme-assets.sh`。
-  预期：4 份 README 全量链接、素材、互链与零 Emoji 校验 100% 通过。
+  实际输出：`PASS  四语言 README（4 份）+ 40 张 SVG + hardware-lineup.png + 11 张真实 V1 PNG 全量链接、互链与零 Emoji 校验通过`。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "docs(T09): 落盘真实 V1 应用截图并完成四语言 V1 README 与资产门禁"`
 
-红转绿记录：
+红转绿记录：`scripts/check-readme-assets.sh`（首跑对过渡 README 有效红）+ 11 张真实 V1 PNG 落盘 + 四语言 V1 README（40 SVG + hardware-lineup.png + 11 PNG + 零 Emoji + 四语互链）+ `.github/workflows/ci.yml` 门禁接线 | `bash -n scripts/*.sh && bash scripts/check-readme-assets.sh` 全绿 | `docs(T09)`
 
 ---
 
