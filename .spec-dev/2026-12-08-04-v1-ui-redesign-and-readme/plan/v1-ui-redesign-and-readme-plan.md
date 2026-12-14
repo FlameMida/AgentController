@@ -512,4 +512,35 @@
 ## 执行记录
 
 - **工作区与分支**：`.worktrees/plan/2026-12-08-04-v1-ui-redesign-and-readme` · 分支 `plan/2026-12-08-04-v1-ui-redesign-and-readme`（基线 `1d90555`）
-- **旧 UI Spec 取代记录**：特性分支首提交已按 `spec-lifecycle.md` 将 `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` 翻为 `status: superseded` 并设置 `superseded_by: ".spec-dev/2026-12-08-04-v1-ui-redesign-and-readme/spec/v1-ui-redesign-and-readme-design.md"`；本 spec 保持 `status: draft` 直至交付合并。
+- **旧 UI Spec 取代记录**：特性分支首提交 `85b929a` 已按 `spec-lifecycle.md` 将 `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` 翻为 `status: superseded` 并设置 `superseded_by: ".spec-dev/2026-12-08-04-v1-ui-redesign-and-readme/spec/v1-ui-redesign-and-readme-design.md"`；本 spec 保持 `status: draft` 直至交付合并。
+- **CI 验绿记录**：
+  - Run `49195139358`（`bed558e`）：`test`、`ui-snapshots`、`package-gate` 3/3 绿；目视核验发现全屏 3D 退场刷新残留、首帧宽窗夹窄、顶部灵动岛投影缓冲裁切与标签省略、通用页第 4 项权限位于折线之下 4 处细节并完成精修（`b94d903`）。
+  - Run `49198406474`（`b94d903`）：`test`、`ui-snapshots`、`package-gate` 3/3 绿；下载全量 `readme-screenshots` 逐屏目视复核 100% 达标，落盘 `assets/readme/screenshots/` 与四语言 README（`e1a85e3`）。
+  - Run `49202423852`（`3736106`，收口双审全部修复后）：`test`（5m1s，含 `--self-test` 全套与 `scripts/check-readme-assets.sh`）、`ui-snapshots`（4m4s，24 张 `all` + 11 张 `readme` 零失败 + 退出码 2 负例 + PNG 魔数头校验）、`package-gate`（10m5s，固定证书 `AgentController Dev` 打包 + `package-lint.sh` + 全套资产负例拦截 + `AgentController-Test.zip`）3/3 全绿，并同步刷新 `assets/readme/screenshots/` 中与终版代码完全一致的 PNG。
+- **双路独立只读审查处置（`git diff 1d90555...e1a85e3`）**：
+  - **高危**：0 项（两路审查均确认零高危、零 Emoji、零 HID Seize、BlackHole 严格绑定、启动不写外部 Hooks 配置、不静默触发屏幕录制系统弹窗、固定签名与 Bundle ID 完好）。
+  - **中危（全部 100% 修复于 `96a8e6d` + `3736106`）**：
+    1. `WindowPreviewCapturer` 改用 `Dictionary(..., uniquingKeysWith:)` 防止 `SCShareableContent` 重复 `windowID` 崩溃，并在异步循环内严格 `guard let self, !Task.isCancelled` 与清理 `activeTask`。
+    2. `OverlayCenter` 高危确认期间拦截无关按键不再重启 10s 空闲计时；三个 `RunLoop.main` 定时器改用单调令牌 + `MainActor.assumeIsolated` 消除过时任务竞态；`SystemMenuView.dangerTile` 鼠标拖离 `184×82` 区域即刻取消确认并随 `dangerHold.activeIndex` 外部取消同步复位；补充 `deinit` 防御性清理。
+    3. `GeneralPage` 权限胶囊对齐 Spec 原文（`.denied`/`.unknown` 统一为必填 `未授权` / 可选 `可选 · 未开启`）；AI Agent Hooks 开关切 `ON` 执行 `ClaudeHooks.install()`，切 `OFF` 按 `settingsURL` 文件存在性执行 `ClaudeHooks.uninstall()`（避免漏清部分或旧版条目）。
+    4. `Fullscreen3DPreviewView` 幕布改经 `GlassSurface.appearance(kind: .darkOverlay, ...)` 与 `.glassSurface(.darkOverlay, in: Rectangle())` 统一通道渲染。
+    5. `ProfilePage` 中 `MappingDetailView.onEdit` 改用 `DispatchQueue.main.async` 错开同级 sheet 切换防竞态；舞台卡片圆角统一 `Radius.card`。
+    6. `SelfTest.swift` + `AppServices.routeSocketEvent` 补强 T05（`.showUI` 放行 / 非 `.showUI` 门控、`Info-app.plist` `LSUIElement=true`、精确 `"可选 · 未开启"` 与必填 `.unknown`、菜单栏跳转真状态变更）与 T07（先 `open("system_menu")` 检验 `true -> false -> false -> true` 完整空闲计时迁移）。
+    7. 四语 README 校准 `macOS 14+ (Apple Silicon)`、`RC001-MS` 厚度 `14.3 mm`、Xcode / Swift 6 构建依赖与小米遥控器配对键（`主页 + 返回` 约 3 秒）；`check-readme-assets.sh` 扩充 Emoji/SVG/路径逃逸检查；`ci.yml` 强制 `snapshot.log` 存在与 PNG 魔数头校验。
+  - **低危采纳与说明**：一并采纳 `AppModel.updateBinding` 清空全空绑定防计数虚高、`FloatingBadgeController.show` 状态去重降频、`ControlModeIslandView` 按遥控器型号动态显示退出键名（TV / 输入源 / 星标）；窄窗展示卡复用抽取记为低优先级后续清理项，未影响当前功能。
+- **需求对账表（12 / 12 全部满足）**：
+
+| # | Spec Requirement | 落盘证据与验证结果 | 状态 |
+|---|---|---|---|
+| R01 | 统一配色与零 Emoji 约束 | `DesignSystem.swift`（`Palette.primary/overrideAmber/surfaceGlassDark/dangerFill`、`GlassKind.darkOverlay`）、`ActionPicker.swift` 与全仓零 Emoji 扫描（源码 + 4 语 README + 40 SVG 全 0 命中） | 已满足 |
+| R02 | 双形态主窗口与侧栏硬件护照 | `SettingsWindow.swift`（`1160×744` / `800×816`、`< 960px` 断点、`224/184px` 侧栏、底部生效场景栏）、`SidebarHeader.swift`（`76/68px` 固定护照）、宽/窄实拍截图目视通过 | 已满足 |
+| R03 | 零跳动检查器与两行场景卡 | `KeyInspectorView.swift`（固定 4 槽 + `60px` 说明槽 + 语音策略 + 折叠高级触发）、`MappingPage.swift`（两行 `SceneModeBanner` + `< 960px` 2 列全键零滚动矩阵） | 已满足 |
+| R04 | 等高 3D/2D 舞台与全屏 3D 预览 | `RemoteStageView.swift`（`448*scale` 严格等高）、`Remote3DSceneView.swift`（`178/148px` 标注与 `< 4pt` 空白短点退出）、`Fullscreen3DPreviewView.swift`（`GlassKind.darkOverlay` 幕布与自适应底栏） | 已满足 |
+| R05 | 场景配置页双路由与非生效独立弹窗 | `ProfilePage.swift`（`ProfileEditRoute` 双路由 + `970×642` `StandaloneProfileEditorSheet` 隔离本地态 + `SheetScaffold` + 异步切换）、`profiles-modal-dark.png` 实拍验证 | 已满足 |
+| R06 | 通用页重构与 4 项实时权限授权卡 | `GeneralPage.swift`（硬件护照 + 4 项实时状态与一键跳转授权卡 `已授权`/`未授权`/`可选 · 未开启` + 刷新与切回刷新 + 安全引擎 + 折叠高级维护 + `v1.0.0` 页脚，零 `seizeDevice`）、`general-permissions-dark.png` 全 4 项首屏可见 | 已满足 |
+| R07 | 默认不在 Dock 常驻防孤儿与 Hooks 边界 | `Resources/Info-app.plist`（`LSUIElement=true`）、`AppModel.hideDockIcon` 锁定 `showStatusItem=true`、`StatusItemController.statusItemBehavior`、`GUIAppDelegate` 动态策略与关窗提示、`AppServices.routeSocketEvent` 保活 `.showUI` | 已满足 |
+| R08 | 恒暗黑曜石液态玻璃菜单栏面板 | `StatusItemController.swift`（`324pt` `.darkOverlay` 面板、实机微缩图、`BatteryGlyph` + `%`、独立「当前启用场景」直达 `映射 ›` 行、保留右键菜单）、`menubar-obsidian-dark.png` 验证 | 已满足 |
+| R09 | 窗口选择器同向动效与 `ScreenCaptureKit` 实图 | `WindowSwitcher.swift`（`WindowPreviewCapturer` 受 `CGPreflightScreenCaptureAccess()` 门控 + 去重防护）、`OverlayCenter.swift`（`matchedGeometryEffect("winFocus")` + 原生结构卡 + 一次性提醒条）、`overlay-window-picker-dark.png` 验证 | 已满足 |
+| R10 | App 控制模式顶部灵动岛三件套 HUD | `OverlayCenter.swift`（持久 `ControlModeIslandView` 4 键条 + 型号自适应退出键 + 恒暗 `HintBarHostView`）、`StatusItemController.swift`（持久去重 `FloatingBadgeController` + `.fullScreenAuxiliary`）、`overlay-control-island-dark.png` 验证 | 已满足 |
+| R11 | 系统功能菜单 3.0s 向上填满安全确认与 8 节点轮盘 | `OverlayCenter.swift`（`confirmHoldSeconds = 3.0`、3 项红标高危、OK/鼠标双持与拖离取消、断连/休眠立即取消、`AppWheelRotation.step` 最短弧 + 无外框 8 节点悬浮玻璃环 + 172px 透镜）、两张浮层实拍图验证 | 已满足 |
+| R12 | 增强型快照流水线与四语言 V1 README 交付 | `main.swift` / `SnapshotRunner.swift`（`--snapshot-preset all|readme`、非法退出码 2）、`assets/readme/screenshots/`（11 张终版实拍 PNG）、`README.{md,en.md,ja.md,ko.md}`、`scripts/check-readme-assets.sh`、`.github/workflows/ci.yml` Run `49202423852` 3/3 全绿 | 已满足 |
