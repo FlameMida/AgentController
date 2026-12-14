@@ -362,7 +362,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
             win("mapping-narrow-800-\(dark ? "dark" : "light")", delay: 1.8) { [self] in
                 closeSheets(); setTheme(dark: dark); setConnected()
                 model.selectedKey = .up
-                openSettings(size: SettingsWindowLayout.narrowSize, page: .mapping)
+                openSettings(size: SettingsWindowLayout.narrowTargetSize, page: .mapping)
             }
         }
         // 3. 多遥控器真实 3D / 静态 2D / G9N9N 侧键 / 全屏 3D 交互预览（兼容 multiRemoteSnapshotNames）
@@ -417,7 +417,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         }
         win(voiceSnaps[2], delay: 1.6) { [self] in
             closeSheets(); setTheme(dark: false); setConnected()
-            openSettings(size: SettingsWindowLayout.narrowSize, page: .voice)
+            openSettings(size: SettingsWindowLayout.narrowTargetSize, page: .voice)
         }
         // 5. 场景配置页 + 非生效场景独立编辑弹窗（970×642）
         let sceneSnaps = Self.sceneSnapshotNames
@@ -535,7 +535,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
         win(r[1], delay: 1.8) { [self] in
             closeSheets(); setTheme(dark: true); setConnected(remoteModel: .rc003, activeSceneID: SceneCatalog.claudeCodeID)
             nav.remoteViewMode = .threeD; nav.remoteAnnotationLayer = .base; model.selectedKey = .up
-            openSettings(size: SettingsWindowLayout.narrowSize, page: .mapping)
+            openSettings(size: SettingsWindowLayout.narrowTargetSize, page: .mapping)
         }
         // 2. 全屏 3D 交互预览
         win(r[2], delay: 2.2) { [self] in
