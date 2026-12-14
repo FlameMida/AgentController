@@ -395,6 +395,8 @@ private struct GlassSheetBackgroundModifier: ViewModifier {
             content.presentationBackground(.regularMaterial)
         case .opaque:
             content.presentationBackground(Color(nsColor: .windowBackgroundColor))
+        case .opaqueDark:
+            content.presentationBackground(Palette.surfaceGlassDark)
         }
     }
 }
