@@ -4195,7 +4195,7 @@ enum SelfTest {
                 center.beginConfirm(index: 10)
                 let startedAndPaused = center.isConfirmingDanger && !center.isOverlayIdleTimerRunning
                 // 确认期间收到无关按键松手不得重启空闲计时器
-                center.handleKeyForTest(ButtonEvent(key: .volUp, isDown: false))
+                center.handleKeyForTest(ButtonEvent(key: .volUp, isDown: false, timeNs: 0))
                 let stillPausedDuringStrayKey = center.isConfirmingDanger && !center.isOverlayIdleTimerRunning
                 center.cancelActiveConfirmForSafety()
                 let cancelledAndResumed = !center.isConfirmingDanger && center.isOverlayIdleTimerRunning
