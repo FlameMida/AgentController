@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: xcode-27
+    runs-on: macos-26
     env:
       HAS_SIGNING: ${{ secrets.AGENTCONTROLLER_SIGNING_P12 != '' }}
     steps:

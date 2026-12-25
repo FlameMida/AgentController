@@ -8,8 +8,8 @@ on:
 
 jobs:
   test:
-    # GitHub 的 macOS 27 镜像标签为 xcode-27（默认 Xcode 27.1 正式版 / macOS 27 SDK）
-    runs-on: xcode-27
+    # 使用 GitHub 主力 Apple Silicon 镜像 macos-26（自带 Xcode 26 / Swift 6.2 / macOS 26 液态玻璃 SDK）
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: 工具链与脚本语法检查
@@ -94,7 +94,7 @@ jobs:
 
   package-gate:
     needs: test
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with:
@@ -218,7 +218,7 @@ jobs:
 
   ui-snapshots:
     needs: test
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: 构建用于界面快照

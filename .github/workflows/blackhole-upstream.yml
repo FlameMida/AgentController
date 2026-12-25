@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   check-upstream:
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: 检测并验签上游 BlackHole 2ch 更新
