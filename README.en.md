@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>Native Swift 6 · Zero Dependencies</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
+  <code>v1.1.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>Native Swift 6 · Zero Dependencies</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
 </p>
 
 ---
@@ -148,7 +148,7 @@ When paired over Bluetooth, AgentController reads HID `VID/PID` or BLE Device In
 
 ### Option A: Download Prebuilt Release (Recommended)
 
-1. Download the latest `AgentController-1.0.0.zip` or `.dmg` from [GitHub Releases](https://github.com/FlameMida/AgentController/releases) and drag `AgentController.app` into `/Applications`.
+1. Download the latest `AgentController-1.1.0.zip` or `.dmg` from [GitHub Releases](https://github.com/FlameMida/AgentController/releases) and drag `AgentController.app` into `/Applications`.
 2. Pair your Bluetooth remote in **System Settings → Bluetooth** (Xiaomi: hold `Home + Back` for ~3s; Google: hold `Back + Home`).
 3. Launch `AgentController` and grant **Bluetooth**, **Input Monitoring**, and **Accessibility** permissions during onboarding (revisit or re-authorize anytime in **General → System Permissions &amp; Authorization**).
 4. If you want remote microphone voice input, install the bundled official Apple-notarized **BlackHole 2ch v0.7.1** driver with one click from onboarding or the **Voice** page.

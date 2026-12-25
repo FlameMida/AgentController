@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <code>v1.0.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>Swift 6 原生 · 零第三方依赖</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
+  <code>v1.1.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>Swift 6 原生 · 零第三方依赖</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
 </p>
 
 ---
@@ -148,7 +148,7 @@
 
 ### 方式 A：下载预构建发布包（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/FlameMida/AgentController/releases) 下载最新的 `AgentController-1.0.0.zip` 或 `.dmg`，将 `AgentController.app` 拖入 `/Applications`。
+1. 前往 [GitHub Releases](https://github.com/FlameMida/AgentController/releases) 下载最新的 `AgentController-1.1.0.zip` 或 `.dmg`，将 `AgentController.app` 拖入 `/Applications`。
 2. 在 macOS「系统设置 → 蓝牙」配对你的蓝牙遥控器（小米遥控器长按「主页 + 返回」约 3 秒进入配对态；Google 遥控器长按「返回 + 主页」）。
 3. 启动 `AgentController`，跟随首次引导依次授予 **蓝牙**、**输入监控** 与 **辅助功能** 权限（后续可随时在「通用 → 系统权限与授权」查看状态并一键复查）。
 4. 如需使用遥控器麦克风进行语音输入，在引导或「语音」页面点击一键安装内置官方原签 **BlackHole 2ch v0.7.1** 虚拟声卡。
