@@ -3805,22 +3805,29 @@ enum SelfTest {
             let backPosAfter = ctrl.currentOrbitOrientation.act(SIMD3<Double>(0, 0, 1))
             let backDragConsistent = simd_dot(backPosAfter - backPosBefore, camRightInWorld) < -0.05
 
-            let presetAnimOK = MainActor.assumeIsolated { () -> Bool in
+            let presetAnimDetail = MainActor.assumeIsolated { () -> (ok: Bool, desc: String) in
                 let scnView = SCNView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
                 scnView.scene = ctrl.scene
                 scnView.isPlaying = false
                 ctrl.attachedView = scnView
                 defer { ctrl.attachedView = nil }
-                ctrl.setCameraPreset(.side, animated: true)
-                let startedPlaying = ctrl.hasActiveOrbitAnimation && scnView.isPlaying
+                // 显式注入 reduceMotion=false（GitHub Actions VM 默认开启系统减少动态效果），验证动画驱动与收尾
+                ctrl.setCameraPreset(.side, animated: true, reduceMotion: false)
+                let startedAnim = ctrl.hasActiveOrbitAnimation
+                let startedPlay = scnView.isPlaying
                 ctrl.renderer(scnView, updateAtTime: 10.0)
                 ctrl.renderer(scnView, updateAtTime: 10.5)
-                let stoppedAfterFinish = !ctrl.hasActiveOrbitAnimation && !scnView.isPlaying
-                return startedPlaying && stoppedAfterFinish
+                let stoppedAnim = !ctrl.hasActiveOrbitAnimation
+                let stoppedPlay = !scnView.isPlaying
+                // 同时验证 reduceMotion=true 时立即跳转且不启动动画循环
+                ctrl.setCameraPreset(.front, animated: true, reduceMotion: true)
+                let snappedImmediately = !ctrl.hasActiveOrbitAnimation && !scnView.isPlaying
+                let ok = startedAnim && startedPlay && stoppedAnim && stoppedPlay && snappedImmediately
+                return (ok, "sAnim=\(startedAnim) sPlay=\(startedPlay) eAnim=\(stoppedAnim) ePlay=\(stoppedPlay) snap=\(snappedImmediately)")
             }
-            expect(backDragConsistent && presetAnimOK,
+            expect(backDragConsistent && presetAnimDetail.ok,
                    "3D 背面拖拽方向不反转且切换视角预设立即驱动 SCNView 渲染循环",
-                   "backDrag=\(backDragConsistent) presetAnim=\(presetAnimOK)")
+                   "backDrag=\(backDragConsistent) presetAnim=\(presetAnimDetail.desc)")
 
             // 终审补强（R1-M5 / R1-M7 / R2-M6 / R2-M8 / R1-H3 断连恢复）
             let allHotspotSpecs: [(RemoteModel, Int)] = [(.rc003, 13), (.rc001, 13), (.g9n9n, 15), (.gy3le, 15)]

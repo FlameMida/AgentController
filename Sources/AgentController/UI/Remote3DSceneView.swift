@@ -838,7 +838,9 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
 
     // MARK: - 相机轨道、预设与背面淡出
 
-    func setCameraPreset(_ preset: Remote3DCameraPreset, animated: Bool) {
+    func setCameraPreset(_ preset: Remote3DCameraPreset,
+                         animated: Bool,
+                         reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
         let dist = Double(max(modelSize.y, 138)) * distanceScale
         let sheetDist = Double(max(CGFloat(modelSize.y), expectedSheetHeightMm)) * distanceScale
         let targetR: Double
@@ -864,7 +866,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         }
         let targetOrientation = Self.orientationForSpherical(theta: targetTheta, phi: targetPhi)
 
-        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if animated && !reduceMotion {
             renderStateLock.lock()
             let fromQ = orbitOrientation
             // 保证四元数点积非负，始终沿最短球面弧插值
