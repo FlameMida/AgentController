@@ -11,15 +11,15 @@
 > 6. 菜单栏的填出气泡在消失回收时消失时间不一致，中间先消失然后两边还会存在一小段时间
 > 7. CMUX中开着agy等agent会跳两次气泡框能解决吗？
 
-完成 AgentController V1.2.1 交互与核心体验修复：彻底移除不适配实机单键上报的 OK 组合键与层 1 引用、修复生效场景下继承槽位编辑与方向键长按/双击完整生命周期、按 macOS 内核边界如实收口安全输入模式（含语音全链路与首帧门控、无 Tap 时独立探测、统一安装/卸载提交与屏底可用键浮层）、修复菜单栏气泡与屏底提示条首帧定位及同步退场，并消除终端/浏览器复合场景切换时的双气泡闪烁、等待期旧宏/旧语音路由误触与轮询抖动。
+完成 AgentController V1.2.1 交互与核心体验修复：彻底移除不适配实机单键上报的 OK 组合键与层 1 引用、修复生效场景下继承槽位编辑与方向键长按/双击完整生命周期、按 macOS 内核边界如实收口安全输入模式（含语音全链路/首帧前音频流配对清理、无 Tap 时独立探测、不可变设备绑定提交与屏底可用键浮层）、修复菜单栏气泡与屏底提示条首帧定位及同步退场，并消除终端/浏览器复合场景切换时的双气泡闪烁、等待期旧宏/旧语音路由误触与轮询抖动。
 
 **成功标准**：
 1. OK 组合键运行时代码、`OKComboHintView`、检查器第 4 槽、舞台「按住 OK 组合」标签、内置预设 `layers["1"]`、`KeyBinding.gesture` / `MappingSlot.gesture`、层 1 动作入口及关联 Markdown spec/plan/文档条目全部清除；`MappingConfig.currentVersion` 升至 `15`，v14→v15 前向迁移幂等清理 `layers["1"]`、`.layerMomentary(1)`/`.layerToggle(1)`（含宏步骤），先将空 `layers` 字典归一化为 `nil` 再清除变空键条目且无损保留其余自定义绑定；系统功能菜单高危项「按住 OK 3 秒确认」完整保留。
 2. 非全局生效场景下编辑 `[继承]` 或存在回退动作的槽位：选「无」按「移除覆盖后是否仍有有效回退动作」决定写入 `Action.none` 或 `nil`，支持一键恢复继承，行尾提供快捷改全局入口；独立编辑弹窗切至全局时整窗统一绑定局部 `activeEditingProfileID` 且绝不污染主映射页视图范围、`selectedKey` 或实时 `activeScene`；层 2 退出提示由结构化 `LayerState` 与单一解析器 `ControlModeExitHint.resolve` 统一驱动 HUD、键表与屏底提示条。
-3. 方向键基础态短按维持原生光标保护；使用统一 `effectiveAction(_:)` 判定（消除 Swift `Action?` 与 `Optional.none` 歧义），未绑定有效长按与双击的方向键维持零延迟原生直通与连发；已绑定长按或双击（含仅绑双击无长按的 75ms 按住连发）时在基础态正常触发，跨外部应用切换同步无条件取消上一激活代际的引擎在途定时并保留 `nativeHeld` 配对零卡键。
-4. Secure Input 开启保护态（`.secureInputBase`）下，方向/OK/音量±（及 Google 静音）维持系统原生、其余 `relayTable + silentUsages` 键静默映为 `F21`、`IOHIDOnlyFilter` 放行空集；即使 `makeTap()` 失败，Secure Input 探测仍独立启动以驱动 `VoiceBridgeApp` 全链路阻断（新 ATVV、已进入预卷的 `pendingHoldGate`、尚未首帧激活的 `pendingMicSwitch`/`pendingTrigger`、物理短按与主线程异步提交前复检，仅保留已正式激活录音的松手收尾）；全部安装、健康重装与失败卸载入口经带单调代际与设备身份的统一提交协议更新或撤回提示；同步退出锁定层/浮层/鼠标模式并在屏底展示仅含真实可用原生键的非抢焦浮层；暂停态（`.secureInputPaused`）最高优先全静默。
+3. 方向键基础态短按维持原生光标保护；使用统一 `effectiveAction(_:)` 判定（消除 Swift `Action?` 与 `Optional.none` 歧义），未绑定有效长按与双击的方向键维持零延迟原生直通与连发；已绑定长按或双击（含仅绑双击无长按的 75ms 按住连发）时在基础态正常触发；跨外部应用切换同步无条件取消上一激活代际的全部引擎定时器（含独立逃生定时器 `escapeSeq`）、经激活代际过滤尚未在主线程开始执行的旧动作与旧语音短按闭包，并保留 `nativeHeld` 配对零卡键。
+4. Secure Input 开启保护态（`.secureInputBase`）下，方向/OK/音量±（及 Google 静音）维持系统原生、其余 `relayTable + silentUsages` 键静默映为 `F21`、`IOHIDOnlyFilter` 放行空集；即使 `makeTap()` 失败，Secure Input 探测仍独立启动以驱动 `VoiceBridgeApp` 全链路阻断（新 ATVV、预卷 `pendingHoldGate`、未首帧激活会话的 `pendingMicSwitch`/`pendingTrigger` 与已启动音频流配对 `sink.streamStopped()`、物理短按与主线程异步提交前复检，仅保留 `sessionEngaged == true` 已正式启动录音的松手收尾）；全部安装、设备切换与卸载入口经不可变 `(mode, deviceIdentity)` + 单调 `mappingStateEpoch` 统一提交并在失败/卸载/停止时同步清空 `installedMode` 与 `installedDeviceIdentity`；同步退出非基础态并在屏底展示仅含真实可用原生键的非抢焦浮层；暂停态（`.secureInputPaused`）最高优先全静默。
 5. 菜单栏气泡与屏底提示条基于常驻值类型内容视图先去重、再脱离活动动画完成离屏有效测宽与 `CATransaction` 帧提交，再经 4 态机与单调 `animationGeneration` 以整窗级 `NSAnimationContext` 同步淡入淡出，无错位首帧、无分层退场、无重入卡态或误隐藏。
-6. 切入复合宿主（终端 / 浏览器 / WebApp）时，在 `0ms` 同步完成引擎输入归属切换（无条件取消旧 App 在途定时器）并即时更新语音路由与 `activeSceneProfileSnapshot`，UI 场景通知与气泡则由激活定型状态机等待首轮探测（`< 250ms`）一次发布（独立非阻塞队列 `250ms` 宿主兜底，迟到结果一律落终态 `.settled`）；等待期 Hook/配置热更新不复用旧快照；非新鲜重算在单次 `sceneLock` 临界区内完成绝不回写旧快照；`ps` 管道读超时一律判为探测失败返回 `nil`；按宿主保留 `sawClaudeProcessInHost` 清理跨切窗已退出 Claude Hook；轮询 1–2 次失败防抖、第 3 次连续失败覆写干净宿主快照回退。
+6. 切入复合宿主（终端 / 浏览器 / WebApp）时，在 `0ms` 同步完成引擎输入归属切换并经单一串行提交边界原子更新 `activeSceneProfileSnapshot`、`voiceRuleStore` 与 `VoiceBridgeApp` 策略（消除配置保存与探测交错覆盖），UI 场景通知与气泡则由激活定型状态机等待首轮探测（`< 250ms`）一次发布（独立非阻塞队列 `250ms` 宿主兜底，迟到结果一律落终态 `.settled`）；等待期 Hook/配置热更新不复用旧快照；非新鲜重算在单次 `sceneLock` 临界区内完成绝不回写旧快照；`ps` 管道读超时一律判为探测失败返回 `nil`；按宿主保留 `sawClaudeProcessInHost` 清理跨切窗已退出 Claude Hook；轮询 1–2 次失败防抖、第 3 次连续失败覆写干净宿主快照回退。
 7. `./build.sh` 编译通过，全量 `--self-test` 与零 Emoji 校验全绿，旧冲突与编译阻断自测按完整对照清单准确替换、核心回归断言全部保留。
 
 ## 非目标
@@ -27,15 +27,16 @@
 - 不为多键上报遥控器保留 OK 组合键或层 1 兼容层/隐藏入口。
 - 不在 Secure Input 下尝试通过 `hidutil` 重映射小米返回键 `0x07:0xF1`（已有实机铁律 `KeyRemapper.swift:31` / `CLAUDE.md:57` 确认 `0xF1` 超出标准键盘范围、`hidutil` 不认且系统忽略），也不引入菜单栏快捷宏或 BLE 非 HID 补位触发。
 - 不修改系统功能菜单高危项（退出当前 App / 锁屏 / 显示器睡眠）的「持续按住 OK 3.0s 确认」机制。
+- 不中断已经在主线程 `ActionRunner` 中开始逐字符执行的宏（跨应用激活代际过滤覆盖尚未开始执行的主线程排队动作）。
 - 不删除 `Presets.coreGestures` 中的层 2 与层 3 绑定（仅剥离其中的 `layers["1"]`）。
 - 不改动 `.spec-dev/` 下已归档的历史静态 HTML 原型文件，仅清理 Markdown spec/plan 与根目录文档中的受影响条目。
 - **不可接受的结果**：
   1. 清理 OK 组合键时误删系统功能菜单 3.0s 按住 OK 确认、层 2/3 功能或丢失旧 `config.json` 中非层 1 的用户自定义宏/快捷键，或遗留 `layers: {}` 空键污染覆盖计数。
   2. 独立编辑弹窗切至全局视图时出现标题/舞台/重置按钮与检查器目标不一致，或污染主映射页 `mappingViewScope`、`selectedKey` 或实时 `activeScene`。
-  3. 在 `Action?` 上误写 `!= .none` 导致 `Action.none` 被当作有效动作；或仅绑定双击的方向键长按被吞；或未绑定长按/双击的方向键失去原生连发；或跨应用切换（含同为 `global` 或同继承宏）漏取消旧按压定时器或造成原生方向键卡键。
-  4. Secure Input 保护态或暂停态下，预卷长按到期、未首帧激活的 `pendingMicSwitch`/`pendingTrigger`、Tap 创建失败场景、实体语音短按异步提交或新 ATVV 会话绕过门控执行，或破坏 `oursSrcs` 所有权，或被迫卸载映射后残留虚假安全提示。
+  3. 在 `Action?` 上误写 `!= .none` 导致 `Action.none` 被当作有效动作；或仅绑定双击的方向键长按被吞；或未绑定长按/双击的方向键失去原生连发；或跨应用切换后旧 App 已排队主线程动作、语音短按或独立逃生定时器在新 App 执行，或造成原生方向键卡键。
+  4. Secure Input 保护态或暂停态下，预卷长按、未首帧会话（或遗漏 `sink.streamStopped()` 配对导致音频流泄漏）、Tap 创建失败场景、实体语音短按或新 ATVV 会话绕过门控；或跨设备安装向错误设备写入并误判成功；或被迫卸载后残留虚假安全提示。
   5. 菜单栏气泡在 `.showing` 同快照重入卡死于 `.showing`、在 `.hiding` 无效测宽破坏原隐藏回调，或在快速 `show -> hide -> show` 中被旧完成回调误隐藏。
-  6. 切入普通桌面 App 引入探测延迟；在复合宿主 `250ms` 等待窗口内旧 App 的宏或旧场景语音工具/语音短按宏仍被触发；`ps` 读管道超时被误判为成功空数组 `[]`；或同代际 Hook 锁外旧快照覆写最新失败回退结果。
+  6. 切入普通桌面 App 引入探测延迟；并发配置保存与首轮探测导致 `activeSceneProfileSnapshot` / `voiceRuleStore` / `VoiceBridgeApp` 策略不一致；`ps` 读管道超时被误判为成功空数组 `[]`；或同代际 Hook 锁外旧快照覆写最新失败回退结果。
 
 ## 关键决策
 
@@ -78,24 +79,31 @@
     - 若 `layerState.momentaryLayer == 2` 且 `let owner = layerState.momentaryOwner`：
       - `layerState.lockedLayer == 0` → 提示「松开 `<owner>` 退出」（松开回基础层 0）；
       - `layerState.lockedLayer == 3` → 提示「松开 `<owner>` 回导航模式」（松开回锁定层 3）；
-      - `layerState.lockedLayer == 2` → 松开仍留在锁定层 2，故不宣称「松开退出」，按下方锁定层 2 规则展示真实退出方式！
+      - `layerState.lockedLayer == 2` → 松开仍留在锁定层 2，按下方锁定层 2 规则展示真实退出方式！
     - 否则（锁定层 2）：检查该机型退出键（`tv`/`star`/`inputSource`）在层 2 的实际解析结果（`binding.layers?["2"] ?? binding.tap`）；仅当等于 `.layerToggle(2)` 时展示「再按 `<退出键>` 退出」，若已被 `Action.none` 禁用或改绑其他动作，统一展示逃生提示（`长按 菜单/YouTube 退出`）。
 - **快捷改全局与独立弹窗一致性**：
   - `KeyInspectorView` 新增 `onEditGlobal: (() -> Void)? = nil`；当 `profile != "global"` 且 `res.source == .inherited` 且 `onEditGlobal != nil` 时，行尾在与 `[专属]` 恢复按钮相同的 `22×22` 位置渲染 `globe` 按钮（保持 `0.0px` 高度不变）。
   - 主映射页传入 `{ model.mappingViewScope = .global }`（保持 `model.selectedKey` 不变）。
   - `StandaloneProfileEditorSheet` 维护弹窗局部 `@State private var editingGlobal = false` 与统一派生 `activeEditingProfileID = editingGlobal ? "global" : profileID`，标题/Logo/徽章（含 `返回「<原场景名>」` 按钮）、宽/窄 `RemoteStageView`、`NarrowRemoteKeyMatrix`、`KeyInspectorView`（全局态不传 `onEditGlobal`）及「重置为预设」按钮全部绑定同一 `activeEditingProfileID`，全程不修改 `model.mappingViewScope` / `model.selectedKey` / `model.activeScene`。
 
-### 3. 方向键长按/双击与跨激活同步输入归属（代理工程裁决 + 既有约束）
+### 3. 方向键长按/双击与跨激活同步输入归属（含主线程代际过滤与逃生定时取消）（代理工程裁决 + 既有约束）
 - **动态直通**：`MappingEngine.publishTapRoute()` 使用 `effectiveAction` 判定 `hasEffectiveHold = (effectiveAction(b?.hold) != nil)` 与 `hasEffectiveDouble = (config.settings.doubleMs > 0 && effectiveAction(b?.double) != nil)`，仅当 `!hasEffectiveHold && !hasEffectiveDouble` 时将方向键纳入 `nativeDirections`。`doubleAction(for:)` 放行 `.up/.down/.left/.right`（继续屏蔽 `.back`）。
 - **无有效长按的持续按压处理**：
   - 层 0 方向键仅绑有效 `double`（`effectiveAction(b?.hold) == nil`，含 `hold == nil` 与 `hold == Action.none`）时，按住达 `holdMs` 置 `holdFired = true`，立即输出一次原生方向键并每 `75ms` 连发原生方向键直至松开或状态取消，松开时结束连发而不进入 `waitingDouble`。
   - 非方向、非返回键在 `effectiveAction(b?.hold) == nil` 时，`onHoldTimer` 不置 `holdFired = true`，松开仍正常走 `tap`。
-- **同步外部激活边界与同应用内切换取消规则**：
-  - **跨外部应用激活（`MappingEngine.switchActiveProfileForExternalActivation(_ bundleID: String?)`）**：通过 `dispatchSync` 在引擎串行队列上**同步完成**（方法返回前已更新 `activeBundleID`/`activeOverlay` 并发布新 `tapRoute`；因引擎队列只向主线程异步派发 `mainDispatch`，无死锁风险），且**无条件**作废上一激活代际的全部 `.waitingDouble`（`seq &+= 1, phase = .idle`）与全部 `.down` 引擎按压/hold/连发定时器（`seq &+= 1, phase = .consumed`，若持有 `momentaryOwner` 保留松开回落清理）——无论前后两个 App 是否同解析为 `"global"` 或继承相同全局宏，绝不把旧 App 的按压带入新 App。
+- **同步外部激活边界、主线程排队动作代际过滤与逃生定时取消**：
+  - `MappingEngine` 维护线程安全的单调激活代际 `activationEpochLock: OSAllocatedUnfairLock<UInt64>`（`currentActivationEpoch() -> UInt64`）。
+  - **跨外部应用激活（`MappingEngine.switchActiveProfileForExternalActivation(_ bundleID: String?)`）**：通过 `dispatchSync` 在引擎串行队列上**同步完成**（生产引擎队列只向主线程异步派发 `mainDispatch`，不反向同步等主线程；测试注入的同步调度器直接就地执行），方法返回前原子完成：
+    1. 递增 `activationEpoch`；
+    2. **无条件**作废上一激活代际的全部 `.waitingDouble`（`seq &+= 1, phase = .idle`）、全部 `.down` 引擎按压/hold/连发定时器（`seq &+= 1, phase = .consumed`，若持有 `momentaryOwner` 保留松开回落清理）以及**独立全局逃生定时器（`escapeSeq &+= 1`）**——无论前后两个 App 是否同解析为 `"global"`、是否继承相同全局宏，或是否处于浮层捕获（无键 `.down` 状态）；
+    3. 更新 `activeBundleID`/`activeOverlay` 并同步发布新 `tapRoute`。
+  - **主线程已排队动作与语音短按的代际过滤**：
+    - `MappingEngine.runAction(_:)` 投递 `mainDispatch` 时捕获当前 `epoch = currentActivationEpoch()`，主线程闭包实际调用 `runner.run(action)` 前复检 `currentActivationEpoch() == epoch`，过期则丢弃并记日志（不误发至新 App）；
+    - `VoiceBridgeApp` 实体语音短按在 `sessionQueue` 产出 `shortTapAction` 时捕获当前 `epoch = engine.currentActivationEpoch()`，在 `DispatchQueue.main.async` 调 `km?.runner.run(action)` 前同时复检 `!voiceApp.isActionExecutionBlocked && km?.engine.currentActivationEpoch() == epoch`，过期或被阻断即丢弃。
   - **同应用内变化（`_setConfig` / `recomputeLayer` / 同代际宿主→子场景升级）**：取消全部 `.waitingDouble`，并对 `.down` 中有效绑定或所在层已变化的键作废在途 hold/连发定时器并置 `.consumed`（保留 `momentaryOwner` 清理）。
   - **`TapEngine.nativeHeld` 配对**：在常规应用切换/切层/配置更新时保持不动，确保已发原生 `keyDown` 必配对原生 `keyUp`（零卡键）；暂停、断连、重建 tap 与进入 Secure Input 时由 `releaseNativeHeld()` 补发原生 `keyUp`。
 
-### 4. 安全输入模式（Secure Input）防误触收口、语音全链路（含首帧/无 Tap）门控与统一安装/卸载提交（用户明确决定 + 硬件实证）
+### 4. 安全输入模式（Secure Input）防误触收口、语音全链路（含首帧前配对停流/无 Tap 探测）与不可变设备提交（用户明确决定 + 硬件实证）
 - **四态映射矩阵（严格保持 `oursSrcs` 为 `.relay` 源键集合子集）**：
   - `KeyRemapper.MappingMode` 收口为 `.relay`、`.secureInputBase`、`.secureInputPaused`、`.secureInputPassthrough` 四态（删除 `.secureInputCaptured`）。
   - `KeyRemapper.nativeInSecureInput = [.up, .down, .left, .right, .ok, .volUp, .volDown, .mute]`（64 位 `pairs(for:model:)` 与 32 位 `pairs(for:)` 小米重载一致）。
@@ -107,21 +115,30 @@
 | 形态 | 小米 `hidutil` 写入 | Google `hidutil` 写入 | `IOHIDOnlyFilter.allowedKeys` | `VoiceBridgeApp` 语音全链路门控 |
 |---|---|---|---|---|
 | `.relay` | 11 中转键 → F13–F20/Keypad + 语音 F5 → F21 | 11 中转键 → F13–F20/Keypad + 语音 → F21 | `iohidDirectKeys`（小米 1 键 / Google 各 4 键） | 正常放行（未暂停时） |
-| `.secureInputBase` | `home/menu/tv/power` + 语音 F5 → F21；方向/OK/音量± 原生 | `home/playPause/power` + 语音 → F21；方向/OK/音量±/静音 原生 | `[]`（应用丢弃全部直读键，不转发执行） | **全链路阻断**（新 ATVV、预卷 `pendingHoldGate`、未首帧 `pendingMicSwitch`/`pendingTrigger`、短按与主线程异步复检）；仅保留已触发录音松手收尾 |
-| `.secureInputPaused` | 全部 11 中转键 + 语音 F5 → F21（最高优先） | 全部 11 中转键 + 语音 → F21（最高优先） | `[]` | **全链路阻断**；仅保留已触发录音松手收尾 |
+| `.secureInputBase` | `home/menu/tv/power` + 语音 F5 → F21；方向/OK/音量± 原生 | `home/playPause/power` + 语音 → F21；方向/OK/音量±/静音 原生 | `[]`（应用丢弃全部直读键，不转发执行） | **全链路阻断**（新 ATVV、预卷 `pendingHoldGate`、未首帧会话取消并配对 `sink.streamStopped()`、短按与主线程复检）；仅保留 `sessionEngaged == true` 已启动录音的松手收尾 |
+| `.secureInputPaused` | 全部 11 中转键 + 语音 F5 → F21（最高优先） | 全部 11 中转键 + 语音 → F21（最高优先） | `[]` | **全链路阻断**；仅保留 `sessionEngaged == true` 已启动录音的松手收尾 |
 | `.secureInputPassthrough` | 仅语音 F5 → F21，其余原生透传 | 仅语音 (`0x0C:0x0221`, `0x07:0x3E`) → F21，其余原生透传 | `[]` | 正常放行（关闭安全输入保护） |
 
-- **语音全链路门控与无 Tap 独立探测**：
-  - **独立于 Tap 创建**：`TapEngine.start()` 即使 `makeTap()` 失败（例如辅助功能未授权），仍 MUST 在 `healthQueue.sync` 内执行初次 `secureInputProbe()`、同步触发 `onVoiceSecureBlockChanged?(secure && takeoverEnabled)` 并启动 `startSecureTimerOnce()`（此时因无 tap 不安装 `hidutil`、`publishedSecureTip` 保持 `false`，但 `VoiceBridgeApp` 的安全输入门控仍全程生效）。
+- **语音全链路门控、首帧前音频资源配对关闭与无 Tap 独立探测**：
+  - **独立于 Tap 创建**：`TapEngine.start()` 即使 `makeTap()` 失败（例如辅助功能未授权），仍 MUST 在 `healthQueue.sync` 内执行初次 `secureInputProbe()`、同步触发 `onVoiceSecureBlockChanged?(secure && takeoverEnabled)` 并启动 `startSecureTimerOnce()`（此时因无 tap 不安装 `hidutil`、`publishedSecureTip` 保持 `false`，但 `VoiceBridgeApp` 安全输入门控仍全程生效）。
+  - **区分 `sessionEngaged` 与 `triggered`**：`VoiceBridgeApp` 独立维护 `sessionEngaged: Bool`（首帧真正执行切麦或音频转发/触发时置 `true`，覆盖 CLI 仅转发音频不触发语音工具的模式）与 `triggered: Bool`（仅 `doTrig == true` 触发语音工具热键时置 `true`，确保 `triggerEndHandler()` 严格配对）。
   - **`VoiceBridgeApp` 完整阻断生命周期（`sessionQueue` 内原子执行）**：
-    - `secureInputBlocked = true` 或 `suspended = true` 时：① 立刻中止尚未激活的 `pendingHoldGate`（清预卷帧、作废令牌、释放继承还麦、按需停 ATVV）；② 若已进入 `sessionActive` 但尚未真正切麦/触发语音工具（`!triggered && (pendingMicSwitch || pendingTrigger)`，即 `AUDIO_START` 之后、首帧到达之前进入保护态），立刻清空 `pendingMicSwitch`/`pendingTrigger`、置 `sessionIgnored = true`/`sessionActive = false`、必要时释放已继承切麦并通知 `onRequestStopATVV` 与 `onVoiceActive?(false)`；③ 仅对已经 `triggered == true` 的正式录音保留松手停麦、还麦与 `triggerEndHandler()` 配对。
-    - `shouldAcceptATVVSession`、`atvvVoiceStarted()`、`completeHoldGateIfStillPending(token:)`、`engageMicAndTriggerIfPendingLocked()`（最终防线）及 `handlePhysicalVoiceKey` 短按分支全部校验 `!_suspended && !_secureInputBlocked && !_keyLearnActive`；`onVoiceShortTapAction` 在 `DispatchQueue.main.async` 执行 `runner.run(action)` 前再次复检 `voiceApp.isActionExecutionBlocked == false`。
-- **统一安装/卸载提交协议（带单调代际与设备身份）**：
+    - `secureInputBlocked = true` 或 `suspended = true` 时：
+      1. 立刻中止尚未激活的 `pendingHoldGate`（清预卷帧、作废令牌、释放继承还麦、按需停 ATVV）；
+      2. 若 `sessionActive && !sessionEngaged`（`AUDIO_START` 已调 `beginImmediateSessionLocked()`，但首帧尚未执行 `engageMicAndTriggerIfPendingLocked()`）：
+         - 清空 `pendingMicSwitch = false`、`pendingTrigger = false`；
+         - **若 `sessionForwardAudio == true`，立刻配对调用一次 `sink.streamStopped()`**（防止音频流永不关闭）；
+         - 若 `sessionSwitchedMic == true`（继承自待还麦窗口），立即调用 `micRestoreHandler()`；
+         - 清零全部会话锁存（`sessionActive = false`、`sessionIgnored = true`、`sessionForwardAudio = false`、`sessionSwitchedMic = false`、`sessionTrigger = false`、`triggered = false`、`sessionEngaged = false`），并通知 `onRequestStopATVV` 与 `onVoiceActive?(false)`；此后迟到 `atvvAudioFrame` 丢弃不写入 `sink`，迟到 `atvvVoiceStopped` 不重复调用 `sink.streamStopped()`；
+      3. 仅对已经 `sessionEngaged == true` 的正式录音保留松手停流（`sink.streamStopped()`）、还麦与 `triggered == true` 时的 `triggerEndHandler()` 配对。
+    - `shouldAcceptATVVSession`、`atvvVoiceStarted()`、`completeHoldGateIfStillPending(token:)`、`engageMicAndTriggerIfPendingLocked()`（最终防线：命中阻断时执行与上述第 2 条一致的完整中止与停流清理）及 `handlePhysicalVoiceKey` 短按分支全部校验 `!_suspended && !_secureInputBlocked && !_keyLearnActive`。
+- **统一安装/卸载提交协议（不可变目标参数绑定 + 单调代际 + 完整清零）**：
   - 沿用 `TapEngine` 250ms 轮询 × 连续 2 次命中进入防抖（进入约 250–500ms 检测窗口，退出 0ms + 前台/焦点切换即时复检）；确认进入 `.secureInputBase` 时同步退出非基础态（`lockedLayer = 0`、`momentaryLayer = nil`、关闭活动浮层与 `MouseMode`）。
+  - **不可变安装目标绑定**：`KeyRemapper.install(mode: MappingMode, device: DeviceIdentity, ...)` 与 `KeyRemapper.switchDevice(to: DetectedRemote, mode: MappingMode, ...)` 均显式接收并校验不可变 `(mode, device)` 参数，并返回实际写入结果 `(installedOK: Bool, actualMode: MappingMode, actualDevice: DeviceIdentity)`——绝不在 `install()` 内隐式读取可能滞后于 `TapEngine` 目标状态的全局 `RemoteIdentity.activeModel` / `matching`。
   - `TapEngine` 在 `stateLock` 内维护单调递增 `mappingStateEpoch: UInt64`、`targetMode`、`targetDeviceIdentity`（`(model, vendorID, productID)`）、`installedMode`、`installedDeviceIdentity` 与 `publishedSecureTip`：
-    - 每次目标变化（`applySecureInput`、`setSecureInputTakeoverEnabled`、`setSuspended`、`switchRemoteDevice`、`stop`）递增 `mappingStateEpoch`。
-    - **全部安装入口**（`start`、`applySecureInput`、`setSecureInputTakeoverEnabled`、`setSuspended`、`reinstallMapping`、`switchRemoteDevice`、`healthCheck` 重建与直接自动重装）执行 `KeyRemapper.install()` 前捕获 `(epoch, mode, device)`，统一经 `commitInstallOutcomeAndPublishLocked(epoch:attemptedMode:attemptedDevice:installedOK:)` 提交——若 `epoch != mappingStateEpoch || attemptedMode != targetMode || attemptedDevice != targetDeviceIdentity` 则丢弃过期结果；成功则更新 `installedMode`/`installedDeviceIdentity`、上报 `onMappingState?(true)` 并按 `desiredTip = (attemptedMode == .secureInputBase)` 差量广播 `onSecureInputChanged?(desiredTip)`；失败则清空 `installedMode`、上报 `onMappingState?(false)` 且若 `publishedSecureTip == true` 撤回为 `false`。
-    - **全部卸载/停止入口**（`healthCheck` 无法恢复被迫卸载、`recoverDisabledTap` 无法恢复被迫卸载、`stop()`）统一经 `commitUninstallAndRevokeTipLocked()`：清空 `installedMode`/`mappingInstalled`、上报 `onMappingState?(false)`，并在 `publishedSecureTip == true` 时立刻撤回 `onSecureInputChanged?(false)`。
+    - 每次目标变化（`applySecureInput`、`setSecureInputTakeoverEnabled`、`setSuspended`、`switchRemoteDevice`、`stop`）递增 `mappingStateEpoch` 并更新 `targetMode` / `targetDeviceIdentity`。
+    - **全部安装与切换入口**（`start`、`applySecureInput`、`setSecureInputTakeoverEnabled`、`setSuspended`、`reinstallMapping`、`switchRemoteDevice`、`healthCheck` 重建与直接自动重装）将实际写入的 `(actualMode, actualDevice)` 与调用前捕获的 `epoch` 交由 `commitInstallOutcomeAndPublishLocked(epoch:actualMode:actualDevice:installedOK:)` 提交——仅当 `epoch == mappingStateEpoch && actualMode == targetMode && actualDevice == targetDeviceIdentity` 时接受提交（若排队中的旧普通重装写入了旧设备 A 而目标已切至设备 B，因 `actualDevice != targetDeviceIdentity` 立即作为过期结果丢弃，绝不误判 B 安装成功）。
+    - **全部失败、强制卸载与停止路径**（安装失败、`healthCheck` / `recoverDisabledTap` 无法恢复被迫卸载、`stop()`）统一经 `commitUninstallAndRevokeTipLocked()` **同时清空 `installedMode = nil`、`installedDeviceIdentity = nil`、`mappingInstalled = false`**，上报 `onMappingState?(false)`，并在 `publishedSecureTip == true` 时立刻撤回 `onSecureInputChanged?(false)`。
 - **屏底非抢焦可用键浮层与文案**：
   - `HintBarCatalog.visible(overlayActive:layer:secureInput:)` 改为 `overlayActive || layer != 0 || secureInput`，遵守 `model.showHintBar` 且 `showHintBar` 开关变动即时触发 `overlayCenter.refreshIdleHintBar()`。
   - `SecureInputTips.hintBarItems` 仅展示真实可用的内核原生键（零 Emoji、零虚构 IOHID 宏/返回删除）：
@@ -143,15 +160,16 @@
   5. `hide()` 仅在 `.visible`/`.showing` 生效：递增 `animationGeneration = gen`、清 `lastRenderSnapshot`、置 `.hiding`，`NSAnimationContext`（普通 `0.18s easeIn` / 降低动态效果 `0.08s`）动画 `alphaValue -> 0.0`，完成回调验代际后 `orderOut(nil)` 并置 `.hidden`。
 - **面板抑制与 `flashUntil` 协同**：`flash()` 在 `suppressedByPanel == true` 时不写入过期 `flashUntil`（或清理现有 `flashUntil`），避免关闭状态面板后阻断 `refresh()`。
 
-### 6. 复合宿主场景双通道分离、首轮定型状态机与单锁重算容错（用户追加需求 + 代理工程裁决）
-- **输入路由通道与 UI 通知通道彻底分离**：
+### 6. 复合宿主场景双通道分离、串行语音策略提交、首轮定型状态机与单锁容错（用户追加需求 + 代理工程裁决）
+- **输入路由通道与 UI 通知通道分离 + 语音策略原子串行提交**：
   - `KeyMapperApp` 拆分两条独立通道：
-    1. **`onInputRoutingSceneChanged: ((ResolvedScene) -> Void)?`**（同步更新 `MappingEngine.switchActiveProfileForExternalActivation` / `setActiveProfile`、`voiceRuleStore.update(scene:)`、`syncVoiceKeyPolicy` 与 `activeSceneProfileSnapshot`）——切入复合宿主时在 **`0ms` 立刻按新宿主提交**，首轮定型或升级后再次即时更新（即便 UI 场景去重不弹气泡，输入与语音路由也始终与最终场景对齐）。
-    2. **`onActiveSceneChanged: ((ResolvedScene) -> Void)?`**（驱动 `AppModel`、`OverlayCenter` 与菜单栏气泡）——普通桌面 App `0ms` 发布；复合宿主在 `.awaitingFirstProbe` 期间延迟，直至首轮探测完成或 `250ms` 兜底，并按 `lastPublishedUIScene` 去重。
+    1. **`onInputRoutingSceneChanged: ((ResolvedScene) -> Void)?`**（切入复合宿主在 `0ms` 立刻按新宿主提交，首轮定型/升级/配置变更后即时更新，即便 UI 场景去重也保证输入与语音路由同步）；
+    2. **`onActiveSceneChanged: ((ResolvedScene) -> Void)?`**（驱动 `AppModel`、`OverlayCenter` 与菜单栏气泡；普通桌面 App `0ms` 发布；复合宿主在 `.awaitingFirstProbe` 期间延迟，直至首轮探测完成或 `250ms` 兜底，并按 `lastPublishedUIScene` 去重）。
+  - **语音策略单一有序提交边界（防配置更新与首轮探测并发倒灌）**：`AppServices` 以单一串行提交边界（`voiceRoutingLock`，严格锁序：永不在持有 `sceneLock` 时获取 `voiceRoutingLock`，仅在 `voiceRoutingLock` 内读取/更新并调用 `VoiceBridgeApp.sessionQueue`，无环零死锁）将 **「更新 `activeConfigSnapshot`/`activeSceneProfileSnapshot` + 更新 `voiceRuleStore` + 计算 `resolveVoiceKeyPolicy`/`resolveVoiceShortTapAction` + 写入 `voiceApp.setVoiceKeyBinding(...)`」** 合为不可交错的原子操作，杜绝配置更新与异步探测并发交错导致 `activeSceneProfileSnapshot`、`voiceRuleStore` 与 `VoiceBridgeApp` 最终策略不一致。
 - **首轮定型原子状态机（`sceneLock` 内维护）**：
   - `enum ActivationProbePhase { case settled, awaitingFirstProbe(host: SceneProbeSnapshot), fallbackApplied(host: SceneProbeSnapshot) }` + `lastSnapshotGeneration: UInt64` + `consecutiveProbeFailures: Int` + `sawClaudeProcessInHost: Set<String>`（按宿主 Bundle ID 跨切窗保留）。
-  - 切入复合宿主：递增 `activationGeneration = gen`，清 `lastSnapshot = nil`、`consecutiveProbeFailures = 0`，置 `probePhase = .awaitingFirstProbe(host:)`，`0ms` 经输入通道同步切引擎与语音路由至 `host`，派发首轮探测至 `probeQueue`，并在**独立非阻塞 `fallbackQueue`** 调度 `250ms` 兜底。
-  - 首轮探测 `< 250ms` 返回（`.awaitingFirstProbe` 且代际匹配）：无论命中子场景、仅命中宿主或首轮失败，一律迁至 `.settled`，更新 `lastSnapshot`（首轮失败则存干净宿主快照并记 `consecutiveProbeFailures = 1`），同步更新输入与语音路由并按差量发布 UI 场景 1 次；随后到期的 `250ms` 兜底见 `.settled` 静默丢弃。
+  - 切入复合宿主：递增 `activationGeneration = gen`，清 `lastSnapshot = nil`、`consecutiveProbeFailures = 0`，置 `probePhase = .awaitingFirstProbe(host:)`，`0ms` 经输入通道同步调用 `engine.switchActiveProfileForExternalActivation` 并原子提交新宿主语音路由，派发首轮探测至 `probeQueue`，并在**独立非阻塞 `fallbackQueue`** 调度 `250ms` 兜底。
+  - 首轮探测 `< 250ms` 返回（`.awaitingFirstProbe` 且代际匹配）：无论命中子场景、仅命中宿主或首轮失败，一律迁至 `.settled`，更新 `lastSnapshot`（首轮失败则存干净宿主快照并记 `consecutiveProbeFailures = 1`），更新输入与语音路由并按差量发布 UI 场景 1 次；随后到期的 `250ms` 兜底见 `.settled` 静默丢弃。
   - `250ms` 兜底先触发（`.awaitingFirstProbe` 且代际匹配）：迁至 `.fallbackApplied(host:)`，存入 `lastSnapshot = host` 并发布宿主 UI 场景；此后同代际首轮探测迟到返回时，**无论命中子场景、仅命中宿主还是探测失败，一律迁至 `.settled`**，更新 `lastSnapshot`、输入与语音路由，仅当场景变化时发布 UI 通知。
   - 等待期内收到 `noteAgentHookEvent`：在 `sceneLock` 内读取 `host.bundleID` 校验终端并记录 `recentClaudeHookAt`/`recentClaudeHookBundleID`，不提前发布 `host`。
   - 等待期内收到 `updateConfig`：在 `sceneLock` 内更新 `configuredProfileIDs`，刷新引擎配置与等待期宿主输入/语音路由，不重放旧快照、不提前发气泡。
@@ -224,8 +242,8 @@
 - **WHEN** 观察 `onLayerStateChanged` 通知与三处退出提示（`controlModeRows` / 顶部 HUD / `HintBarCatalog.hints(forLayer: 2)`）及 `MappingDetailView` 的 `home` 来源
 - **THEN** 案例 A 三处不含 `home` 且一致展示逃生键长按退出，`MappingDetailView` 的 `home` 仅展示层 3 且标 `[继承]`；案例 B 三处一致展示「松开电源键退出」；案例 C `onLayerStateChanged` 正常触发但因松开仍留锁定层 2，三处维持锁定层 2 的真实退出提示（不误写「松开电源键退出」）；案例 D 三处一致展示「松开电源键回导航模式」
 
-### Requirement: 基础态方向键的长按/双击触发与跨激活同步在途取消（`effectiveAction` 判空 + 仅双击长按连发 + 跨应用同步取消零卡键）
-系统 SHALL 保留基础态（layer 0）方向键短按的原生光标保护，并统一经 `effectiveAction(_:)` 区分 `nil`、`Action.none` 与有效动作；仅当某方向键无有效 `hold` 且无有效 `double`（或 `doubleMs == 0`）时才纳入 `nativeDirections` 走原生改写放行，否则 SHALL 由引擎处理短按、长按与双击（含宏）；仅绑有效 `double` 而无有效 `hold` 时持续按住 SHALL 以 `75ms` 周期连发原生方向键；外部应用切换 SHALL 经 `switchActiveProfileForExternalActivation` 在返回前同步更新路由并无条件取消上一激活代际的全部引擎在途定时，同时保留 `nativeHeld` 配对零卡键。
+### Requirement: 基础态方向键的长按/双击触发与跨激活同步取消（`effectiveAction` 判空 + 仅双击连发 + 主线程代际过滤 + 逃生定时取消）
+系统 SHALL 保留基础态（layer 0）方向键短按的原生光标保护，并统一经 `effectiveAction(_:)` 区分 `nil`、`Action.none` 与有效动作；仅当某方向键无有效 `hold` 且无有效 `double`（或 `doubleMs == 0`）时才纳入 `nativeDirections` 走原生改写放行，否则 SHALL 由引擎处理短按、长按与双击（含宏）；仅绑有效 `double` 而无有效 `hold` 时持续按住 SHALL 以 `75ms` 周期连发原生方向键；外部应用切换 SHALL 经 `switchActiveProfileForExternalActivation` 在返回前同步更新路由、递增 `activationEpoch` 并无条件取消上一激活代际的全部引擎定时器（含独立全局逃生定时器 `escapeSeq`），主线程排队动作与语音短按闭包在执行前 SHALL 校验 `activationEpoch` 丢弃过期动作，同时保留 `nativeHeld` 配对零卡键。
 
 #### Scenario: `effectiveAction` 正确处理 nil / Action.none / 真实动作并维持无绑定方向键原生直通
 - **GIVEN** `.left` 为 `hold = nil, double = nil`，`.right` 继承全局 `hold = macro("x")` 并在当前场景设 `hold = Action.none`，`.up` 绑定 `hold = macro("hello")`
@@ -237,23 +255,23 @@
 - **WHEN** 案例 A 短按与按住超 `holdMs`（含 autorepeat）；案例 B 连按两次、单击超时、持续按住超 `holdMs + 150ms` 后松开，以及 `doubleMs` 置 `0`
 - **THEN** 案例 A 短按零延迟发 `up_arrow`，长按仅触发 1 次 `macro("hello")`；案例 B 连按触发 `macro("world")`，单击超时发 `down_arrow`，两种无有效长按情况下持续按住均自 `holdMs` 起每 `75ms` 连发 `down_arrow` 且松开不进双击等待，`doubleMs = 0` 后 `.down` 回到 `nativeDirections`
 
-#### Scenario: 跨外部应用同步取消（含同 global / 同继承宏 / 生产异步队列）与切层防错发零卡键
-- **GIVEN** 案例 A：两个均解析为 `"global"` 的 App（或 Ghostty 与 cmux 均继承全局 `.up.hold = macro("G")`），在旧 App 按住 `.up` 未满 `holdMs` 时发生外部应用激活；案例 B：使用真实串行队列构建的 `MappingEngine` 调用 `switchActiveProfileForExternalActivation`；案例 C：单击绑有双击宏的 `.down` 进入 `waitingDouble` 后切入层 2；案例 D：原生直通的 `.left` 处于 `nativeHeld` 按住期间切窗/切层
-- **WHEN** 推进时间越过 `holdMs`/`doubleMs` 并松开，或在调用返回瞬间读取 `tapRoute`
-- **THEN** 案例 A 旧按压被无条件取消，绝不在新 App 触发 `macro("G")`；案例 B 方法返回瞬间新 `tapRoute` 已生效且旧定时已作废；案例 C 取消双击等待不触发层 2 动作；案例 D `.left` 仍按 `nativeHeld` 送出原生 `keyUp` 零卡键
+#### Scenario: 跨外部应用同步取消（含已排队主线程动作/语音短按、逃生定时器与同 global/继承宏）且零卡键
+- **GIVEN** 案例 A：两个均解析为 `"global"` 的 App（或 Ghostty 与 cmux 均继承全局 `.up.hold = macro("G")`），在旧 App 按住 `.up` 未满 `holdMs` 时切换外部 App；案例 B：使用真实串行队列的 `MappingEngine` 与人工挂起主线程队列，旧 App 长按宏闭包及语音短按闭包均已投递至主线程但尚未执行，此时同步完成 `switchActiveProfileForExternalActivation` 后再放行主线程闭包；案例 C：在锁定层 2 或浮层捕获（无键 `.down`）期间按住逃生键（`menu` / `youtube`）后切换外部 App；案例 D：单击绑有双击宏的 `.down` 进入 `waitingDouble` 后切入层 2；案例 E：原生直通的 `.left` 处于 `nativeHeld` 按住期间切窗/切层
+- **WHEN** 推进定时器与主线程队列
+- **THEN** 案例 A 旧按压无条件取消不触发 `macro("G")`；案例 B 返回瞬间新 `tapRoute` 已生效，放行后的旧主线程动作与旧语音短按闭包均因 `activationEpoch` 过期被丢弃（零 `runner.run` 调用）；案例 C 两种非基础态下 `escapeSeq` 均已作废，绝不在新 App 误触发 `fireEscapeHatch`；案例 D 取消双击等待不触发层 2 动作；案例 E `.left` 仍按 `nativeHeld` 送出原生 `keyUp` 零卡键
 
-### Requirement: 安全输入模式（Secure Input）防误触收口、语音全链路门控与统一安装/卸载提交（无 Tap 独立探测 + 首帧前门控 + 带代际/设备校验的统一提交）
-系统 SHALL 移除 `.secureInputCaptured` 与经 IOHID 触发宏宣称，将 `Vol±` 归入 `nativeInSecureInput`（严格保持写入源键为 `.relay` `oursSrcs` 子集）；`TapEngine.start()` 即使 `makeTap()` 失败仍 SHALL 独立启动 Secure Input 探测以驱动 `VoiceBridgeApp` 全链路阻断（新 ATVV、预卷 `pendingHoldGate`、未首帧激活的 `pendingMicSwitch`/`pendingTrigger`、物理短按与主线程异步提交前复检，仅保留已触发正式录音的松手收尾）；进入 `.secureInputBase` SHALL 退出非基础态并置空 `IOHIDOnlyFilter.allowedKeys`，全部安装/健康重装与失败卸载/停止入口 SHALL 经带单调 `mappingStateEpoch` 与目标设备身份校验的统一协议提交或撤回提示，安装成功后于 `showHintBar == true` 时展示仅含真实可用原生键的屏底非抢焦浮层；暂停态（`.secureInputPaused`）SHALL 始终最高优先全静默并阻断语音全链路。
+### Requirement: 安全输入模式（Secure Input）防误触收口、语音全链路门控与不可变设备提交（首帧前配对停流 + 无 Tap 独立探测 + 不可变目标绑定）
+系统 SHALL 移除 `.secureInputCaptured` 与经 IOHID 触发宏宣称，将 `Vol±` 归入 `nativeInSecureInput`（严格保持写入源键为 `.relay` `oursSrcs` 子集）；`TapEngine.start()` 即使 `makeTap()` 失败仍 SHALL 独立启动 Secure Input 探测以驱动 `VoiceBridgeApp` 全链路阻断（新 ATVV、预卷 `pendingHoldGate`、未首帧激活会话取消并配对调用 `sink.streamStopped()` 清理全部会话锁存、物理短按与主线程异步复检，仅保留 `sessionEngaged == true` 已正式启动录音的松手收尾）；进入 `.secureInputBase` SHALL 退出非基础态并置空 `IOHIDOnlyFilter.allowedKeys`，全部安装、跨设备切换与卸载/停止入口 SHALL 使用不可变 `(mode, deviceIdentity)` 参数并经带单调 `mappingStateEpoch` 的统一协议提交或在失败/卸载/停止时同步清空 `installedMode` 与 `installedDeviceIdentity` 并撤回提示，安装成功后于 `showHintBar == true` 时展示仅含真实可用原生键的屏底非抢焦浮层；暂停态（`.secureInputPaused`）SHALL 始终最高优先全静默并阻断语音全链路。
 
-#### Scenario: 语音全链路门控（预卷 / 首帧前 / 主线程短按 / 无 Tap 启动 / 正式录音收尾）与映射所有权完整
-- **GIVEN** 语音键配置短按宏 `macro("hi")` 与长按语音，测试小米 RC003 与 Google G9N9N/GY3LE（各 4 个逻辑直读键）
-- **WHEN** 案例 A：进入 `pendingHoldGate` 后满阈值前进入保护态；案例 B：`AUDIO_START` 置 `pendingMicSwitch`/`pendingTrigger` 后、首帧到达前进入保护态，随后收到 `atvvAudioFrame`；案例 C：短按动作已入主线程队列后切入保护/暂停态；案例 D：`makeTap()` 失败情况下系统进入 Secure Input；案例 E：已正式触发（`triggered == true`）录音期间进入保护态随后松手；案例 F：校验 `mappingSatisfied` / `oursSrcs` / `cleanupResidual`
-- **THEN** 案例 A 预卷取消、不切麦不触发；案例 B 首帧被拦截、不切麦不触发语音工具并清理状态；案例 C 主线程复检拦截不执行 `macro("hi")`；案例 D 独立轮询仍激活 `VoiceBridgeApp._secureInputBlocked`（且 `publishedSecureTip` 保持 `false`）；案例 E 松手正常停麦还麦与 `triggerEndHandler()`；案例 F 方向/OK/音量±（及 Google 静音）原生、其余中转与语音键映 `F21`、源键全属 `oursSrcs`、`allowedKeys == []` 且退出零残留
+#### Scenario: 语音全链路门控（预卷 / 首帧前配对停流 / 主线程短按 / 无 Tap 启动 / 已启动录音收尾）与映射所有权完整
+- **GIVEN** 语音键配置短按宏 `macro("hi")` 与长按语音，接入 `RecordingSink`，测试小米 RC003 与 Google G9N9N/GY3LE（各 4 个逻辑直读键）
+- **WHEN** 案例 A：进入 `pendingHoldGate` 后满阈值前进入保护态；案例 B：`AUDIO_START`（`forwardAudio == true`）已调 `sink.streamStarted` 但首帧未到达前进入保护态，随后到达迟到 `atvvAudioFrame` 与 `atvvVoiceStopped`；案例 C：短按动作已入主线程队列后切入保护/暂停态；案例 D：`makeTap()` 失败情况下系统进入 Secure Input；案例 E：`sessionEngaged == true`（含仅转发音频与含语音工具触发两种已启动录音）期间进入保护态随后松手；案例 F：校验 `mappingSatisfied` / `oursSrcs` / `cleanupResidual`
+- **THEN** 案例 A 预卷取消、不切麦不触发；案例 B 立刻配对停流且清零会话锁存，`RecordingSink` 严格满足 `starts == 1 && stops == 1`、迟到帧零写入、迟到停止不重复 `streamStopped()`、零切麦/零触发；案例 C 主线程复检拦截不执行 `macro("hi")`；案例 D 独立轮询仍激活 `VoiceBridgeApp._secureInputBlocked`（且 `publishedSecureTip` 保持 `false`）；案例 E 松手正常配对停流、还麦与 `triggerEndHandler()`；案例 F 方向/OK/音量±（及 Google 静音）原生、其余中转与语音键映 `F21`、源键全属 `oursSrcs`、`allowedKeys == []` 且退出零残留
 
-#### Scenario: 统一安装/健康重装/跨设备/被迫卸载提交协议与屏底真实可用键浮层
-- **GIVEN** 案例 A：层 2 且 `showHintBar == true` 进入 `.secureInputBase`，并在通用页开关 `showHintBar`；案例 B：首次安装失败后，经 `TapEngine.healthCheck()` 直接重装（或 `reinstallMapping`）成功；案例 C：同为 `.secureInputBase` 下从小米切换至 Google 设备，旧设备安装晚返回；案例 D：已发布安全提示后，`healthCheck()` 或 `recoverDisabledTap()` 因 tap 不可恢复被迫卸载映射
-- **WHEN** 依次执行上述事件并检查锁定层、屏底浮层、`publishedSecureTip` 与健康状态
-- **THEN** 案例 A 自动退出层 2，屏底展示真实可用原生键（小米：方向/OK/音量±；Google：含静音）及「安全输入中 · 其他键已暂停」（零 Emoji），开关 `showHintBar` 即时显隐；案例 B 失败时不误发提示，重装成功后自动补发 `onSecureInputChanged(true)`；案例 C 旧设备结果因代际/设备不匹配被丢弃不覆盖新设备状态；案例 D 被迫卸载立即经统一路径撤回 `publishedSecureTip = false` 隐藏浮层
+#### Scenario: 不可变设备绑定安装/跨设备重装防误判/被迫卸载全清零与屏底真实可用键浮层
+- **GIVEN** 案例 A：层 2 且 `showHintBar == true` 进入 `.secureInputBase`，并在通用页开关 `showHintBar`；案例 B：首次安装失败后，经 `TapEngine.healthCheck()` 直接重装（或 `reinstallMapping`）成功；案例 C：同为 `.secureInputBase` 下 `switchRemoteDevice(B)` 已将目标更新为设备 B，而 `switchDevice(B)` 尚在 `healthQueue` 排队，此时一条排队中的普通重装以旧设备 A 执行完毕；案例 D：已发布安全提示后，`healthCheck()`、`recoverDisabledTap()` 被迫卸载或 `stop()` 执行
+- **WHEN** 依次执行上述事件并检查锁定层、屏底浮层、`installedMode`、`installedDeviceIdentity` 与 `publishedSecureTip`
+- **THEN** 案例 A 自动退出层 2，屏底展示真实可用原生键（小米：方向/OK/音量±；Google：含静音）及「安全输入中 · 其他键已暂停」（零 Emoji），开关 `showHintBar` 即时显隐；案例 B 首次失败清空 `installedMode`/`installedDeviceIdentity` 且不误发提示，重装成功后自动补发 `onSecureInputChanged(true)`；案例 C 实际写入设备 A 与目标设备 B 不匹配，提交被拒绝且绝不误判 B 安装成功，直至 `switchDevice(B)` 完成才提交成功；案例 D 被迫卸载或停止立即同时清空 `installedMode` 与 `installedDeviceIdentity` 并撤回 `publishedSecureTip = false` 隐藏浮层
 
 #### Scenario: 关闭保护与暂停态优先级符合防泄漏铁律
 - **GIVEN** `secureInputTakeoverEnabled == false`
@@ -273,13 +291,13 @@
 - **WHEN** 案例 A：`.visible` 时 `hide()`（含 `reduceMotion == false/true`）；案例 B：`.showing` 未完成时再次收到相同快照 `show()`，随后初始动画完成；案例 C：`.showing` 未完成时收到不同快照 `show()`；案例 D：`.hiding` 期间先收到相同快照 `show()`（有效尺寸），另测 `.hiding` 期间收到退化零尺寸 `show()`；案例 E：面板打开抑制期间触发 `flash()` 后关闭面板
 - **THEN** 案例 A 整窗 `alphaValue` 同步淡出至 `0` 后 `orderOut(nil)` 置 `.hidden`；案例 B 去重先于代际递增，原完成回调正常将状态迁至 `.visible`；案例 C 新完成回调承接并迁至 `.visible`；案例 D 有效同快照重入取消旧隐藏回调并恢复 `alphaValue == 1.0`，而退化零尺寸不递增代际，原隐藏回调仍正常 `orderOut(nil)` 置 `.hidden`；案例 E 被抑制 `flash()` 不遗留过期 `flashUntil` 阻断后续 `refresh()`
 
-### Requirement: 复合宿主场景双通道分离、首轮定型状态机与单锁容错（0ms 同步切引擎与语音路由 + 独立兜底 + 单锁防倒灌 + `ps` 读超时判失败）
-切入支持复合子场景的宿主应用（终端 / 浏览器 / WebApp）时，系统 SHALL 通过 `onInputRoutingSceneChanged` 在 `0ms` 同步切换引擎输入归属（无条件取消旧 App 定时器）并即时更新 `voiceRuleStore`、`VoiceBridgeApp` 按键策略与 `activeSceneProfileSnapshot`，同时通过单次激活定型状态机延迟 UI 通道 `onActiveSceneChanged` 至首轮探测（`< 250ms`）一次发布并在独立非阻塞 `fallbackQueue` 上提供 `250ms` 兜底（迟到首轮结果无论命中子场景、宿主或失败一律迁至 `.settled`）；非新鲜重算（`noteAgentHookEvent` / `updateConfig`）SHALL 在单次 `sceneLock` 临界区内读取并解析最新快照、绝不回写外部快照也不递增失败计数；`runProcessCapture` 管道读取超时 SHALL 返回 `nil`（探测失败）；轮询 1–2 次失败防抖、第 3 次连续失败覆写干净宿主快照回退；按宿主维护 `sawClaudeProcessInHost` 清理跨切窗已退出 Claude Hook；普通桌面应用维持零延迟同步切换。
+### Requirement: 复合宿主场景双通道分离、串行语音提交、首轮定型状态机与单锁容错（0ms 同步切引擎与语音路由 + 原子策略提交 + 单锁防倒灌 + `ps` 读超时判失败）
+切入支持复合子场景的宿主应用（终端 / 浏览器 / WebApp）时，系统 SHALL 通过 `onInputRoutingSceneChanged` 在 `0ms` 同步切换引擎输入归属（递增 `activationEpoch` 并无条件取消旧 App 定时器与逃生定时）并经单一串行提交边界原子更新 `activeSceneProfileSnapshot`、`voiceRuleStore` 与 `VoiceBridgeApp` 策略，同时通过单次激活定型状态机延迟 UI 通道 `onActiveSceneChanged` 至首轮探测（`< 250ms`）一次发布并在独立非阻塞 `fallbackQueue` 上提供 `250ms` 兜底（迟到首轮结果无论命中子场景、宿主或失败一律迁至 `.settled`）；非新鲜重算（`noteAgentHookEvent` / `updateConfig`）SHALL 在单次 `sceneLock` 临界区内读取并解析最新快照、绝不回写外部快照也不递增失败计数；`runProcessCapture` 管道读取超时 SHALL 返回 `nil`（探测失败）；轮询 1–2 次失败防抖、第 3 次连续失败覆写干净宿主快照回退；按宿主维护 `sawClaudeProcessInHost` 清理跨切窗已退出 Claude Hook；普通桌面应用维持零延迟同步切换。
 
-#### Scenario: 切入运行 agy 的 cmux 或 YouTube Music 的 Chrome 仅发一次气泡且等待期引擎与语音路由均已切离旧 App
-- **GIVEN** 案例 A：Ghostty 配置了专属语音工具、语音短按宏与方向键长按宏 A，在 Ghostty 按住方向键后切入运行 `agy` 的 `cmux`；在 `20ms` 触发普通按键、语音短按与保存配置，`80ms` 首轮探测返回 `agy`；随后从设置窗切回同一 `cmux`；案例 B：切入播放 YouTube Music 的 Chrome，`80ms` 返回标题
-- **WHEN** 推进事件时间轴
-- **THEN** 案例 A `0ms` 即同步取消 Ghostty 定时器并将引擎、`voiceRuleStore`、语音短按策略与 `activeSceneProfileSnapshot` 全切至 `cmux`（`20ms` 绝不触发 Ghostty 宏或语音工具），`80ms` 更新输入/语音路由至 `scene:agy_cli` 且仅触发 1 次 `onActiveSceneChanged` 气泡，`250ms` 兜底见 `.settled` 丢弃，从设置窗切回时输入路由保持最新且触发 0 次多余气泡；案例 B 仅触发 1 次 `scene:yt_music`
+#### Scenario: 切入运行 agy 的 cmux 或 YouTube Music 的 Chrome 仅发一次气泡，且等待期与并发配置保存下引擎/语音策略严格一致
+- **GIVEN** 案例 A：Ghostty 配置了专属语音工具、语音短按宏与方向键长按宏 A，在 Ghostty 按住方向键后切入运行 `agy` 的 `cmux`；在 `20ms` 触发普通按键、语音短按与保存配置（并发交错 `updateConfig` 与首轮探测 `cmux → scene:agy_cli`），`80ms` 首轮探测返回 `agy`；随后从设置窗切回同一 `cmux`；案例 B：切入播放 YouTube Music 的 Chrome，`80ms` 返回标题
+- **WHEN** 推进事件时间轴与并发交错
+- **THEN** 案例 A `0ms` 即同步取消 Ghostty 定时器并将引擎与语音策略全切至 `cmux`（`20ms` 绝不触发 Ghostty 宏或语音工具），并发配置保存与首轮探测结束后 `activeSceneProfileSnapshot`、`voiceRuleStore` 与 `VoiceBridgeApp` 策略严格一致指向 `(最新配置, scene:agy_cli)` 且仅触发 1 次 `onActiveSceneChanged` 气泡，`250ms` 兜底见 `.settled` 丢弃，从设置窗切回时输入路由保持最新且触发 0 次多余气泡；案例 B 仅触发 1 次 `scene:yt_music`
 
 #### Scenario: 250ms 兜底、迟到结果（子场景/普通宿主/失败）统一落 `.settled` 及等待期 Hook/配置无竞态
 - **GIVEN** 案例 A：切入 `cmux` 首轮探测 `300ms` 返回 `agy`；案例 B：切入 Chrome（或 WebApp）`250ms` 兜底后 `300ms` 返回普通网页标题（或探测失败）；案例 C：切入 `cmux` `100ms` 快切至 `Lark`；案例 D：从 Ghostty 切至 `cmux` `100ms` 分别收到 Claude Hook 与 `updateConfig`
