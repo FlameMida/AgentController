@@ -492,7 +492,7 @@
 
 ## 执行记录
 
-- 工作区与分支：[执行时填写]
+- 工作区与分支：`/Users/maverick/mi_remote_control/.worktrees/plan/2026-12-25-01-v1-2-1-interaction-and-bubble-fixes`（分支 `plan/2026-12-25-01-v1-2-1-interaction-and-bubble-fixes`，起点 `5714622`）
 - 偏差记录：[执行时填写]
 - 任务外发现：[执行时填写]
 - Requirement 对账：[执行时填写]
