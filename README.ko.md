@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <code>v1.1.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>네이티브 Swift 6 · 외부 의존성 제로</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
+  <code>v1.2.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>네이티브 Swift 6 · 외부 의존성 제로</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
 </p>
 
 ---
@@ -148,7 +148,7 @@
 
 ### 방법 A: 사전 빌드 릴리스 다운로드 (권장)
 
-1. [GitHub Releases](https://github.com/FlameMida/AgentController/releases)에서 최신 `AgentController-1.1.0.zip` 또는 `.dmg`를 받아 `AgentController.app`을 `/Applications` 폴더로 복사합니다.
+1. [GitHub Releases](https://github.com/FlameMida/AgentController/releases)에서 최신 `AgentController-1.2.0.zip` 또는 `.dmg`를 받아 `AgentController.app`을 `/Applications` 폴더로 복사합니다.
 2. macOS 「시스템 설정 → Bluetooth」에서 리모컨을 페어링합니다(Xiaomi: `홈 + 뒤로` 약 3초 길게 누르기, Google: `뒤로 + 홈` 길게 누르기).
 3. `AgentController`를 실행하고 초기 가이드에 따라 **Bluetooth**, **입력 모니터링**, **손쉬운 사용** 권한을 허용합니다(이후 「일반 → 시스템 권한 및 인증」에서 언제든 상태 확인 및 원클릭 이동 가능).
 4. 리모컨 마이크로 음성 입력을 사용하려면 초기 가이드 또는 「음성」 페이지에서 내장된 Apple 공증 **BlackHole 2ch v0.7.1** 드라이버를 원클릭 설치합니다.

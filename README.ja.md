@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <code>v1.1.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>ネイティブ Swift 6 · 外部依存ゼロ</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
+  <code>v1.2.0</code> · <code>macOS 14+ (Apple Silicon)</code> · <code>ネイティブ Swift 6 · 外部依存ゼロ</code> · <a href="./LICENSE">GPL-3.0</a> · <a href="./DESIGN.md">DESIGN.md</a> · <a href="./Architecture.md">Architecture.md</a>
 </p>
 
 ---
@@ -148,7 +148,7 @@ Bluetooth 接続時に HID の `VID/PID` または BLE Device Information Servic
 
 ### 方法 A：ビルド済みリリースを利用（推奨）
 
-1. [GitHub Releases](https://github.com/FlameMida/AgentController/releases) から最新の `AgentController-1.1.0.zip` または `.dmg` をダウンロードし、`AgentController.app` を `/Applications` へコピーします。
+1. [GitHub Releases](https://github.com/FlameMida/AgentController/releases) から最新の `AgentController-1.2.0.zip` または `.dmg` をダウンロードし、`AgentController.app` を `/Applications` へコピーします。
 2. macOS の「システム設定 → Bluetooth」でリモコンをペアリングします（Xiaomi は「ホーム + 戻る」約 3 秒長押し、Google は「戻る + ホーム」長押し）。
 3. `AgentController` を起動し、初回ガイドに従って **Bluetooth**・**入力監視**・**アクセシビリティ** を許可します（後から「一般 → システム権限と認証」で状態確認と再設定が可能）。
 4. リモコンのマイクで音声入力を使う場合は、初回ガイドまたは「音声」ページから同梱の公式署名済み **BlackHole 2ch v0.7.1** をワンクリックで導入します。
