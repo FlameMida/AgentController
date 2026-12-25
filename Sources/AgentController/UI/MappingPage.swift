@@ -536,7 +536,7 @@ struct KeyLearnSheet: View {
                 ProgressView().controlSize(.small)
                 Text("请按一下遥控器上的任意键…")
                     .font(.callout)
-                Text("识别期间按键不触发映射之外的额外动作")
+                Text("识别期间已屏蔽真实按键动作，按任意键仅用于识别定位")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Image(systemName: "antenna.radiowaves.left.and.right.slash")
@@ -558,6 +558,14 @@ struct KeyLearnSheet: View {
             }
         }
         .frame(width: 320)
+        .onAppear {
+            model.setKeyLearnMode(true) { key in
+                if learned == nil { learned = key }
+            }
+        }
+        .onDisappear {
+            model.setKeyLearnMode(false)
+        }
         .onChange(of: model.lastPressedKey) { _, new in
             if let new, learned == nil { learned = new }
         }

@@ -906,7 +906,7 @@ enum FeelDefaults {
     }
 
     static func selfCheck(into ctx: TestContext) {
-        ctx.expect(holdMs == MappingConfig.Settings().holdMs && holdMs == 450
+        ctx.expect(holdMs == MappingConfig.Settings().holdMs && holdMs == 300
                    && doubleMs == MappingConfig.Settings().doubleMs && doubleMs == 250,
                    "FeelDefaults 默认阈值")
         var s = MappingConfig.Settings()
@@ -914,7 +914,7 @@ enum FeelDefaults {
         s.doubleMs = 100
         s.deleteAllOnHold = true
         let h = restoredHold(s)
-        ctx.expect(h.holdMs == 450 && h.doubleMs == 100 && h.deleteAllOnHold == true, "FeelDefaults 恢复长按阈值")
+        ctx.expect(h.holdMs == 300 && h.doubleMs == 100 && h.deleteAllOnHold == true, "FeelDefaults 恢复长按阈值")
         let d = restoredDouble(s)
         ctx.expect(d.doubleMs == 250 && d.holdMs == 500, "FeelDefaults 恢复双击阈值")
         var off = MappingConfig.Settings()

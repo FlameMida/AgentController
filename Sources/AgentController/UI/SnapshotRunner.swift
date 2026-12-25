@@ -140,7 +140,7 @@ final class SnapshotRunner: NSObject, NSApplicationDelegate {
 
         showBackdrop()
         statusController = StatusItemController(model: model)
-        badgeController = FloatingBadgeController(model: model)
+        badgeController = FloatingBadgeController(model: model, statusController: statusController)
         overlayCenter = OverlayCenter(model: model, services: nil)
         NSApp.activate(ignoringOtherApps: true)
         note("preset=\(preset.rawValue) glassAvailable=\(GlassSurface.glassAvailable) reduceTransparency=\(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) screen=\(NSScreen.main?.frame ?? .zero)")

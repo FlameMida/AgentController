@@ -61,7 +61,7 @@ struct SceneDescriptor: Identifiable, Equatable, Sendable {
     var primaryBundleID: String? { bundleIDs.first }
 }
 
-/// 全部 13 个官方内置场景的单一真值注册表。
+/// 全部 16 个官方内置场景的单一真值注册表（7 AI Agent + 4 音乐播放器 + 5 日常效率含三款主力终端）。
 enum SceneCatalog {
 
     static let claudeCodeID     = "scene:claude_code"
@@ -77,8 +77,11 @@ enum SceneCatalog {
     static let neteaseMusicID   = "com.netease.163music"
     static let chromeID         = "com.google.Chrome"
     static let feishuID         = "com.electron.lark"
+    static let cmuxID           = "com.cmuxterm.app"
+    static let ghosttyID        = "com.mitchellh.ghostty"
+    static let iTerm2ID         = "com.googlecode.iterm2"
 
-    /// 13 个官方场景（顺序与定稿 v16 一致：7 AI Agent -> 4 音乐播放器 -> 2 日常效率）。
+    /// 16 个官方场景（顺序：7 AI Agent -> 4 音乐播放器 -> 5 日常效率）。
     static let all: [SceneDescriptor] = [
         SceneDescriptor(
             profileID: claudeCodeID,
@@ -236,6 +239,42 @@ enum SceneCatalog {
             hooksSupported: false,
             brandLogo: SceneBrandSpec(fileName: "feishu.png", bgHex: 0xFFFFFF, padded: false, cover: true)
         ),
+        SceneDescriptor(
+            profileID: cmuxID,
+            category: .work,
+            displayName: "cmux",
+            badge: "Agent 终端",
+            matchSummary: "Bundle ID: com.cmuxterm.app · 工作区 / 分屏 / 未读通知终端",
+            bundleIDs: [cmuxID],
+            terminalCommands: [],
+            windowTitleKeywords: [],
+            hooksSupported: false,
+            brandLogo: SceneBrandSpec(fileName: "cmux.png", bgHex: 0xFFFFFF, padded: false, cover: true)
+        ),
+        SceneDescriptor(
+            profileID: ghosttyID,
+            category: .work,
+            displayName: "Ghostty",
+            badge: "终端",
+            matchSummary: "Bundle ID: com.mitchellh.ghostty · 提示符跳转与分屏终端",
+            bundleIDs: [ghosttyID],
+            terminalCommands: [],
+            windowTitleKeywords: [],
+            hooksSupported: false,
+            brandLogo: SceneBrandSpec(fileName: "ghostty.png", bgHex: 0x10131C, padded: false, cover: true)
+        ),
+        SceneDescriptor(
+            profileID: iTerm2ID,
+            category: .work,
+            displayName: "iTerm2",
+            badge: "终端",
+            matchSummary: "Bundle ID: com.googlecode.iterm2 · 多标签与分屏终端",
+            bundleIDs: [iTerm2ID],
+            terminalCommands: [],
+            windowTitleKeywords: [],
+            hooksSupported: false,
+            brandLogo: SceneBrandSpec(fileName: "iterm2.png", bgHex: 0x08080A, padded: false, cover: true)
+        ),
     ]
 
     private static let byProfileID: [String: SceneDescriptor] = {
@@ -291,9 +330,9 @@ enum SceneCatalog {
         let zeroEmoji = all.allSatisfy { d in
             ![d.displayName, d.badge, d.matchSummary].contains { SecureInputTips.containsEmoji($0) }
         }
-        ctx.expect(all.count == 13 && agents.count == 7 && musics.count == 4 && works.count == 2
+        ctx.expect(all.count == 16 && agents.count == 7 && musics.count == 4 && works.count == 5
                    && uniqueIDs && aliasOK && zeroEmoji,
-                   "SceneCatalog 包含 7 Agent + 4 音乐 + 2 日常共 13 官方场景、别名映射与零 Emoji",
+                   "SceneCatalog 包含 7 Agent + 4 音乐 + 5 日常(含 cmux/Ghostty/iTerm2)共 16 官方场景、别名映射与零 Emoji",
                    detail: "total=\(all.count) a=\(agents.count) m=\(musics.count) w=\(works.count) alias=\(aliasOK) zeroEmoji=\(zeroEmoji)")
     }
 }

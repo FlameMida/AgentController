@@ -369,27 +369,38 @@ enum WindowPickerPromptPolicy {
     }
 }
 
-/// 基于 macOS 14+ ScreenCaptureKit 的实时窗口缩略图捕获器：
+/// 基于 macOS 14+ ScreenCaptureKit 与 WindowServer 多级兜底的实时窗口缩略图捕获器：
 /// 严格受 `CGPreflightScreenCaptureAccess()` 只读门控，绝不静默弹系统授权窗；
-/// 打开窗口选择器后先短暂避开系统切换动画帧，再持续按 ~650ms 周期低开销刷新实时画面，
-/// 关闭浮层即取消后台任务（零空闲占用），任意窗口捕获失败安全保留既有帧或原生结构卡。
+/// 主路径使用 ScreenCaptureKit（无阴影），跨桌面/台前调度/最小化/Qt 等 SCK 失败或产出空白帧时，
+/// 自动降级至 SkyLight 硬件缓冲与 CGWindowListCreateImage 兜底，并经过空白/全透明帧质量门禁，
+/// 杜绝把空白灰块写入卡片；同时跨次打开保留有效缩略图缓存并并发捕获最多 48 个窗口。
 @MainActor
 final class WindowPreviewCapturer {
     /// 首轮捕获前的动画稳定延迟（ms），避开 Mission Control / 切桌面过渡期间的倾斜变形帧。
     nonisolated static let initialSettleDelayMs: UInt64 = 140
     /// 窗口选择器打开期间的实时画面刷新周期（ms）。
     nonisolated static let liveRefreshIntervalMs: UInt64 = 650
+    /// 最多跟踪窗口数（放宽至 48，避免 16 个以后的窗口永不捕获）。
+    nonisolated static let maxTrackedWindows = 48
+    /// 并发捕获度（平衡响应速度与 WindowServer/GPU 负载）。
+    nonisolated static let maxConcurrentCaptures = 4
 
     private var cache: [CGWindowID: NSImage] = [:]
     private var activeTask: Task<Void, Never>?
     private var trackedIDs: [CGWindowID] = []
     private var prioritizedIDs: [CGWindowID] = []
 
-    func resetSession() {
+    /// 关闭窗口选择器时仅停止后台轮询，保留已捕获的有效缩略图供下次跨桌面/最小化窗口秒显。
+    func stopCapturing() {
         activeTask?.cancel()
         activeTask = nil
         trackedIDs.removeAll()
         prioritizedIDs.removeAll()
+    }
+
+    /// 完全清空会话状态与缩略图缓存（自测或主动重置用）。
+    func resetSession() {
+        stopCapturing()
         cache.removeAll()
     }
 
@@ -414,17 +425,88 @@ final class WindowPreviewCapturer {
         return (min(maxWidth, w), min(maxHeight, h))
     }
 
-    /// 兼容旧调用入口，内部启动避开过渡帧的实时预览捕获循环。
+    /// 质量门禁（纯函数，可供自测）：将候选图像下采样到 16×16 RGBA 网格，
+    /// 拦截全透明幽灵帧与零细节单色纯灰/纯黑空白帧，避免覆盖卡片原有的原生窗口结构占位图。
+    nonisolated static func isMeaningfulImage(_ image: CGImage) -> Bool {
+        guard image.width >= 16, image.height >= 16 else { return false }
+        let sampleW = 16
+        let sampleH = 16
+        var pixels = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let drawn: Bool = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(data: base,
+                                      width: sampleW,
+                                      height: sampleH,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: sampleW * 4,
+                                      space: colorSpace,
+                                      bitmapInfo: bitmapInfo) else { return false }
+            ctx.interpolationQuality = .low
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+            return true
+        }
+        guard drawn else { return false }
+
+        var visibleCount = 0
+        var minR: UInt8 = 255, maxR: UInt8 = 0
+        var minG: UInt8 = 255, maxG: UInt8 = 0
+        var minB: UInt8 = 255, maxB: UInt8 = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = pixels[i + 3]
+            guard a >= 20 else { continue }
+            visibleCount += 1
+            let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+            if r < minR { minR = r }; if r > maxR { maxR = r }
+            if g < minG { minG = g }; if g > maxG { maxG = g }
+            if b < minB { minB = b }; if b > maxB { maxB = b }
+        }
+        // 至少 10% 采样像素可见，且 RGB 通道总跨度达到阈值（排除纯灰/纯黑/纯白无内容画布）
+        guard visibleCount >= (sampleW * sampleH) / 10 else { return false }
+        let spread = Int(maxR - minR) + Int(maxG - minG) + Int(maxB - minB)
+        return spread >= 18
+    }
+
+    /// 将高分辨率兜底抓图按比例缩放到缩略图上限（360×220），控制内存占用。
+    nonisolated static func downscaledThumbnail(_ image: CGImage,
+                                                maxWidth: Int = 360,
+                                                maxHeight: Int = 220) -> CGImage {
+        guard image.width > maxWidth || image.height > maxHeight,
+              let size = capturePixelSize(for: CGRect(x: 0, y: 0, width: image.width, height: image.height),
+                                          maxWidth: maxWidth, maxHeight: maxHeight) else {
+            return image
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(data: nil,
+                                  width: size.width,
+                                  height: size.height,
+                                  bitsPerComponent: 8,
+                                  bytesPerRow: 0,
+                                  space: colorSpace,
+                                  bitmapInfo: bitmapInfo) else {
+            return image
+        }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+        return ctx.makeImage() ?? image
+    }
+
+    /// 兼容旧调用入口，内部启动避开过渡帧的并发实时预览捕获循环。
     func capturePreviews(for windowIDs: [CGWindowID],
                          prioritizedIDs: [CGWindowID] = [],
                          onUpdate: @escaping @MainActor (CGWindowID, NSImage) -> Void) {
         activeTask?.cancel()
         activeTask = nil
-        trackedIDs = Array(windowIDs.prefix(16))
+        trackedIDs = Array(windowIDs.prefix(Self.maxTrackedWindows))
         self.prioritizedIDs = prioritizedIDs
+        // 清理已关闭窗口的旧缓存，保留仍存活窗口的有效缩略图（如刚切到其他桌面的窗口）
+        let liveSet = Set(trackedIDs)
+        cache = cache.filter { liveSet.contains($0.key) }
         guard CGPreflightScreenCaptureAccess(), !trackedIDs.isEmpty else { return }
 
-        // 先立即回填当前已有缓存，避免切范围时闪烁
+        // 先立即回填当前已有缓存，避免切范围或重开选择器时闪烁
         for wid in trackedIDs {
             if let cached = cache[wid] {
                 onUpdate(wid, cached)
@@ -461,7 +543,7 @@ final class WindowPreviewCapturer {
                 result.append(wid)
             }
         } else {
-            // 尚未捕获到实图的窗口（如刚稳定下来的系统设置）持续补采；已捕获的非焦点窗口轮询降频
+            // 尚未捕获到实图的窗口持续补采；已捕获的非焦点窗口轮询降频
             for wid in trackedIDs where cache[wid] == nil && seen.insert(wid).inserted {
                 result.append(wid)
             }
@@ -472,42 +554,91 @@ final class WindowPreviewCapturer {
         return result
     }
 
-    private func captureBatch(_ targets: [CGWindowID],
-                              onUpdate: @escaping @MainActor (CGWindowID, NSImage) -> Void) async {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
-              !Task.isCancelled else { return }
-        // 系统在跨桌面或窗口过渡态可能返回重复 windowID，使用 uniquingKeysWith 防御崩溃。
-        let byID = Dictionary(content.windows.map { ($0.windowID, $0) },
-                              uniquingKeysWith: { first, _ in first })
-        for wid in targets {
-            guard !Task.isCancelled else { return }
-            guard let scWindow = byID[wid],
-                  let pixelSize = Self.capturePixelSize(for: scWindow.frame) else { continue }
+    /// 单窗口三级捕获（脱离主线程并发执行）：SCK 无阴影主路径 → SkyLight 硬件合成缓冲 → CGWindowListCreateImage。
+    nonisolated private static func captureSingleWindow(wid: CGWindowID, scWindow: SCWindow?) async -> CGImage? {
+        // Tier 1: ScreenCaptureKit 官方主路径（开启去阴影避免边缘偏移）
+        if let scWindow, let pixelSize = capturePixelSize(for: scWindow.frame) {
             let filter = SCContentFilter(desktopIndependentWindow: scWindow)
             let cfg = SCStreamConfiguration()
             cfg.width = pixelSize.width
             cfg.height = pixelSize.height
             cfg.scalesToFit = true
             cfg.showsCursor = false
-            guard let cgImg = try? await SCScreenshotManager.captureImage(
+            cfg.ignoreShadowsSingleWindow = true
+            if let cgImg = try? await SCScreenshotManager.captureImage(
                 contentFilter: filter,
                 configuration: cfg
-            ) else { continue }
-            guard !Task.isCancelled else { return }
-            let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
-            cache[wid] = nsImg
-            onUpdate(wid, nsImg)
+            ), isMeaningfulImage(cgImg) {
+                return cgImg
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        // Tier 2: SkyLight 硬件合成缓冲（覆盖跨桌面、台前调度、最小化及部分 Qt/App Store 窗口）
+        if let hwImg = PrivateWindowServer.captureWindowHardwareImage(windowID: wid),
+           isMeaningfulImage(hwImg) {
+            return downscaledThumbnail(hwImg)
+        }
+        guard !Task.isCancelled else { return nil }
+        // Tier 3: 动态 CoreGraphics 窗口抓图兜底（仅在已授屏幕录制权限前提下调用）
+        if let legacyImg = PrivateWindowServer.captureWindowLegacyImage(windowID: wid),
+           isMeaningfulImage(legacyImg) {
+            return downscaledThumbnail(legacyImg)
+        }
+        return nil
+    }
+
+    private func captureBatch(_ targets: [CGWindowID],
+                              onUpdate: @escaping @MainActor (CGWindowID, NSImage) -> Void) async {
+        // SCShareableContent 可能偶发抛错或遗漏部分窗口，失败时仍继续允许 Tier 2/3 兜底补采。
+        let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        guard !Task.isCancelled else { return }
+        // 系统在跨桌面或窗口过渡态可能返回重复 windowID，使用 uniquingKeysWith 防御崩溃。
+        let byID = Dictionary((content?.windows ?? []).map { ($0.windowID, $0) },
+                              uniquingKeysWith: { first, _ in first })
+
+        await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
+            var nextIdx = 0
+            let limit = min(Self.maxConcurrentCaptures, targets.count)
+            while nextIdx < limit {
+                let wid = targets[nextIdx]
+                let scw = byID[wid]
+                nextIdx += 1
+                group.addTask {
+                    let img = await Self.captureSingleWindow(wid: wid, scWindow: scw)
+                    return (wid, img)
+                }
+            }
+            for await (wid, cgImg) in group {
+                if !Task.isCancelled, let cgImg {
+                    let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+                    cache[wid] = nsImg
+                    onUpdate(wid, nsImg)
+                }
+                if !Task.isCancelled, nextIdx < targets.count {
+                    let nextWID = targets[nextIdx]
+                    let scw = byID[nextWID]
+                    nextIdx += 1
+                    group.addTask {
+                        let img = await Self.captureSingleWindow(wid: nextWID, scWindow: scw)
+                        return (nextWID, img)
+                    }
+                }
+            }
         }
     }
 }
 
-/// 窗口服务器私有接口（运行时 dlsym 解析，缺失即降级为纯公开 API 行为，不影响链接）。
+/// 窗口服务器私有与动态兼容接口（运行时 dlsym 解析，缺失即降级为纯公开 API 行为，不影响链接）。
 /// - `_AXUIElementGetWindow`：AX 窗口 → CGWindowID（AltTab / Hammerspoon 等长期使用）。
 /// - `CGSCopySpacesForWindows`：窗口所在 Space；orderOut 的缓存窗口不属于任何 Space。
+/// - `SLSHWCaptureWindowList` / `CGSHWCaptureWindowList` / `CGWindowListCreateImage`：
+///   在已获屏幕录制权限前提下，为 SCK 失败/空白的跨桌面与台前调度窗口提供硬件缓冲抓图兜底。
 enum PrivateWindowServer {
     private typealias AXGetWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
     private typealias MainConnFn = @convention(c) () -> Int32
     private typealias CopySpacesFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private typealias HWCaptureWindowListFn = @convention(c) (Int32, UnsafePointer<CGWindowID>, Int32, UInt32) -> Unmanaged<CFArray>?
+    private typealias LegacyCreateImageFn = @convention(c) (CGRect, UInt32, CGWindowID, UInt32) -> Unmanaged<CGImage>?
 
     private static func sym(_ name: String) -> UnsafeMutableRawPointer? {
         let h = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
@@ -518,12 +649,16 @@ enum PrivateWindowServer {
         return nil
     }
 
-    nonisolated(unsafe) private static let axGetWindow: AXGetWindowFn? =
+    private static let axGetWindow: AXGetWindowFn? =
         sym("_AXUIElementGetWindow").map { unsafeBitCast($0, to: AXGetWindowFn.self) }
-    nonisolated(unsafe) private static let mainConn: MainConnFn? =
+    private static let mainConn: MainConnFn? =
         (sym("CGSMainConnectionID") ?? sym("SLSMainConnectionID")).map { unsafeBitCast($0, to: MainConnFn.self) }
-    nonisolated(unsafe) private static let copySpaces: CopySpacesFn? =
+    private static let copySpaces: CopySpacesFn? =
         (sym("CGSCopySpacesForWindows") ?? sym("SLSCopySpacesForWindows")).map { unsafeBitCast($0, to: CopySpacesFn.self) }
+    private static let hwCaptureList: HWCaptureWindowListFn? =
+        (sym("SLSHWCaptureWindowList") ?? sym("CGSHWCaptureWindowList")).map { unsafeBitCast($0, to: HWCaptureWindowListFn.self) }
+    private static let legacyCreateImage: LegacyCreateImageFn? =
+        sym("CGWindowListCreateImage").map { unsafeBitCast($0, to: LegacyCreateImageFn.self) }
 
     static var canMapAXWindows: Bool { axGetWindow != nil }
 
@@ -539,5 +674,38 @@ enum PrivateWindowServer {
         let arr = [NSNumber(value: wid)] as CFArray
         guard let spaces = copy(conn(), 7, arr)?.takeRetainedValue() as? [Any] else { return nil }
         return spaces.count
+    }
+
+    /// 从 WindowServer 硬件合成缓冲抓取单窗预览图（绕开跨桌面/台前调度裁剪，需已授屏幕录制权限）。
+    static func captureWindowHardwareImage(windowID: CGWindowID) -> CGImage? {
+        guard CGPreflightScreenCaptureAccess(),
+              let conn = mainConn, let capture = hwCaptureList else { return nil }
+        var wid = windowID
+        // nominalResolution(1<<9) | ignoreGlobalClipShape(1<<11) 优先；若返回空再试默认选项 0。
+        let optionCandidates: [UInt32] = [(1 << 9) | (1 << 11), 1 << 9, 0]
+        let cid = conn()
+        for opts in optionCandidates {
+            let arr = withUnsafePointer(to: &wid) { ptr in
+                capture(cid, ptr, 1, opts)?.takeRetainedValue()
+            }
+            if let cfArr = arr, CFArrayGetCount(cfArr) > 0,
+               let raw = CFArrayGetValueAtIndex(cfArr, 0) {
+                let cfObj = Unmanaged<CFTypeRef>.fromOpaque(raw).takeUnretainedValue()
+                if CFGetTypeID(cfObj) == CGImage.typeID {
+                    return (cfObj as! CGImage)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 动态调用 CGWindowListCreateImage 兜底抓单窗（仅在已授屏幕录制权限前提下调用）。
+    static func captureWindowLegacyImage(windowID: CGWindowID) -> CGImage? {
+        guard CGPreflightScreenCaptureAccess(),
+              let fn = legacyCreateImage else { return nil }
+        // kCGWindowImageBoundsIgnoreFraming (1<<0) | kCGWindowImageNominalResolution (1<<4)
+        let imgOpts: UInt32 = (1 << 0) | (1 << 4)
+        let listOpts: UInt32 = CGWindowListOption.optionIncludingWindow.rawValue
+        return fn(.null, listOpts, windowID, imgOpts)?.takeRetainedValue()
     }
 }

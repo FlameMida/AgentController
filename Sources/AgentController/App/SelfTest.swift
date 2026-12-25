@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import CoreBluetooth
 import CoreGraphics
 import CryptoKit
@@ -597,7 +598,8 @@ enum SelfTest {
             Presets.apply(Presets.iina, to: &cfg2)   // 预设 ok.tap=space，与用户冲突
             expect(cfg2.profiles["com.colliderli.iina"]?["ok"]?.tap == .system("mute"),
                    "apply 不覆盖用户已有槽位")
-            expect(cfg2.profiles["com.colliderli.iina"]?["up"]?.tap == .keyStroke(key: "f", mods: []),
+            expect(cfg2.profiles["com.colliderli.iina"]?["home"]?.layers?["2"]
+                   == .keyStroke(key: "f", mods: ["left_ctrl", "left_cmd"]),
                    "apply 仍补齐用户未设的键")
 
             // (c) force=true 覆盖用户绑定
@@ -657,9 +659,9 @@ enum SelfTest {
             var alreadyV2 = migrated
             alreadyV2.version = 2
             alreadyV2.voiceProfiles = nil
-            alreadyV2.profiles.removeValue(forKey: "com.mitchellh.ghostty")
+            alreadyV2.profiles.removeValue(forKey: "com.apple.Safari")
             let migratedV3 = migrateConfigIfNeeded(alreadyV2)
-            expect(migratedV3.profiles["com.mitchellh.ghostty"] == nil,
+            expect(migratedV3.profiles["com.apple.Safari"] == nil,
                    "v2→v3 不补回用户删除的 Profile")
             expect(migratedV3.version == MappingConfig.currentVersion
                    && migratedV3.voiceProfiles?["global"]?.keyName == "right_option"
@@ -809,9 +811,11 @@ enum SelfTest {
             expect(baseNavigationOverride == nil,
                    "支持 App 默认不覆盖 Home/菜单基础语义",
                    baseNavigationOverride?.key ?? "")
-            expect(cfg.profiles["com.openai.codex"]?["home"]?.layers?["2"] == .focusInput
+            expect(cfg.profiles["com.openai.codex"]?["home"]?.layers?["2"]
+                        == .keyStroke(key: "n", mods: ["left_cmd"])
+                   && cfg.profiles["com.openai.codex"]?["power"]?.layers?["2"] == .focusInput
                    && cfg.profiles["com.colliderli.iina"]?["menu"]?.layers?["2"]
-                        == .keyStroke(key: "s", mods: ["left_ctrl", "left_shift"]),
+                        == .keyStroke(key: "s", mods: ["left_ctrl", "left_cmd"]),
                    "App 专属 Home/菜单动作改放控制模式")
             expect(g?["volUp"]?.tap == .system("volume_up")
                    && g?["volDown"]?.tap == .system("volume_down"),
@@ -953,9 +957,10 @@ enum SelfTest {
                    "v5→v6 用户自建 Profile 不改写")
         }
 
-        // v2-9. 预设不再劫持 v2 系统导航键的 base 槽位。
+        // v2-9. 预设不再劫持 v2 系统导航键的 base 槽位，且全部 per-app 预设严守层 0 保护并配备完整 TV 模式。
         do {
             var bad: String? = nil
+            let protectedBaseKeys = ["up", "down", "left", "right", "back"]
             for p in Presets.all {
                 if p.bindings["home"]?.tap != nil || p.bindings["home"]?.hold != nil
                     || p.bindings["home"]?.double != nil { bad = "\(p.id).home.base"; break }
@@ -963,27 +968,29 @@ enum SelfTest {
                 if p.bindings["menu"]?.hold != nil || p.bindings["menu"]?.double != nil {
                     bad = "\(p.id).menu.base"; break
                 }
-            }
-            if bad == nil {
-                for p in [Presets.coreGestures, Presets.aiApprovalLayer, Presets.multiAgentBindings]
-                        + Presets.workPresets {
-                    if p.bindings["tv"]?.tap != nil { bad = "\(p.id).tv.tap"; break }
-                    if p.bindings["tv"]?.double != nil { bad = "\(p.id).tv.double"; break }
-                    if p.bindings["tv"]?.layers?["2"] != nil { bad = "\(p.id).tv.layers[2]"; break }
+                if p.bindings["tv"]?.tap != nil { bad = "\(p.id).tv.tap"; break }
+                if p.bindings["tv"]?.double != nil { bad = "\(p.id).tv.double"; break }
+                if p.bindings["tv"]?.layers?["2"] != nil { bad = "\(p.id).tv.layers[2]"; break }
+                if p.bundleID != nil {
+                    for key in protectedBaseKeys {
+                        if p.bindings[key]?.tap != nil { bad = "\(p.id).\(key).tap"; break }
+                        if p.bindings[key]?.hold != nil { bad = "\(p.id).\(key).hold"; break }
+                    }
+                    if bad != nil { break }
+                    let tvCount = p.bindings.values.filter { $0.layers?["2"] != nil }.count
+                    if tvCount < 5 { bad = "\(p.id).tvCount=\(tvCount)"; break }
                 }
             }
-            expect(bad == nil, "预设不占用 v2 导航键 base 槽位", bad ?? "")
+            expect(bad == nil, "预设不占用 v2 导航键与层 0 保护槽，且全部场景配备专属 TV 控制模式", bad ?? "")
         }
 
-        // FX-1. doubleMs 收敛（P7）：默认配置里存在双击绑定的键（Zoom TV），故 doubleMs 必须 >0。
+        // FX-1. doubleMs 收敛（P7）：全局双击窗口保持 250ms 供用户自配双击动作，且任何内置预设不劫持 TV 双击。
         do {
             let cfg = defaultConfig()
-            let hasDouble = cfg.profiles.values.contains { profile in
-                profile.values.contains { $0.double != nil }
-            }
-            expect(hasDouble, "默认配置存在双击绑定（Zoom TV）")
+            let tvDoubleHijack = cfg.profiles.values.contains { $0["tv"]?.double != nil }
+            expect(!tvDoubleHijack, "内置预设均不劫持 TV 双击")
             expect(cfg.settings.doubleMs == 250 && MappingConfig.Settings().doubleMs == 250,
-                   "doubleMs 默认 250（有双击绑定时窗口必须 >0）", "\(cfg.settings.doubleMs)")
+                   "doubleMs 默认 250 供自定义双击使用", "\(cfg.settings.doubleMs)")
         }
 
         // ===== T05: v9 电源键默认映射与旧配置平滑迁移 =====
@@ -1327,13 +1334,14 @@ enum SelfTest {
                    "v=\(String(describing: migratedV11?.version)) g=\(String(describing: gRule)) s=\(String(describing: sRule)) c=\(String(describing: cRule))")
         }
 
-        // T01: 16 项官方品牌 PNG 资源定位与 PNG 魔数校验
+        // T01: 19 项官方品牌 PNG 资源定位与 PNG 魔数校验
         do {
             let expectedLogos = [
                 "claude_code.png", "claude_desktop.png", "codex_cli.png", "chatgpt_app.png",
                 "agy.png", "agy_cli.png", "pi_agent.png",
                 "spotify.png", "yt_music.png", "qq_music.png", "netease_music.png",
                 "chrome.png", "feishu.png",
+                "cmux.png", "ghostty.png", "iterm2.png",
                 "chatterfly.png", "doubao.png", "bageshuo.png",
             ]
             let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
@@ -1350,11 +1358,11 @@ enum SelfTest {
                 }
             }
             expect(missing.isEmpty && invalidPNG.isEmpty,
-                   "打包校验拦截缺失或非 PNG 的品牌图标与旁车污染（16 项品牌 PNG 资源定位）",
+                   "打包校验拦截缺失或非 PNG 的品牌图标与旁车污染（19 项品牌 PNG 资源定位）",
                    "missing=\(missing) invalid=\(invalidPNG)")
         }
 
-        // ===== Subproject #4 T02: 13 官方场景预装与 v11 -> v12 无损迁移 =====
+        // ===== Subproject #4 T02: 16 官方场景预装与 v11 -> v14 无损迁移 =====
         SceneCatalog.selfCheck(into: ctx)
         do {
             let expectedOfficialIDs = [
@@ -1371,6 +1379,9 @@ enum SelfTest {
                 "com.netease.163music",
                 "com.google.Chrome",
                 "com.electron.lark",
+                "com.cmuxterm.app",
+                "com.mitchellh.ghostty",
+                "com.googlecode.iterm2",
             ]
             var v11 = MappingConfig()
             v11.version = 11
@@ -1384,16 +1395,16 @@ enum SelfTest {
             let ghosttyKept = migrated.profiles["com.mitchellh.ghostty"]?["home"]?.layers?["2"] == .focusInput
             let feishuUserOKKept = migrated.profiles["com.electron.lark"]?["ok"]?.tap == .keyStroke(key: "return", mods: [])
             let feishuLayer2Filled = migrated.profiles["com.electron.lark"]?["home"]?.layers?["2"] == .keyStroke(key: "k", mods: ["left_cmd"])
-            expect(MappingConfig.currentVersion >= 12
+            expect(MappingConfig.currentVersion >= 14
                    && migrated.version == MappingConfig.currentVersion
                    && missingMigrated.isEmpty
                    && ghosttyKept
                    && feishuUserOKKept
                    && feishuLayer2Filled,
-                   "老配置 v11 升级至当前版本补齐官方场景且保留用户自定义键位",
+                   "老配置 v11 升级至当前版本补齐 16 官方场景且保留用户自定义键位",
                    "cur=\(MappingConfig.currentVersion) migV=\(migrated.version) missing=\(missingMigrated) ghostty=\(ghosttyKept) feishuOK=\(feishuUserOKKept)")
 
-            // v12 -> v13 迁移：长按阈值 350 -> 450、Chatterfly 最短按住 300 -> 600、ok.gesture 并入 layers["1"]、默认语音键改长按
+            // v12 -> v13 -> 当前版本迁移：长按阈值 350 -> 450 -> 300、Chatterfly 最短按住 300 -> 600、ok.gesture 并入 layers["1"]、默认语音键改长按
             var v12 = MappingConfig()
             v12.version = 12
             v12.settings.holdMs = 350
@@ -1408,14 +1419,55 @@ enum SelfTest {
             ]
             let m13 = migrateConfigIfNeeded(v12)
             let defVoice = defaultConfig().profiles["global"]?["voice"]
-            expect(m13.version == 13
-                   && m13.settings.holdMs == 450
+            expect(m13.version == MappingConfig.currentVersion
+                   && m13.settings.holdMs == 300
                    && m13.voiceProfiles?["global"]?.minHoldMs == 600
                    && m13.profiles["global"]?["ok"]?.gesture == nil
                    && m13.profiles["global"]?["left"]?.layers?["1"] == .system("space_left")
                    && defVoice?.tap == nil && defVoice?.hold == .voice,
-                   "v12→v13 迁移阈值与 OK 组合统一且默认语音键为长按触发",
+                   "v12→当前版本迁移阈值与 OK 组合统一且默认语音键为长按触发",
                    "v=\(m13.version) hold=\(m13.settings.holdMs) cfMin=\(String(describing: m13.voiceProfiles?["global"]?.minHoldMs))")
+
+            // v13 -> v14 迁移：旧默认 holdMs 450->300（自改值保留）、回收 Zoom/腾讯会议旧 TV 占用、补齐 cmux/iTerm2、无损补全已有场景层 2 空槽且不复活用户已删场景
+            var v13 = MappingConfig()
+            v13.version = 13
+            v13.settings.holdMs = 450
+            v13.profiles = [
+                "global": defaultConfig().profiles["global"] ?? [:],
+                "us.zoom.xos": [
+                    "tv": KeyBinding(tap: .keyStroke(key: "a", mods: ["left_cmd", "left_shift"]),
+                                     double: .keyStroke(key: "v", mods: ["left_cmd", "left_shift"])),
+                ],
+                "com.tencent.meeting": [
+                    "tv": KeyBinding(tap: .focusInput), // 用户自改的 TV 动作必须保留
+                ],
+                "com.spotify.client": [
+                    "ok": KeyBinding(tap: .keyStroke(key: "space", mods: []),
+                                     layers: ["2": .system("mute")]), // 用户自改槽位必须保留
+                ],
+            ]
+            let m14 = migrateConfigIfNeeded(v13)
+            var v13CustomHold = v13
+            v13CustomHold.settings.holdMs = 200
+            let m14CustomHold = migrateConfigIfNeeded(v13CustomHold)
+            let holdMigratedOK = m14.settings.holdMs == 300 && m14CustomHold.settings.holdMs == 200
+            let zoomReclaimed = m14.profiles["us.zoom.xos"]?["tv"] == nil
+                && m14.profiles["us.zoom.xos"]?["ok"]?.layers?["2"] == .keyStroke(key: "a", mods: ["left_cmd", "left_shift"])
+            let tencentCustomKept = m14.profiles["com.tencent.meeting"]?["tv"]?.tap == .focusInput
+                && m14.profiles["com.tencent.meeting"]?["menu"]?.layers?["2"] == .keyStroke(key: "v", mods: ["left_cmd", "left_shift"])
+            let spotifyMerged = m14.profiles["com.spotify.client"]?["ok"]?.layers?["2"] == .system("mute")
+                && m14.profiles["com.spotify.client"]?["power"]?.layers?["2"] == .keyStroke(key: "k", mods: ["left_cmd"])
+            let newTerminalsAdded = m14.profiles[SceneCatalog.cmuxID]?["menu"]?.layers?["2"]
+                    == .keyStroke(key: "u", mods: ["left_cmd", "left_shift"])
+                && m14.profiles[SceneCatalog.iTerm2ID]?["volUp"]?.layers?["2"]
+                    == .keyStroke(key: "d", mods: ["left_cmd"])
+            let deletedNotResurrected = m14.profiles["com.colliderli.iina"] == nil
+            expect(m14.version == MappingConfig.currentVersion
+                   && holdMigratedOK
+                   && zoomReclaimed && tencentCustomKept && spotifyMerged
+                   && newTerminalsAdded && deletedNotResurrected,
+                   "v13→v14 迁默认长按阈值、回收会议旧 TV 占用、新增 cmux/iTerm2 场景、无损补齐空槽且不复活已删场景",
+                   "v=\(m14.version) hold=\(m14.settings.holdMs)/\(m14CustomHold.settings.holdMs) zoom=\(zoomReclaimed) tencent=\(tencentCustomKept) spotify=\(spotifyMerged) terms=\(newTerminalsAdded) noResurrect=\(deletedNotResurrected)")
 
             let defCfg = defaultConfig()
             let missingDef = expectedOfficialIDs.filter { defCfg.profiles[$0] == nil }
@@ -1430,7 +1482,7 @@ enum SelfTest {
                 }
             }
             expect(missingDef.isEmpty && baseViolations.isEmpty,
-                   "新装默认配置预装全部 13 个官方场景且严守层 0 保护",
+                   "新装默认配置预装全部 16 个官方场景且严守层 0 保护",
                    "missingDef=\(missingDef) violations=\(baseViolations)")
         }
     }
@@ -1496,6 +1548,20 @@ enum SelfTest {
             km.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "wait2"), now: t0.addingTimeInterval(21))
             let afterExitProc = km.resolveAndApply(snapshot: snapShell, now: t0.addingTimeInterval(22))
 
+            // cmux 宿主终端：运行 claude 切入 Claude Code，退回空闲 shell 切回 cmux 专属场景
+            let snapCmuxClaude = SceneProbeSnapshot(
+                bundleID: SceneCatalog.cmuxID,
+                appName: "cmux",
+                terminalProcesses: [TerminalProcessInfo(pid: 504, ppid: 300, stat: "S+", command: "claude")]
+            )
+            let snapCmuxIdle = SceneProbeSnapshot(
+                bundleID: SceneCatalog.cmuxID,
+                appName: "cmux",
+                terminalProcesses: [TerminalProcessInfo(pid: 505, ppid: 300, stat: "S+", command: "-zsh")]
+            )
+            let cmuxClaude = km.resolveAndApply(snapshot: snapCmuxClaude, now: t0.addingTimeInterval(24))
+            let cmuxIdle = km.resolveAndApply(snapshot: snapCmuxIdle, now: t0.addingTimeInterval(25))
+
             // 审查回归 3：旧代际在途异步探测迟到返回，绝不可反写覆盖新前台场景（Spotify）
             let oldGen = km.currentActivationGeneration
             let newGen = km.bumpActivationGeneration()
@@ -1511,15 +1577,85 @@ enum SelfTest {
                    && sAfterDelete.profileID == "com.mitchellh.ghostty"
                    && beforeHook == "com.mitchellh.ghostty"
                    && afterHook == SceneCatalog.claudeCodeID
-                   && iTermScene.profileID == "global"
+                   && iTermScene.profileID == SceneCatalog.iTerm2ID
                    && afterExitDone.profileID == "com.mitchellh.ghostty"
                    && afterExitProc.profileID == "com.mitchellh.ghostty"
+                   && cmuxClaude.profileID == SceneCatalog.claudeCodeID
+                   && cmuxIdle.profileID == SceneCatalog.cmuxID
                    && spotifyScene.profileID == SceneCatalog.spotifyID
                    && staleResult.profileID == SceneCatalog.spotifyID
                    && afterInvalidate.profileID == SceneCatalog.spotifyID
                    && history.contains(SceneCatalog.claudeCodeID),
                    "KeyMapperApp 复合场景切换、Hooks 防粘滞/跨终端隔离、旧探测代际防倒灌与配置热更新降级",
-                   "s1=\(s1.profileID) afterDel=\(sAfterDelete.profileID) beforeHook=\(beforeHook) afterHook=\(afterHook) iterm=\(iTermScene.profileID) exitDone=\(afterExitDone.profileID) exitProc=\(afterExitProc.profileID) stale=\(staleResult.profileID) afterInv=\(afterInvalidate.profileID)")
+                   "s1=\(s1.profileID) afterDel=\(sAfterDelete.profileID) beforeHook=\(beforeHook) afterHook=\(afterHook) iterm=\(iTermScene.profileID) cmux=\(cmuxClaude.profileID)/\(cmuxIdle.profileID) exitDone=\(afterExitDone.profileID) exitProc=\(afterExitProc.profileID) stale=\(staleResult.profileID) afterInv=\(afterInvalidate.profileID)")
+        }
+
+        // 识别按键模式屏蔽所有真实触发（含 TV/菜单/OK/方向键/长按逃生与语音键链路）
+        do {
+            final class LearnTestRunner: ActionRunning {
+                var executed: [Action] = []
+                func run(_ action: Action) { executed.append(action) }
+            }
+            let runner = LearnTestRunner()
+            let syncExec: (@escaping () -> Void) -> Void = { $0() }
+            let noopSchedule: (Int, @escaping () -> Void) -> Void = { _, _ in }
+            var learned: [RemoteKey] = []
+            let engine = MappingEngine(
+                config: defaultConfig(),
+                runner: runner,
+                delegate: nil,
+                dispatch: syncExec,
+                scheduleAfter: noopSchedule,
+                mainDispatch: syncExec
+            )
+            engine.setKeyLearnCapture { ev in
+                if ev.isDown { learned.append(ev.key) }
+            }
+            let capturedDuringLearn = engine.tapRoute.uiCapture
+            for key: RemoteKey in [.tv, .menu, .home, .ok, .up, .back, .power] {
+                engine.handle(ButtonEvent(key: key, isDown: true, timeNs: 1))
+                engine.handle(ButtonEvent(key: key, isDown: false, timeNs: 2))
+            }
+            let zeroActionsDuringLearn = runner.executed.isEmpty && engine.tapRoute.effectiveLayer == 0
+            engine.setKeyLearnCapture(nil)
+            let releasedAfterLearn = !engine.tapRoute.uiCapture
+            engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 3))
+            engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 4))
+            let tvRestored = engine.tapRoute.effectiveLayer == 2
+
+            // 语音链路同步屏蔽：keyLearnActive=true 时拒绝 ATVV 会话与实体语音键触发
+            var voiceEngaged = 0
+            var voiceTriggered = 0
+            var voiceShortActions: [Action] = []
+            let voice = VoiceBridgeApp(
+                outputName: nil, wavPath: nil, gainDB: 0, verbose: false,
+                forwardAudio: true, triggerVoiceTool: true,
+                micEngageDetailed: { voiceEngaged += 1; return .switched(previous: 1) },
+                micSwitchSettleMs: 0,
+                micRestore: {},
+                onTriggerBegin: { _ in voiceTriggered += 1 },
+                onTriggerEnd: {}
+            )
+            voice.setVoiceKeyBinding(policy: .hold(thresholdMs: 50), shortTapAction: .system("spotlight"))
+            voice.onVoiceShortTapAction = { voiceShortActions.append($0) }
+            voice.keyLearnActive = true
+            let blocksATVV = !voice.shouldAcceptATVVSession
+            voice.handlePhysicalVoiceKey(isDown: true, nowNs: 1_000)
+            voice.atvvVoiceStarted()
+            voice.handlePhysicalVoiceKey(isDown: false, nowNs: 2_000)
+            voice.keyLearnActive = false
+            let voiceRestored = voice.shouldAcceptATVVSession
+            let voiceSuppressedOK = blocksATVV && voiceRestored
+                && voiceEngaged == 0 && voiceTriggered == 0 && voiceShortActions.isEmpty
+
+            expect(capturedDuringLearn
+                   && learned == [.tv, .menu, .home, .ok, .up, .back, .power]
+                   && zeroActionsDuringLearn
+                   && releasedAfterLearn
+                   && tvRestored
+                   && voiceSuppressedOK,
+                   "识别按键模式屏蔽所有真实映射与语音触发，退出后立即恢复",
+                   "cap=\(capturedDuringLearn) learned=\(learned.count) exec=\(runner.executed.count) layer=\(engine.tapRoute.effectiveLayer) voiceOK=\(voiceSuppressedOK)")
         }
         MappingEngine.uiCaptureSelfCheck(into: ctx)
         MappingEngine.baseOverrideSelfCheck(into: ctx)
@@ -2059,9 +2195,37 @@ enum SelfTest {
                    && tall?.height == 220 && (tall?.width ?? 0) >= 108 && (tall?.width ?? 0) <= 112
                    && tiny == nil
                    && WindowPreviewCapturer.initialSettleDelayMs >= 100
-                   && WindowPreviewCapturer.liveRefreshIntervalMs >= 400,
+                   && WindowPreviewCapturer.liveRefreshIntervalMs >= 400
+                   && WindowPreviewCapturer.maxTrackedWindows >= 48,
                    "窗口预览按真实宽高比缩放、拦截过渡退化帧并启用稳定延迟与实时刷新",
                    "wide=\(String(describing: wide)) tall=\(String(describing: tall)) tiny=\(String(describing: tiny))")
+
+            // 空白/纯色帧剔除门禁：全透明或纯深灰图（如跨桌面空白渲染帧）不得覆盖占位卡；含多色内容的真窗图放行
+            func makeTestImage(draw: (CGContext) -> Void) -> CGImage? {
+                guard let ctx = CGContext(
+                    data: nil, width: 32, height: 32,
+                    bitsPerComponent: 8, bytesPerRow: 32 * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return nil }
+                draw(ctx)
+                return ctx.makeImage()
+            }
+            let emptyImg = makeTestImage { _ in }
+            let solidGrayImg = makeTestImage { c in
+                c.setFillColor(red: 0.16, green: 0.16, blue: 0.16, alpha: 1)
+                c.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            }
+            let realWindowImg = makeTestImage { c in
+                c.setFillColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1)
+                c.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+                c.setFillColor(red: 0.92, green: 0.94, blue: 0.98, alpha: 1)
+                c.fill(CGRect(x: 4, y: 8, width: 24, height: 14))
+            }
+            let blankGateOK = emptyImg.map { !WindowPreviewCapturer.isMeaningfulImage($0) } == true
+                && solidGrayImg.map { !WindowPreviewCapturer.isMeaningfulImage($0) } == true
+                && realWindowImg.map { WindowPreviewCapturer.isMeaningfulImage($0) } == true
+            expect(blankGateOK, "窗口预览自动剔除全透明与纯色空白帧、保留真实内容缩略图")
         }
 
         // M4-5. MouseMode 加速曲线纯函数
@@ -2081,6 +2245,7 @@ enum SelfTest {
 
         // M4-7. FocusInput 终端白名单判定
         expect(FocusInput.isTerminalApp("com.mitchellh.ghostty")
+               && FocusInput.isTerminalApp("com.cmuxterm.app")
                && FocusInput.isTerminalApp("com.apple.Terminal")
                && FocusInput.isTerminalApp("com.googlecode.iterm2"), "FocusInput 终端白名单命中")
         expect(!FocusInput.isTerminalApp("com.google.Chrome")
@@ -4348,9 +4513,24 @@ enum SelfTest {
             let fullRowsOK = fullRows.count >= islandRows.count
                 && fullRows.contains { $0.1 == "退出控制模式" }
             let badgeFullScreenOK = FloatingBadgeController.panelCollectionBehavior.contains(.fullScreenAuxiliary)
-            expect(islandOK && fullRowsOK && badgeFullScreenOK,
-                   "进入层 2、切前台场景与多屏偏好切换同步驱动三件套无重建闪烁",
-                   "island=\(islandTexts) fullCount=\(fullRows.count) badgeFS=\(badgeFullScreenOK)")
+            let islandNoOverflowOK = MainActor.assumeIsolated { () -> Bool in
+                let longRows: [(key: RemoteKey, label: String)] = [
+                    (key: .ok, label: "发送按键 · Return ⏎"),
+                    (key: .back, label: "发送按键 · Esc ⎋"),
+                    (key: .up, label: "发送按键 · ↑"),
+                    (key: .menu, label: "发送按键 · 超长自定义功能描述文本不应溢出边界"),
+                ]
+                let host = NSHostingView(rootView: ControlModeIslandView(
+                    profileID: SceneCatalog.cmuxID,
+                    sceneName: "cmux",
+                    rows: longRows
+                ))
+                let size = host.fittingSize
+                return size.width >= 520 && size.width <= 1100 && size.height > 70 && size.height < 200
+            }
+            expect(islandOK && fullRowsOK && badgeFullScreenOK && islandNoOverflowOK,
+                   "进入层 2、切前台场景与多屏偏好切换同步驱动三件套无重建闪烁且 TV 弹层长文不溢出",
+                   "island=\(islandTexts) fullCount=\(fullRows.count) badgeFS=\(badgeFullScreenOK) noOverflow=\(islandNoOverflowOK)")
         }
 
         // ===== Subproject #5 T07: 系统菜单 3.0s 向上填满安全确认与 8 节点轮盘最短弧旋转 =====

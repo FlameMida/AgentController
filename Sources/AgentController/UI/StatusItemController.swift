@@ -75,6 +75,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     var onOpenWindow: (() -> Void)?
     var onOpenActiveSceneMapping: (() -> Void)?
     var onQuit: (() -> Void)?
+    /// 菜单栏面板或右键菜单打开/关闭时通知气泡控制器暂避，避免视觉重叠。
+    var onPanelVisibilityChanged: ((Bool) -> Void)?
+
+    var isPanelOrMenuOpen: Bool {
+        fallbackMenuOpen || (glassPanel?.isVisible == true) || (popover?.isShown == true)
+    }
+
+    private var fallbackMenuOpen = false
 
     /// 防孤儿策略：隐藏 Dock 图标时禁用 Cmd+拖走（behavior = []），仅在 Dock 可见时允许临时拖离。
     nonisolated static func statusItemBehavior(hideDockIcon: Bool) -> NSStatusItem.Behavior {
@@ -196,12 +204,87 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     // MARK: 点击路由：左键=状态面板，右键/Option=传统菜单兜底
 
+    /// 多显示器点击锚点解析（纯函数，供自测）：
+    /// macOS 开启「显示器具有单独的空间」时，statusItem.button.window 可能仍停留在上次激活的屏幕，
+    /// 当用户在非激活屏幕右键/左键点击镜像菜单栏图标时，优先以真实光标所在屏幕合成对应锚点，
+    /// 避免右键菜单或状态面板跳到激活屏。
+    nonisolated static func resolveClickAnchor(buttonFrame: CGRect,
+                                               mouseLocation: CGPoint?,
+                                               screens: [ScreenBox])
+        -> (anchor: CGRect, visibleFrame: CGRect, onSameScreenAsButton: Bool) {
+        let buttonCenter = CGPoint(x: buttonFrame.midX, y: buttonFrame.midY)
+        let buttonScreen = screens.first { $0.frame.contains(buttonCenter) }
+        let mouseScreen = mouseLocation.flatMap { pt in screens.first { $0.frame.contains(pt) } }
+        if let mouse = mouseLocation, let ms = mouseScreen, ms != buttonScreen {
+            let barHeight = max(24, ms.frame.maxY - ms.visibleFrame.maxY)
+            let width = max(24, buttonFrame.width)
+            let x = min(max(mouse.x - width / 2, ms.frame.minX), ms.frame.maxX - width)
+            let anchor = CGRect(x: x.rounded(),
+                                y: (ms.frame.maxY - barHeight).rounded(),
+                                width: width,
+                                height: barHeight)
+            return (anchor, ms.visibleFrame, false)
+        }
+        let visible = (buttonScreen ?? mouseScreen)?.visibleFrame ?? buttonFrame
+        return (buttonFrame, visible, true)
+    }
+
+    /// 传统右键 NSMenu.popUp(..., in: nil) 的屏幕顶左锚点（紧贴被点击屏幕的菜单栏底边）。
+    nonisolated static func fallbackMenuOrigin(anchor: CGRect, visibleFrame: CGRect) -> CGPoint {
+        let x = min(max(anchor.minX, visibleFrame.minX + 4), visibleFrame.maxX - 4).rounded()
+        let y = (min(anchor.minY, visibleFrame.maxY) - 2).rounded()
+        return CGPoint(x: x, y: y)
+    }
+
+    /// 为菜单栏图标气泡解析锚点（支持多显示器：若活跃屏与 button.window 所在屏不同，
+    /// 按同右侧边距投影到活跃屏顶部菜单栏，使气泡始终在用户当前注视屏幕的图标正下方弹出）。
+    nonisolated static func resolveBubbleAnchor(buttonFrame: CGRect?,
+                                                screens: [ScreenBox],
+                                                targetScreen: ScreenBox?)
+        -> (anchor: CGRect, visibleFrame: CGRect)? {
+        guard let target = targetScreen ?? screens.first else { return nil }
+        let targetBarHeight = max(24, target.frame.maxY - target.visibleFrame.maxY)
+        guard let bf = buttonFrame, bf.width > 0 else {
+            let fallbackAnchor = CGRect(x: (target.visibleFrame.maxX - 112).rounded(),
+                                        y: (target.frame.maxY - targetBarHeight).rounded(),
+                                        width: 24,
+                                        height: targetBarHeight)
+            return (fallbackAnchor, target.visibleFrame)
+        }
+        let buttonCenter = CGPoint(x: bf.midX, y: bf.midY)
+        if target.frame.contains(buttonCenter) {
+            return (bf, target.visibleFrame)
+        }
+        if let btnScreen = screens.first(where: { $0.frame.contains(buttonCenter) }) {
+            let rightInset = max(24, min(target.frame.width - 24, btnScreen.frame.maxX - bf.midX))
+            let projectedX = (target.frame.maxX - rightInset - bf.width / 2).rounded()
+            let projected = CGRect(x: projectedX,
+                                   y: (target.frame.maxY - targetBarHeight).rounded(),
+                                   width: bf.width,
+                                   height: targetBarHeight)
+            return (projected, target.visibleFrame)
+        }
+        return (bf, target.visibleFrame)
+    }
+
+    /// 运行时供菜单栏对话气泡查询图标屏幕坐标。
+    func bubbleAnchor(frontAppPid: pid_t?, mode: HUDDisplayMode) -> (anchor: CGRect, visibleFrame: CGRect)? {
+        let screens = NSScreen.screens.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        let targetNSScreen = ActiveScreen.current(frontAppPid: frontAppPid, mode: mode) ?? statusItem?.button?.window?.screen ?? NSScreen.main
+        let targetBox = targetNSScreen.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        let buttonFrame: CGRect? = {
+            guard model.showStatusItem, let button = statusItem?.button, let win = button.window else { return nil }
+            return win.convertToScreen(button.convert(button.bounds, to: nil))
+        }()
+        return Self.resolveBubbleAnchor(buttonFrame: buttonFrame, screens: screens, targetScreen: targetBox)
+    }
+
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         let event = NSApp.currentEvent
         let isRight = event?.type == .rightMouseUp
             || event?.modifierFlags.contains(.option) == true
         if isRight {
-            showFallbackMenu()
+            showFallbackMenu(from: sender)
         } else {
             togglePanel()
         }
@@ -220,6 +303,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             == .liquidGlass
     }
 
+    private func resolvedClickAnchor(for button: NSStatusBarButton) -> (anchor: CGRect, visibleFrame: CGRect, onSameScreenAsButton: Bool)? {
+        guard let buttonWindow = button.window else { return nil }
+        let buttonFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let screens = NSScreen.screens.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        return Self.resolveClickAnchor(buttonFrame: buttonFrame, mouseLocation: NSEvent.mouseLocation, screens: screens)
+    }
+
     func togglePanel() {
         if let glassPanel, glassPanel.isVisible {
             closeGlassPanel()
@@ -232,8 +322,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             return
         }
         guard let button = statusItem?.button else { return }
-        if Self.panelUsesGlass() {
-            showGlassPanel(below: button)
+        let resolved = resolvedClickAnchor(for: button)
+        if Self.panelUsesGlass() || resolved?.onSameScreenAsButton == false {
+            showGlassPanel(below: button, glass: Self.panelUsesGlass(), resolved: resolved)
         } else {
             showPopover(relativeTo: button)
         }
@@ -280,6 +371,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         hosting.sizingOptions = [.preferredContentSize]
         p.contentViewController = hosting
         popover = p
+        onPanelVisibilityChanged?(true)
         p.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
@@ -331,14 +423,63 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                    && dimmedImg?.isTemplate == true
                    && faultImg?.isTemplate == false,
                    "StatusItemController 新版小遥 AppIcon 与 22pt 菜单栏模板图标加载与着色态")
+
+        // 多显示器非激活屏右键菜单定位：光标在副屏菜单栏时必须解析到副屏而非激活屏
+        let primary = ScreenBox(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
+        let secondary = ScreenBox(frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
+                                  visibleFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1055))
+        let btnOnPrimary = CGRect(x: 1200, y: 875, width: 28, height: 25)
+        let sameScreen = resolveClickAnchor(buttonFrame: btnOnPrimary,
+                                            mouseLocation: CGPoint(x: 1212, y: 888),
+                                            screens: [primary, secondary])
+        let nonActiveScreen = resolveClickAnchor(buttonFrame: btnOnPrimary,
+                                                 mouseLocation: CGPoint(x: 3120, y: 1068),
+                                                 screens: [primary, secondary])
+        let menuOrigin = fallbackMenuOrigin(anchor: nonActiveScreen.anchor, visibleFrame: nonActiveScreen.visibleFrame)
+        ctx.expect(sameScreen.onSameScreenAsButton
+                   && sameScreen.anchor == btnOnPrimary
+                   && !nonActiveScreen.onSameScreenAsButton
+                   && secondary.frame.contains(CGPoint(x: nonActiveScreen.anchor.midX, y: nonActiveScreen.anchor.midY))
+                   && menuOrigin.x >= secondary.visibleFrame.minX && menuOrigin.x <= secondary.visibleFrame.maxX
+                   && menuOrigin.y == 1053,
+                   "StatusItemController 非激活屏幕右键菜单锚定到被点击屏幕而非激活屏",
+                   detail: "nonActive=\(nonActiveScreen.anchor) origin=\(menuOrigin)")
+
+        // 菜单栏图标对话气泡几何：常规居中、近右边缘夹紧时尖角仍指向图标中心、跨屏同右边距投影
+        let bubbleMid = FloatingBadgeController.bubbleLayout(
+            bubbleSize: CGSize(width: 120, height: 42),
+            anchor: CGRect(x: 1000, y: 875, width: 28, height: 25),
+            visibleFrame: primary.visibleFrame
+        )
+        let bubbleRightEdge = FloatingBadgeController.bubbleLayout(
+            bubbleSize: CGSize(width: 180, height: 42),
+            anchor: CGRect(x: 1408, y: 875, width: 28, height: 25),
+            visibleFrame: primary.visibleFrame
+        )
+        let projectedAnchor = resolveBubbleAnchor(buttonFrame: btnOnPrimary,
+                                                  screens: [primary, secondary],
+                                                  targetScreen: secondary)
+        ctx.expect(abs(bubbleMid.tailCenterX - 60) < 1
+                   && bubbleRightEdge.tailCenterX > 140
+                   && bubbleRightEdge.bubbleFrame.maxX <= primary.visibleFrame.maxX - 10 + 0.5
+                   && bubbleRightEdge.bubbleFrame.maxY == 871
+                   && projectedAnchor != nil
+                   && secondary.frame.contains(CGPoint(x: projectedAnchor!.anchor.midX, y: projectedAnchor!.anchor.midY)),
+                   "FloatingBadgeController 菜单栏图标对话气泡居中、靠边尖角追踪与跨屏投影",
+                   detail: "midTail=\(bubbleMid.tailCenterX) edgeTail=\(bubbleRightEdge.tailCenterX) edgeFrame=\(bubbleRightEdge.bubbleFrame) proj=\(String(describing: projectedAnchor?.anchor))")
     }
 
-    private func showGlassPanel(below button: NSStatusBarButton) {
+    private func showGlassPanel(below button: NSStatusBarButton,
+                                glass: Bool = true,
+                                resolved: (anchor: CGRect, visibleFrame: CGRect, onSameScreenAsButton: Bool)? = nil) {
         guard let buttonWindow = button.window else { return }
-        let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let screen = buttonWindow.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? anchor
-        let host = NSHostingView(rootView: makePanelView(glass: true).modifier(GlassPanelShadow()))
+        let fallbackAnchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let anchor = resolved?.anchor ?? fallbackAnchor
+        let visible = resolved?.visibleFrame ?? (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? anchor
+        let host: NSView = glass
+            ? NSHostingView(rootView: makePanelView(glass: true).modifier(GlassPanelShadow()))
+            : NSHostingView(rootView: makePanelView(glass: false))
         host.appearance = NSAppearance(named: .darkAqua)
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
@@ -352,13 +493,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         panel.backgroundColor = .clear
         // 不用窗口服务器阴影：它在无边框透明窗外圈再描一道 1px 深色轮廓（深色外观下即「黑描边」）。
         // 阴影改由 GlassPanelShadow 在窗内透明边距里自绘（原型 glass-on .pop：0 24px 70px 25% 黑）。
-        panel.hasShadow = false
+        panel.hasShadow = !glass
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace]
         panel.contentView = host
         panel.onCancel = { [weak self] in self?.closeGlassPanel() }
-        panel.setFrame(Self.glassPanelWindowFrame(size: size, anchor: anchor, visible: visible), display: true)
+        panel.setFrame(glass ? Self.glassPanelWindowFrame(size: size, anchor: anchor, visible: visible)
+                             : Self.glassPanelFrame(size: size, anchor: anchor, visible: visible), display: true)
         glassPanel = panel
+        onPanelVisibilityChanged?(true)
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.alphaValue = reduceMotion ? 1 : 0
@@ -391,12 +534,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         panelResignObserver = nil
         lastPanelClose = Date()
         panel.orderOut(nil)
+        onPanelVisibilityChanged?(false)
     }
 
     nonisolated func popoverDidClose(_ notification: Notification) {
         Task { @MainActor in
             self.popover = nil
             self.lastPanelClose = Date()
+            self.onPanelVisibilityChanged?(false)
         }
     }
 
@@ -426,12 +571,23 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return panel
     }
 
-    /// 传统 NSMenu 兜底（statusItem.menu 常态必须为 nil，否则会吞掉左键面板）。
-    private func showFallbackMenu() {
-        guard let item = statusItem else { return }
-        item.menu = buildMenu()
-        item.button?.performClick(nil)
-        item.menu = nil
+    /// 传统 NSMenu 兜底：直接用屏幕坐标 popUp(positioning:at:in:nil)，确保在非激活屏幕
+    /// 右键点击镜像菜单栏图标时，菜单精确出现在被点击的屏幕上（不再用 performClick 跳回激活屏）。
+    private func showFallbackMenu(from button: NSStatusBarButton) {
+        closeAnyPanel()
+        let origin: CGPoint
+        if let resolved = resolvedClickAnchor(for: button) {
+            origin = Self.fallbackMenuOrigin(anchor: resolved.anchor, visibleFrame: resolved.visibleFrame)
+        } else {
+            let mouse = NSEvent.mouseLocation
+            origin = CGPoint(x: mouse.x.rounded(), y: (mouse.y - 8).rounded())
+        }
+        fallbackMenuOpen = true
+        onPanelVisibilityChanged?(true)
+        let menu = buildMenu()
+        menu.popUp(positioning: nil, at: origin, in: nil)
+        fallbackMenuOpen = false
+        onPanelVisibilityChanged?(false)
     }
 
     private func buildMenu() -> NSMenu {
@@ -884,31 +1040,105 @@ struct BatteryRingView: View {
     }
 }
 
-// MARK: - 浮动角标（持久 SwiftUI 宿主 + 恒暗黑曜玻璃 + .move(edge: .trailing) + .fullScreenAuxiliary）
+// MARK: - 菜单栏图标对话气泡（持久 SwiftUI 宿主 + 恒暗黑曜玻璃 + 指向上方图标尖角 + .fullScreenAuxiliary）
+
+/// 带平滑向上尖角的菜单栏对话气泡轮廓：尖角与圆角主体一体化绘制，保证液态玻璃与细描边零接缝。
+struct SpeechBubbleShape: Shape {
+    var cornerRadius: CGFloat = 14
+    var tailWidth: CGFloat = 14
+    var tailHeight: CGFloat = 7
+    var tailCenterX: CGFloat = 48
+
+    var animatableData: CGFloat {
+        get { tailCenterX }
+        set { tailCenterX = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let topY = min(tailHeight, rect.height * 0.45)
+        let bodyHeight = max(2, rect.height - topY)
+        let r = min(cornerRadius, min(rect.width / 2, bodyHeight / 2))
+        let shoulder: CGFloat = 3.0
+        let halfTail = tailWidth / 2
+        let minCX = rect.minX + r + halfTail + shoulder + 1
+        let maxCX = max(minCX, rect.maxX - r - halfTail - shoulder - 1)
+        let cx = min(max(tailCenterX, minCX), maxCX)
+        let tipHalf: CGFloat = 1.6
+        let tipShoulderY: CGFloat = min(topY * 0.22, 1.6)
+
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + r, y: topY))
+        // 顶边左段 → 平滑曲线上扬至尖角圆顶 → 顶边右段
+        p.addLine(to: CGPoint(x: cx - halfTail - shoulder, y: topY))
+        p.addQuadCurve(to: CGPoint(x: cx - tipHalf, y: tipShoulderY),
+                       control: CGPoint(x: cx - halfTail * 0.65, y: topY))
+        p.addQuadCurve(to: CGPoint(x: cx + tipHalf, y: tipShoulderY),
+                       control: CGPoint(x: cx, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: cx + halfTail + shoulder, y: topY),
+                       control: CGPoint(x: cx + halfTail * 0.65, y: topY))
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: topY))
+        // 右上角 → 右边 → 右下角 → 底边 → 左下角 → 左边 → 左上角
+        p.addArc(center: CGPoint(x: rect.maxX - r, y: topY + r),
+                 radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        p.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r),
+                 radius: r, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r),
+                 radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.minX, y: topY + r))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: topY + r),
+                 radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.closeSubpath()
+        return p
+    }
+}
 
 @MainActor
 private final class FloatingBadgeState: ObservableObject {
     @Published var isVisible = false
     @Published var text = ""
     @Published var symbol: String? = nil
+    @Published var symbolTint: Color = Color(red: 0.58, green: 0.77, blue: 0.99)
     @Published var profileID: String? = nil
+    @Published var tailCenterX: CGFloat = 64
+    @Published var bubbleWidth: CGFloat = 128
 }
 
 private struct FloatingBadgeHostView: View {
     @ObservedObject var state: FloatingBadgeState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    static let cornerRadius: CGFloat = 14
+    static let tailWidth: CGFloat = 14
+    static let tailHeight: CGFloat = 7
+    static let horizontalPadding: CGFloat = 28
+    static let topPadding: CGFloat = 10
+    static let bottomPadding: CGFloat = 32
+
+    static let insets = EdgeInsets(top: topPadding,
+                                   leading: horizontalPadding,
+                                   bottom: bottomPadding,
+                                   trailing: horizontalPadding)
+
     var body: some View {
-        ZStack(alignment: .trailing) {
+        let shape = SpeechBubbleShape(
+            cornerRadius: Self.cornerRadius,
+            tailWidth: Self.tailWidth,
+            tailHeight: Self.tailHeight,
+            tailCenterX: state.tailCenterX
+        )
+        let anchorRatio = min(max(state.tailCenterX / max(1, state.bubbleWidth), 0.15), 0.85)
+        ZStack(alignment: .top) {
             if state.isVisible {
                 HStack(spacing: 7) {
                     if let symbol = state.symbol {
                         Image(systemName: symbol)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(state.symbolTint)
                             .accessibilityHidden(true)
                     } else if let profileID = state.profileID {
-                        SceneBrandLogoView(profileID: profileID, size: 18)
+                        SceneBrandLogoView(profileID: profileID, size: 17)
                     }
                     Text(state.text)
                         .font(.system(size: 12.5, weight: .semibold))
@@ -916,26 +1146,26 @@ private struct FloatingBadgeHostView: View {
                         .noWrap()
                 }
                 .padding(.horizontal, 13)
-                .padding(.vertical, 7)
-                .glassSurface(.darkOverlay, in: Capsule())
-                .glassOverlayShadow(color: .black.opacity(0.26), radius: 12, y: 4)
+                .padding(.top, 7 + Self.tailHeight)
+                .padding(.bottom, 7)
+                .glassSurface(.darkOverlay, in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 0.75))
+                .glassOverlayShadow(color: .black.opacity(0.28), radius: 12, y: 5)
                 .transition(reduceMotion
                             ? .opacity
-                            : .move(edge: .trailing).combined(with: .opacity))
+                            : .scale(scale: 0.82, anchor: UnitPoint(x: anchorRatio, y: 0))
+                                .combined(with: .offset(y: -5))
+                                .combined(with: .opacity))
             }
         }
-        // 阴影外扩约 2*radius+y=28pt，面板四周必须保留充足透明缓冲，彻底消除矩形裁切暗框。
+        // 阴影外扩约 2*radius+y=29pt，面板四周保留充足透明缓冲，消除矩形裁切暗框。
         .padding(.top, Self.topPadding)
         .padding(.bottom, Self.bottomPadding)
         .padding(.horizontal, Self.horizontalPadding)
         .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: state.isVisible)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.76), value: state.isVisible)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.text)
     }
-
-    static let horizontalPadding: CGFloat = 32
-    static let topPadding: CGFloat = 24
-    static let bottomPadding: CGFloat = 34
 }
 
 @MainActor
@@ -944,26 +1174,64 @@ final class FloatingBadgeController {
         .canJoinAllSpaces, .stationary, .fullScreenAuxiliary,
     ]
 
+    /// 气泡定位纯算法（供生产与自测共用）：水平居中于菜单栏图标并在屏幕内夹紧；
+    /// 靠边时气泡本体内收，但向上尖角 `tailCenterX` 仍精确对准图标中心。
+    nonisolated static func bubbleLayout(bubbleSize: CGSize,
+                                         anchor: CGRect,
+                                         visibleFrame: CGRect,
+                                         insets: EdgeInsets = EdgeInsets(top: 10, leading: 28, bottom: 32, trailing: 28),
+                                         cornerRadius: CGFloat = 14,
+                                         tailWidth: CGFloat = 14)
+        -> (windowFrame: CGRect, bubbleFrame: CGRect, tailCenterX: CGFloat) {
+        let gap: CGFloat = 4
+        let margin: CGFloat = 10
+        let idealX = anchor.midX - bubbleSize.width / 2
+        let maxOriginX = max(visibleFrame.minX + margin, visibleFrame.maxX - margin - bubbleSize.width)
+        let bubbleX = min(max(idealX, visibleFrame.minX + margin), maxOriginX).rounded()
+        let bubbleTop = (min(anchor.minY, visibleFrame.maxY) - gap).rounded()
+        let bubbleY = (bubbleTop - bubbleSize.height).rounded()
+        let bubbleFrame = CGRect(x: bubbleX, y: bubbleY, width: bubbleSize.width, height: bubbleSize.height)
+
+        let minTail = cornerRadius + tailWidth / 2 + 4
+        let maxTail = max(minTail, bubbleSize.width - minTail)
+        let tailCenterX = min(max(anchor.midX - bubbleX, minTail), maxTail).rounded()
+
+        let windowFrame = CGRect(
+            x: (bubbleX - insets.leading).rounded(),
+            y: (bubbleY - insets.bottom).rounded(),
+            width: (bubbleSize.width + insets.leading + insets.trailing).rounded(),
+            height: (bubbleSize.height + insets.top + insets.bottom).rounded()
+        )
+        return (windowFrame, bubbleFrame, tailCenterX)
+    }
+
     private var panel: NSPanel?
     private var host: NSHostingView<FloatingBadgeHostView>?
     private let state = FloatingBadgeState()
     private let model: AppModel
+    private weak var statusController: StatusItemController?
     private var cancellables: Set<AnyCancellable> = []
     private struct RenderSnapshot: Equatable {
         let text: String
         let symbol: String?
         let profileID: String?
-        let hintBarVisible: Bool
         let hudDisplayMode: HUDDisplayMode
         let frontPid: pid_t?
+        let anchorRect: CGRect?
     }
     private var lastRenderSnapshot: RenderSnapshot?
-    /// 场景切换闪现（gamepad-ux C2：权威生效场景切至专用场景时提示「XX 布局」）
+    /// 场景切换闪现（gamepad-ux C2：权威生效场景切至专用场景时从菜单栏图标弹出「XX 布局」气泡）
     private var flashUntil: Date?
     private var lastSceneProfileID: String?
+    /// 状态面板或右键菜单打开期间暂避气泡，避免与面板重叠。
+    private var suppressedByPanel = false
 
-    init(model: AppModel) {
+    init(model: AppModel, statusController: StatusItemController? = nil) {
         self.model = model
+        self.statusController = statusController
+        statusController?.onPanelVisibilityChanged = { [weak self] open in
+            self?.setSuppressedByPanel(open)
+        }
         model.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -978,7 +1246,17 @@ final class FloatingBadgeController {
             .store(in: &cancellables)
     }
 
-    /// 权威生效场景变化：切进非全局专用场景（含终端 CLI Agent、YouTube Music 与别名桌面 App）时闪现「<场景名> 布局」1.2s。
+    func setSuppressedByPanel(_ suppressed: Bool) {
+        guard suppressedByPanel != suppressed else { return }
+        suppressedByPanel = suppressed
+        if suppressed {
+            hide()
+        } else {
+            refresh()
+        }
+    }
+
+    /// 权威生效场景变化：切进非全局专用场景（含终端 CLI Agent、YouTube Music 与别名桌面 App）时闪现「<场景名> 布局」1.4s。
     private func noteActiveScene(_ scene: ResolvedScene) {
         guard scene.profileID != "global" else {
             lastSceneProfileID = nil
@@ -989,9 +1267,10 @@ final class FloatingBadgeController {
         flash(text: "\(scene.displayName) 布局", profileID: scene.profileID)
     }
 
-    private func flash(text: String, profileID: String?, duration: TimeInterval = 1.2) {
+    private func flash(text: String, profileID: String?, duration: TimeInterval = 1.4) {
         flashUntil = Date().addingTimeInterval(duration)
-        show(text: text, symbol: nil, profileID: profileID)
+        guard !suppressedByPanel else { return }
+        show(text: text, symbol: nil, symbolTint: Color(red: 0.58, green: 0.77, blue: 0.99), profileID: profileID)
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             guard let self, let until = self.flashUntil, Date() >= until else { return }
             self.flashUntil = nil
@@ -999,8 +1278,12 @@ final class FloatingBadgeController {
         }
     }
 
-    /// 模式态（安全输入/层/鼠标/语音）常驻显示语义名（纯文字 + 场景 Logo / SF Symbol，严格零 Emoji）。
+    /// 模式态（安全输入/层/鼠标/语音）由菜单栏图标弹出对话气泡常驻提示（纯文字 + 语义图标 / 场景 Logo，严格零 Emoji）。
     func refresh() {
+        if suppressedByPanel || statusController?.isPanelOrMenuOpen == true {
+            hide()
+            return
+        }
         // 闪现期间不被常规状态刷新覆盖
         if let until = flashUntil, Date() < until { return }
         if let text = SecureInputTips.badgeText(
@@ -1013,9 +1296,31 @@ final class FloatingBadgeController {
             voiceActive: model.voiceActive
         ) {
             let isSecure = model.secureInputActive && model.connected && !model.remoteSuspended
-            let symbol = isSecure ? "lock.shield" : nil
-            let profileID = isSecure ? nil : (model.activeLayer == 2 ? model.activeSceneID : nil)
-            show(text: text, symbol: symbol, profileID: profileID)
+            let symbol: String?
+            let tint: Color
+            let profileID: String?
+            if isSecure {
+                symbol = "lock.shield"
+                tint = Color(red: 0.58, green: 0.77, blue: 0.99)
+                profileID = nil
+            } else if model.voiceActive {
+                symbol = "mic.fill"
+                tint = Color(red: 0.45, green: 0.75, blue: 1.0)
+                profileID = nil
+            } else if model.mouseModeActive {
+                symbol = "cursorarrow.motionlines"
+                tint = Color(red: 0.30, green: 0.85, blue: 0.49)
+                profileID = nil
+            } else if model.activeLayer == 2 {
+                symbol = nil
+                tint = Color(red: 0.58, green: 0.77, blue: 0.99)
+                profileID = model.activeSceneID
+            } else {
+                symbol = "sparkles"
+                tint = Color(red: 0.58, green: 0.77, blue: 0.99)
+                profileID = nil
+            }
+            show(text: text, symbol: symbol, symbolTint: tint, profileID: profileID)
         } else {
             hide()
         }
@@ -1043,16 +1348,26 @@ final class FloatingBadgeController {
         return (p, h)
     }
 
-    private func show(text: String, symbol: String? = nil, profileID: String? = nil) {
+    private func resolveAnchor(frontPid: pid_t?) -> (anchor: CGRect, visibleFrame: CGRect)? {
+        if let resolved = statusController?.bubbleAnchor(frontAppPid: frontPid, mode: model.hudDisplayMode) {
+            return resolved
+        }
+        let screens = NSScreen.screens.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        let target = ActiveScreen.current(frontAppPid: frontPid, mode: model.hudDisplayMode) ?? NSScreen.main
+        let targetBox = target.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        return StatusItemController.resolveBubbleAnchor(buttonFrame: nil, screens: screens, targetScreen: targetBox)
+    }
+
+    private func show(text: String, symbol: String? = nil, symbolTint: Color, profileID: String? = nil) {
         let frontPid = model.services?.keyMapper?.lastExternalApplication?.processIdentifier
-        let hintBarVisible = model.showHintBar && model.activeLayer != 0
+        let resolved = resolveAnchor(frontPid: frontPid)
         let snapshot = RenderSnapshot(
             text: text,
             symbol: symbol,
             profileID: profileID,
-            hintBarVisible: hintBarVisible,
             hudDisplayMode: model.hudDisplayMode,
-            frontPid: frontPid
+            frontPid: frontPid,
+            anchorRect: resolved?.anchor
         )
         if lastRenderSnapshot == snapshot, state.isVisible, panel?.isVisible == true {
             return
@@ -1061,17 +1376,28 @@ final class FloatingBadgeController {
         let (panel, host) = ensurePanel()
         state.text = text
         state.symbol = symbol
+        state.symbolTint = symbolTint
         state.profileID = profileID
         state.isVisible = true
         host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        if let screen = ActiveScreen.current(frontAppPid: frontPid, mode: model.hudDisplayMode) {
-            let f = screen.visibleFrame
-            let bottomOffset: CGFloat = hintBarVisible ? 70 : 18
-            // 补偿外层透明阴影缓冲，保证胶囊本体的视觉边距贴合屏幕右下角而不裁切阴影。
-            let x = (f.maxX - size.width + FloatingBadgeHostView.horizontalPadding - 20).rounded()
-            let y = (f.minY + bottomOffset - FloatingBadgeHostView.bottomPadding).rounded()
-            panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        let hostSize = host.fittingSize
+        let insets = FloatingBadgeHostView.insets
+        let bubbleSize = CGSize(
+            width: max(64, hostSize.width - insets.leading - insets.trailing),
+            height: max(30, hostSize.height - insets.top - insets.bottom)
+        )
+        if let resolved {
+            let layout = Self.bubbleLayout(
+                bubbleSize: bubbleSize,
+                anchor: resolved.anchor,
+                visibleFrame: resolved.visibleFrame,
+                insets: insets,
+                cornerRadius: FloatingBadgeHostView.cornerRadius,
+                tailWidth: FloatingBadgeHostView.tailWidth
+            )
+            state.bubbleWidth = bubbleSize.width
+            state.tailCenterX = layout.tailCenterX
+            panel.setFrame(layout.windowFrame, display: true)
         }
         panel.orderFrontRegardless()
     }

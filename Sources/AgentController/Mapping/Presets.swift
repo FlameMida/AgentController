@@ -131,28 +131,71 @@ enum Presets {
         ]
     )
 
-    // MARK: - 3) AI 与高频工作场景 per-app 预设
+    // MARK: - 3) AI、终端与高频工作场景 per-app 预设（严守层 0 保护，全部专属操作放 TV 控制模式 layers["2"]）
 
-    /// Ghostty 既承载 Codex CLI，也承载 Claude Code；这里直接提供 AI TUI 的日常操作。
+    /// cmux（基于 Ghostty 的多工作区 AI Agent 终端）：工作区/标签切换 + 未读通知直达 + 分屏缩放。
+    static let cmux = Preset(
+        id: "term_cmux",
+        displayName: "cmux",
+        note: "TV 专属控制模式：上下=切换工作区(⌃⌘[/])、左右=切换 Surface 标签(⌘⇧[/])、菜单=跳至最新未读 Agent 通知(⇧⌘U)、Home=通知面板(⌘I)、电源=放大/还原分屏(⇧⌘⏎)、音量+=开关左侧边栏(⌘B)、音量-=命令面板(⇧⌘P)。",
+        bundleID: SceneCatalog.cmuxID,
+        bindings: [
+            "up":      KeyBinding(layers: ["2": ks("left_bracket", ["left_ctrl", "left_cmd"])]),
+            "down":    KeyBinding(layers: ["2": ks("right_bracket", ["left_ctrl", "left_cmd"])]),
+            "left":    KeyBinding(layers: ["1": ks("left_bracket", ["left_cmd"]),
+                                           "2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["1": ks("right_bracket", ["left_cmd"]),
+                                           "2": .tabJump(dir: 1, index: nil)]),
+            "menu":    KeyBinding(layers: ["2": ks("u", ["left_cmd", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("i", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("return", ["left_cmd", "left_shift"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("b", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("p", ["left_cmd", "left_shift"])]),
+        ]
+    )
+
+    /// Ghostty（高性能原生 macOS 终端）：提示符跳转 + 分屏管理 + 清屏。
     static let ghosttyAI = Preset(
         id: "ai_ghostty",
-        displayName: "Ghostty · Codex / Claude Code",
-        note: "左右切 Tab，上下选 CLI 选项，OK=确认、长按=Ctrl+C，返回=Esc、长按=Ctrl+U 清行。TV 单击进 App 控制模式（长按=App 轮盘，全局一致）。「批准并不再问(2)」可自行绑到控制模式内的空槽（vibe 调研 §1.3）。",
-        bundleID: "com.mitchellh.ghostty",
+        displayName: "Ghostty",
+        note: "长按 OK=⌃C 中断；TV 专属控制模式：上下=跳上/下一条提示符(⌘↑/↓)、左右=切标签(⌘⇧[/])、菜单=放大/还原分屏(⇧⌘⏎)、Home/电源=切上/下一分屏(⌘[/])、音量+=向右分屏(⌘D)、音量-=清屏(⌘K)。",
+        bundleID: SceneCatalog.ghosttyID,
         bindings: [
-            "left": KeyBinding(tap: .tabJump(dir: -1, index: nil),
-                               layers: ["1": ks("left_bracket", ["left_cmd"])]),
-            "right": KeyBinding(tap: .tabJump(dir: 1, index: nil),
-                                layers: ["1": ks("right_bracket", ["left_cmd"])]),
-            "up": KeyBinding(tap: ks("up_arrow"),
-                             layers: ["1": ks("up_arrow", ["left_cmd", "left_option"])]),
-            "down": KeyBinding(tap: ks("down_arrow"),
-                               layers: ["1": ks("down_arrow", ["left_cmd", "left_option"])]),
-            "ok": KeyBinding(tap: ks("return"), hold: ks("c", ["left_ctrl"]),
-                             layers: ["1": ks("return", ["left_cmd", "left_shift"])]),
-            "back": KeyBinding(tap: ks("escape"), hold: ks("u", ["left_ctrl"])),
-            "home": KeyBinding(layers: ["2": .focusInput]),
-            // TV hold 不再占用：全局 TV 长按 = App 轮盘（零同按原则下的停留式切 App）。
+            "ok":      KeyBinding(hold: ks("c", ["left_ctrl"]),
+                                  layers: ["1": ks("return", ["left_cmd", "left_shift"])]),
+            "up":      KeyBinding(layers: ["1": ks("up_arrow", ["left_cmd", "left_option"]),
+                                           "2": ks("up_arrow", ["left_cmd"])]),
+            "down":    KeyBinding(layers: ["1": ks("down_arrow", ["left_cmd", "left_option"]),
+                                           "2": ks("down_arrow", ["left_cmd"])]),
+            "left":    KeyBinding(layers: ["1": ks("left_bracket", ["left_cmd"]),
+                                           "2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["1": ks("right_bracket", ["left_cmd"]),
+                                           "2": .tabJump(dir: 1, index: nil)]),
+            "menu":    KeyBinding(layers: ["2": ks("return", ["left_cmd", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("d", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+        ]
+    )
+
+    /// iTerm2（经典多标签与分屏 macOS 终端）：方向分屏聚焦 + 临时最大化分屏 + 垂直分屏 + 清屏。
+    static let iTerm2 = Preset(
+        id: "term_iterm2",
+        displayName: "iTerm2",
+        note: "长按 OK=⌃C 中断；TV 专属控制模式：上下=聚焦上/下方分屏(⌥⌘↑/↓)、左右=切标签(⌘⇧[/])、菜单=临时最大化/还原分屏(⇧⌘⏎)、Home/电源=切上/下一分屏(⌘[/])、音量+=垂直分屏(⌘D)、音量-=清屏(⌘K)。",
+        bundleID: SceneCatalog.iTerm2ID,
+        bindings: [
+            "ok":      KeyBinding(hold: ks("c", ["left_ctrl"])),
+            "up":      KeyBinding(layers: ["2": ks("up_arrow", ["left_cmd", "left_option"])]),
+            "down":    KeyBinding(layers: ["2": ks("down_arrow", ["left_cmd", "left_option"])]),
+            "left":    KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
+            "menu":    KeyBinding(layers: ["2": ks("return", ["left_cmd", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("d", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
         ]
     )
 
@@ -160,56 +203,77 @@ enum Presets {
     static let chatGPT = Preset(
         id: "ai_chatgpt_desktop",
         displayName: "ChatGPT App",
-        note: "控制模式内：Home=新建聊天(⌘N)、菜单=搜索历史(⌘K)、返回=停止生成(⌘.)、电源=复制最后回复(⇧⌘C)。",
+        note: "TV 专属控制模式：返回=停止生成(⌘.)、上下=长回复翻页(PageUp/Down)、左右=历史会话后退/前进(⌘[/])、菜单=搜索历史(⌘K)、Home=新建聊天(⌘N)、电源=复制最后回复(⇧⌘C)、音量+=开关侧边栏(⇧⌘S)、音量-=聚焦输入框(⌘L)。",
         bundleID: SceneCatalog.chatGPTAppID,
         bindings: [
-            "home":  KeyBinding(layers: ["2": ks("n", ["left_cmd"])]),
-            "menu":  KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
-            "back":  KeyBinding(layers: ["2": ks("period", ["left_cmd"])]),
-            "power": KeyBinding(layers: ["2": ks("c", ["left_cmd", "left_shift"])]),
+            "ok":      KeyBinding(tap: ks("return")),
+            "back":    KeyBinding(layers: ["2": ks("period", ["left_cmd"])]),
+            "up":      KeyBinding(layers: ["2": ks("page_up")]),
+            "down":    KeyBinding(layers: ["2": ks("page_down")]),
+            "left":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
+            "right":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
+            "home":    KeyBinding(layers: ["2": ks("n", ["left_cmd"])]),
+            "menu":    KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("c", ["left_cmd", "left_shift"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("s", ["left_cmd", "left_shift"])]),
+            "volDown": KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
         ]
     )
 
     static let codexDesktop = Preset(
         id: "ai_codex_desktop",
         displayName: "Codex 桌面版",
-        note: "上下选择，左右切任务标签，OK=确认，返回=Esc；控制模式内 Home 聚焦输入框。",
+        note: "TV 专属控制模式：上下=浏览任务、左右=切任务标签(⌘⇧[/])、菜单=命令菜单(⌘K)、Home=新建任务(⌘N)、电源=聚焦输入框、音量+=开关侧边栏(⌘B)、音量-=复制输出(⇧⌘C)。",
         bundleID: "com.openai.codex",
         bindings: [
-            "left": KeyBinding(tap: .tabJump(dir: -1, index: nil)),
-            "right": KeyBinding(tap: .tabJump(dir: 1, index: nil)),
-            "up": KeyBinding(tap: ks("up_arrow")),
-            "down": KeyBinding(tap: ks("down_arrow")),
-            "ok": KeyBinding(tap: ks("return")),
-            "back": KeyBinding(tap: ks("escape")),
-            "home": KeyBinding(layers: ["2": .focusInput]),
+            "ok":      KeyBinding(tap: ks("return")),
+            "left":    KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
+            "menu":    KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "home":    KeyBinding(layers: ["2": ks("n", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": .focusInput]),
+            "volUp":   KeyBinding(layers: ["2": ks("b", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("c", ["left_cmd", "left_shift"])]),
         ]
     )
 
     static let chrome = Preset(
         id: "browser_chrome",
         displayName: "Google Chrome",
-        note: "OK=确认(Return)；控制模式内左右=切换标签页、Home=聚焦地址栏(⌘L)、菜单=搜索标签页(⌘K)。",
+        note: "TV 专属控制模式：返回=页面后退(⌘[)、上下=页面翻页(PageUp/Down)、左右=切标签(⌘⇧[/])、菜单=搜索所有标签(⇧⌘A)、Home=地址栏(⌘L)、电源=刷新页面(⌘R)、音量+=页面前进(⌘])、音量-=关闭标签(⌘W)。",
         bundleID: SceneCatalog.chromeID,
         bindings: [
-            "left":  KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
-            "right": KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
-            "ok":    KeyBinding(tap: ks("return")),
-            "home":  KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
-            "menu":  KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "ok":      KeyBinding(tap: ks("return")),
+            "back":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
+            "up":      KeyBinding(layers: ["2": ks("page_up")]),
+            "down":    KeyBinding(layers: ["2": ks("page_down")]),
+            "left":    KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
+            "menu":    KeyBinding(layers: ["2": ks("a", ["left_cmd", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("r", ["left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("w", ["left_cmd"])]),
         ]
     )
 
     static let claudeDesktop = Preset(
         id: "ai_claude_desktop",
         displayName: "Claude Desktop",
-        note: "OK=发送消息(Return)；控制模式内 Home=新建对话(⌘N)、菜单=快捷搜索(⌘K)、返回=停止生成(Esc)。",
+        note: "TV 专属控制模式：返回=停止生成(Esc)、上下=长回复翻页(PageUp/Down)、左右=历史后退/前进(⌘[/])、菜单=快捷搜索(⌘K)、Home=新建对话(⌘N)、电源=复制最后回复(⇧⌘C)、音量+=开关侧边栏(⇧⌘S)、音量-=聚焦输入框。",
         bundleID: SceneCatalog.claudeDesktopID,
         bindings: [
-            "ok":   KeyBinding(tap: ks("return")),
-            "home": KeyBinding(layers: ["2": ks("n", ["left_cmd"])]),
-            "menu": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
-            "back": KeyBinding(layers: ["2": ks("escape")]),
+            "ok":      KeyBinding(tap: ks("return")),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "up":      KeyBinding(layers: ["2": ks("page_up")]),
+            "down":    KeyBinding(layers: ["2": ks("page_down")]),
+            "left":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
+            "right":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
+            "home":    KeyBinding(layers: ["2": ks("n", ["left_cmd"])]),
+            "menu":    KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("c", ["left_cmd", "left_shift"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("s", ["left_cmd", "left_shift"])]),
+            "volDown": KeyBinding(layers: ["2": .focusInput]),
         ]
     )
 
@@ -218,68 +282,80 @@ enum Presets {
     static let claudeCode = Preset(
         id: "scene_claude_code",
         displayName: "Claude Code",
-        note: "命中终端前台 claude 子进程或 Hooks 联动；控制模式内 OK=批准(Return)、返回=拒绝/打断(Esc)、菜单=权限模式(⇧Tab)、Home=展开推理(⌃O)。",
+        note: "命中终端前台 claude 子进程或 Hooks 联动；TV 专属控制模式：OK=批准(Return)、返回=拒绝/打断(Esc)、菜单=切换权限模式(⇧Tab)、Home=展开工具与推理(⌃O)、电源=中断/清行(⌃C)、音量+=任务清单(⌃T)、音量-=后台运行任务(⌃B)。",
         bundleID: SceneCatalog.claudeCodeID,
         bindings: [
-            "ok":   KeyBinding(layers: ["2": ks("return")]),
-            "back": KeyBinding(layers: ["2": ks("escape")]),
-            "menu": KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
-            "home": KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
+            "ok":      KeyBinding(layers: ["2": ks("return")]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "menu":    KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
+            "power":   KeyBinding(layers: ["2": ks("c", ["left_ctrl"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("t", ["left_ctrl"])]),
+            "volDown": KeyBinding(layers: ["2": ks("b", ["left_ctrl"])]),
         ]
     )
 
     static let codexCLI = Preset(
         id: "scene_codex_cli",
         displayName: "Codex CLI",
-        note: "命中终端前台 codex 子进程；控制模式内 OK=批准补丁(y)、返回=拒绝执行(n)、菜单=本会话始终批准(a)、Home=中断回合(⌃C)。",
+        note: "命中终端前台 codex 子进程；TV 专属控制模式：OK=批准/确认(Return)、返回=拒绝/取消(Esc)、菜单=排队追加指令(Tab)、Home=复制最新输出(⌃O)、电源=中断会话(⌃C)、音量+=搜索历史提示(⌃R)、音量-=清屏保对话(⌃L)。",
         bundleID: SceneCatalog.codexCLIID,
         bindings: [
-            "ok":   KeyBinding(layers: ["2": ks("y")]),
-            "back": KeyBinding(layers: ["2": ks("n")]),
-            "menu": KeyBinding(layers: ["2": ks("a")]),
-            "home": KeyBinding(layers: ["2": ks("c", ["left_ctrl"])]),
+            "ok":      KeyBinding(layers: ["2": ks("return")]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "menu":    KeyBinding(layers: ["2": ks("tab")]),
+            "home":    KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
+            "power":   KeyBinding(layers: ["2": ks("c", ["left_ctrl"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("r", ["left_ctrl"])]),
+            "volDown": KeyBinding(layers: ["2": ks("l", ["left_ctrl"])]),
         ]
     )
 
     static let antigravity = Preset(
         id: "scene_antigravity",
         displayName: "Antigravity",
-        note: "适配 Antigravity 桌面 IDE；控制模式内 OK=接受建议(Tab)、菜单=行内指令(⌘I)、Home=命令面板(⇧⌘P)、返回=取消补全(Esc)。",
+        note: "适配 Antigravity 桌面 App/IDE；TV 专属控制模式：OK=批准等待中的 Agent 步骤(⌥⏎)、返回=取消(Esc)、菜单=搜索对话(⌘K)、Home=命令面板(⇧⌘P)、电源=聚焦对话框/引用(⌘L)、音量+=开关终端(⌘J)、音量-=开关侧边栏(⌘B)。",
         bundleID: SceneCatalog.antigravityID,
         bindings: [
-            "ok":   KeyBinding(layers: ["2": ks("tab")]),
-            "menu": KeyBinding(layers: ["2": ks("i", ["left_cmd"])]),
-            "home": KeyBinding(layers: ["2": ks("p", ["left_cmd", "left_shift"])]),
-            "back": KeyBinding(layers: ["2": ks("escape")]),
+            "ok":      KeyBinding(layers: ["2": ks("return", ["left_option"])]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "menu":    KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "home":    KeyBinding(layers: ["2": ks("p", ["left_cmd", "left_shift"])]),
+            "power":   KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("j", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("b", ["left_cmd"])]),
         ]
     )
 
     static let antigravityCLI = Preset(
         id: "scene_antigravity_cli",
         displayName: "Antigravity CLI",
-        note: "命中终端前台 agy 子进程；控制模式内 OK=批准工具(y)、返回=拒绝(n)、菜单=切换模式(⇧Tab)、Home=Artifact 面板(⌃R)、音量±=切子代理/标签。",
+        note: "命中终端前台 agy 子进程；TV 专属控制模式：OK=批准(Return)、返回=拒绝/取消(Esc)、菜单=切换执行模式(⇧Tab)、Home=查看 Artifact(⌃R)、电源=展开/折叠步骤(⌃O)、音量+=跳至等待子代理(⌥J)、音量-=批准等待子代理(⌃K)。",
         bundleID: SceneCatalog.antigravityCLIID,
         bindings: [
-            "ok":      KeyBinding(layers: ["2": ks("y")]),
-            "back":    KeyBinding(layers: ["2": ks("n")]),
+            "ok":      KeyBinding(layers: ["2": ks("return")]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
             "menu":    KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
             "home":    KeyBinding(layers: ["2": ks("r", ["left_ctrl"])]),
-            "volUp":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
-            "volDown": KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "power":   KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("j", ["left_option"])]),
+            "volDown": KeyBinding(layers: ["2": ks("k", ["left_ctrl"])]),
         ]
     )
 
     static let piAgent = Preset(
         id: "scene_pi_agent",
         displayName: "Pi Coding Agent",
-        note: "命中终端前台 pi 子进程；控制模式内 OK=追加追问(⌥Return)、菜单=思考深度(⇧Tab)、Home=展开输出(⌃O)、音量+=切换模型(⌃L)、返回=中断回合(Esc)。",
+        note: "命中终端前台 pi 子进程；TV 专属控制模式：OK=追加追问(⌥⏎)、返回=中断回合(Esc)、菜单=思考深度(⇧Tab)、Home=展开工具输出(⌃O)、电源=清空输入/退出(⌃C)、音量+=切换模型(⌃L)、音量-=外部编辑器(⌃G)。",
         bundleID: SceneCatalog.piAgentID,
         bindings: [
-            "ok":    KeyBinding(layers: ["2": ks("return", ["left_option"])]),
-            "menu":  KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
-            "home":  KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
-            "volUp": KeyBinding(layers: ["2": ks("l", ["left_ctrl"])]),
-            "back":  KeyBinding(layers: ["2": ks("escape")]),
+            "ok":      KeyBinding(layers: ["2": ks("return", ["left_option"])]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "menu":    KeyBinding(layers: ["2": ks("tab", ["left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("o", ["left_ctrl"])]),
+            "power":   KeyBinding(layers: ["2": ks("c", ["left_ctrl"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("l", ["left_ctrl"])]),
+            "volDown": KeyBinding(layers: ["2": ks("g", ["left_ctrl"])]),
         ]
     )
 
@@ -288,106 +364,120 @@ enum Presets {
     static let spotify = Preset(
         id: "music_spotify",
         displayName: "Spotify",
-        note: "前台 OK=播放/暂停(Space)；控制模式内采用 Spotify 后台定向动作（播停/上下一首/独立调音），菜单=喜欢当前曲目(⌥⇧B)。",
+        note: "前台 OK=播放/暂停(Space)；TV 专属控制模式：播停/上下首/独立调音均走后台定向控制，返回=循环模式(⌥R)、菜单=喜欢曲目(⌥⇧B)、Home=随机播放(⌥S)、电源=快捷搜歌(⌘K)。",
         bundleID: SceneCatalog.spotifyID,
         bindings: [
-            "ok":    KeyBinding(tap: ks("space"),
-                                layers: ["2": .system("spotify_play_pause")]),
-            "left":  KeyBinding(layers: ["2": .system("spotify_prev")]),
-            "right": KeyBinding(layers: ["2": .system("spotify_next")]),
-            "up":    KeyBinding(layers: ["2": .system("spotify_volume_up")]),
-            "down":  KeyBinding(layers: ["2": .system("spotify_volume_down")]),
-            "menu":  KeyBinding(layers: ["2": ks("b", ["left_option", "left_shift"])]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": .system("spotify_play_pause")]),
+            "back":    KeyBinding(layers: ["2": ks("r", ["left_option"])]),
+            "left":    KeyBinding(layers: ["2": .system("spotify_prev")]),
+            "right":   KeyBinding(layers: ["2": .system("spotify_next")]),
+            "up":      KeyBinding(layers: ["2": .system("spotify_volume_up")]),
+            "down":    KeyBinding(layers: ["2": .system("spotify_volume_down")]),
+            "menu":    KeyBinding(layers: ["2": ks("b", ["left_option", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("s", ["left_option"])]),
+            "power":   KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": .system("spotify_volume_up")]),
+            "volDown": KeyBinding(layers: ["2": .system("spotify_volume_down")]),
         ]
     )
 
     static let youtubeMusic = Preset(
         id: "music_yt_music",
         displayName: "YouTube Music",
-        note: "匹配 YouTube Music 独立壳或浏览器标签；OK=播放/暂停(Space)，控制模式内左右=上一首(⇧P)/下一首(⇧N)、上下=喜欢(+)/不喜欢(_)。",
+        note: "匹配 YouTube Music 独立壳或浏览器标签；TV 专属控制模式：OK=播停、返回=静音(M)、左右=上一首(⇧P)/下一首(⇧N)、上下=喜欢(+)/不喜欢(_)、菜单=随机(S)、Home=循环(R)、电源=队列视图(Q)、音量±=系统音量。",
         bundleID: SceneCatalog.youtubeMusicID,
         bindings: [
-            "ok":    KeyBinding(tap: ks("space"),
-                                layers: ["2": .system("play_pause")]),
-            "left":  KeyBinding(layers: ["2": ks("p", ["left_shift"])]),
-            "right": KeyBinding(layers: ["2": ks("n", ["left_shift"])]),
-            "up":    KeyBinding(layers: ["2": ks("equal", ["left_shift"])]),
-            "down":  KeyBinding(layers: ["2": ks("minus", ["left_shift"])]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": .system("play_pause")]),
+            "back":    KeyBinding(layers: ["2": ks("m")]),
+            "left":    KeyBinding(layers: ["2": ks("p", ["left_shift"])]),
+            "right":   KeyBinding(layers: ["2": ks("n", ["left_shift"])]),
+            "up":      KeyBinding(layers: ["2": ks("equal", ["left_shift"])]),
+            "down":    KeyBinding(layers: ["2": ks("minus", ["left_shift"])]),
+            "menu":    KeyBinding(layers: ["2": ks("s")]),
+            "home":    KeyBinding(layers: ["2": ks("r")]),
+            "power":   KeyBinding(layers: ["2": ks("q")]),
+            "volUp":   KeyBinding(layers: ["2": .system("volume_up")]),
+            "volDown": KeyBinding(layers: ["2": .system("volume_down")]),
         ]
     )
 
     static let qqMusic = Preset(
         id: "music_qq_music",
         displayName: "QQ音乐",
-        note: "前台 OK=播放/暂停(Space)；控制模式内播停/切歌走系统媒体键，菜单=桌面歌词(⌃⌥L)、Home=喜欢歌曲(⌘L)。",
+        note: "前台 OK=播放/暂停(Space)；TV 专属控制模式：OK/左右=播停与切歌(系统媒体键)、上下/音量±=系统音量、菜单=桌面歌词(⌃⌥L)、Home=喜欢歌曲(⌘L)、电源=搜索歌曲(⌘F)。",
         bundleID: SceneCatalog.qqMusicID,
         bindings: [
-            "ok":    KeyBinding(tap: ks("space"),
-                                layers: ["2": .system("play_pause")]),
-            "left":  KeyBinding(layers: ["2": .system("prev")]),
-            "right": KeyBinding(layers: ["2": .system("next")]),
-            "menu":  KeyBinding(layers: ["2": ks("l", ["left_ctrl", "left_option"])]),
-            "home":  KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": .system("play_pause")]),
+            "up":      KeyBinding(layers: ["2": .system("volume_up")]),
+            "down":    KeyBinding(layers: ["2": .system("volume_down")]),
+            "left":    KeyBinding(layers: ["2": .system("prev")]),
+            "right":   KeyBinding(layers: ["2": .system("next")]),
+            "menu":    KeyBinding(layers: ["2": ks("l", ["left_ctrl", "left_option"])]),
+            "home":    KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("f", ["left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": .system("volume_up")]),
+            "volDown": KeyBinding(layers: ["2": .system("volume_down")]),
         ]
     )
 
     static let neteaseMusic = Preset(
         id: "music_netease_music",
         displayName: "网易云音乐",
-        note: "前台 OK=播放/暂停(Space)；控制模式内播停/切歌走系统媒体键，菜单=桌面歌词(⌘⌥R)、Home=红心收藏(⌘L)。",
+        note: "前台 OK=播放/暂停(Space)；TV 专属控制模式：OK/左右=播停与切歌(系统媒体键)、上下/音量±=系统音量、菜单=桌面歌词(⌘⌥R)、Home=红心收藏(⌘L)、电源=迷你模式(⌃⌘M)。",
         bundleID: SceneCatalog.neteaseMusicID,
         bindings: [
-            "ok":    KeyBinding(tap: ks("space"),
-                                layers: ["2": .system("play_pause")]),
-            "left":  KeyBinding(layers: ["2": .system("prev")]),
-            "right": KeyBinding(layers: ["2": .system("next")]),
-            "menu":  KeyBinding(layers: ["2": ks("r", ["left_cmd", "left_option"])]),
-            "home":  KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": .system("play_pause")]),
+            "up":      KeyBinding(layers: ["2": .system("volume_up")]),
+            "down":    KeyBinding(layers: ["2": .system("volume_down")]),
+            "left":    KeyBinding(layers: ["2": .system("prev")]),
+            "right":   KeyBinding(layers: ["2": .system("next")]),
+            "menu":    KeyBinding(layers: ["2": ks("r", ["left_cmd", "left_option"])]),
+            "home":    KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("m", ["left_ctrl", "left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": .system("volume_up")]),
+            "volDown": KeyBinding(layers: ["2": .system("volume_down")]),
         ]
     )
 
     static let safari = Preset(
         id: "browser_safari",
         displayName: "Safari",
-        note: "左右切标签，上下翻页，OK=确认，返回=后退；控制模式内 Home=地址栏、菜单=Cmd+K。",
+        note: "TV 专属控制模式：返回=页面后退(⌘[)、上下=翻页(PageUp/Down)、左右=切标签(⌘⇧[/])、菜单=阅读器视图(⇧⌘R)、Home=地址栏(⌘L)、电源=刷新页面(⌘R)、音量+=页面前进(⌘])、音量-=关闭标签(⌘W)。",
         bundleID: "com.apple.Safari",
         bindings: [
-            "left": KeyBinding(tap: .tabJump(dir: -1, index: nil)),
-            "right": KeyBinding(tap: .tabJump(dir: 1, index: nil)),
-            "up": KeyBinding(tap: ks("page_up")),
-            "down": KeyBinding(tap: ks("page_down")),
-            "ok": KeyBinding(tap: ks("return")),
-            "back": KeyBinding(tap: ks("left_bracket", ["left_cmd"])),
-            "home": KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
-            // 控制模式内菜单 = Cmd+K（网页版 AI 搜索/历史，vibe 调研 §5.2）
-            "menu": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "ok":      KeyBinding(tap: ks("return")),
+            "back":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
+            "up":      KeyBinding(layers: ["2": ks("page_up")]),
+            "down":    KeyBinding(layers: ["2": ks("page_down")]),
+            "left":    KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
+            "menu":    KeyBinding(layers: ["2": ks("r", ["left_cmd", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("r", ["left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("w", ["left_cmd"])]),
         ]
     )
 
-    /// 微信 Mac 官方快捷键极少（vibe 调研 §4：Cmd+G 下一未读 / Enter 发送 / Cmd+, 设置）。
-    /// 切指定会话、引用回复、表情面板等无原生键——【待 AX 实现】（AX 遍历会话列表 AXRow /
-    /// 合成右键找「引用」AXMenuItem），落地前预设只绑键位类操作。
+    /// 微信 Mac（严守层 0 保护，所有导航/跳转动作统一落入 TV 控制模式 layers["2"]）。
     static let weChat = Preset(
         id: "chat_wechat",
         displayName: "微信",
-        note: """
-        上下浏览会话/消息，OK=发送，返回=Esc；控制模式内 Home=搜索、下=Cmd+G 下一个未读会话、\
-        菜单=切到文件传输助手（宏：搜索→键入→回车，【待实测】）。\
-        上一个会话/引用回复等无原生快捷键，待 AX 实现后补。
-        """,
+        note: "OK=发送；TV 专属控制模式：上下=切换会话/消息、左右=聊天记录翻页(PageUp/Down)、Home=全局搜索(⌘F)、电源=下一条未读消息(⌘G)、菜单=一键切到文件传输助手(宏)、音量±=调节播放音量。",
         bundleID: "com.tencent.xinWeChat",
         bindings: [
-            "up": KeyBinding(tap: ks("up_arrow")),
-            "down": KeyBinding(tap: ks("down_arrow"),
-                               layers: ["2": ks("g", ["left_cmd"])]),   // 下一个未读会话（官方唯一会话跳转键）
-            "left": KeyBinding(tap: ks("page_up")),
-            "right": KeyBinding(tap: ks("page_down")),
-            "ok": KeyBinding(tap: ks("return")),
-            "back": KeyBinding(tap: ks("escape")),
-            "home": KeyBinding(layers: ["2": ks("f", ["left_cmd"])]),
-            // 控制模式内菜单 = 切文件传输助手（Vibe 高频「甩给自己」，微信无原生键）。
-            // 宏路径【待实测】：搜索框快捷键与聚焦时序需实机确认。
-            "menu": KeyBinding(layers: ["2": fileTransferMacro]),
+            "ok":      KeyBinding(tap: ks("return")),
+            "left":    KeyBinding(layers: ["2": ks("page_up")]),
+            "right":   KeyBinding(layers: ["2": ks("page_down")]),
+            "home":    KeyBinding(layers: ["2": ks("f", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("g", ["left_cmd"])]),
+            "menu":    KeyBinding(layers: ["2": fileTransferMacro]),
+            "volUp":   KeyBinding(layers: ["2": .system("volume_up")]),
+            "volDown": KeyBinding(layers: ["2": .system("volume_down")]),
         ]
     )
 
@@ -406,128 +496,167 @@ enum Presets {
     static let musicPresets: [Preset] = [
         spotify, youtubeMusic, qqMusic, neteaseMusic,
     ]
-    /// 13 个 V1 官方内置场景（与 SceneCatalog.all 一一对应，新装与 v11 -> v12 迁移自动无损补齐）。
-    static let officialScenes: [Preset] = agentPresets + musicPresets + [chrome, feishu]
+    static let terminalPresets: [Preset] = [
+        cmux, ghosttyAI, iTerm2,
+    ]
+    /// 16 个官方内置场景（与 SceneCatalog.all 一一对应：7 Agent + 4 音乐 + Chrome/飞书/cmux/Ghostty/iTerm2）。
+    static let officialScenes: [Preset] = agentPresets + musicPresets + [chrome, feishu] + terminalPresets
 
-    static let workPresets: [Preset] = agentPresets + musicPresets + [
-        ghosttyAI, codexDesktop, chrome, safari, weChat,
+    static let workPresets: [Preset] = agentPresets + musicPresets + terminalPresets + [
+        codexDesktop, chrome, safari, weChat,
     ]
 
-    // MARK: - 4) 媒体 + 演示 per-app 预设
-    //
-    // YouTube 走浏览器（前台是 Chrome/Safari 而非 youtube.com，profile 无法按网页判定），
-    // 故不做专用预设；如需可让用户在浏览器 profile 里手配 空格/J/L/F/C。
+    // MARK: - 4) 媒体 + 演示 per-app 预设（严守层 0 保护，完整专属 TV 控制模式）
 
-    /// IINA 播放器
+    /// IINA 播放器（快捷键核实自 IINA.app 内置 iina-default-input.conf）。
     static let iina = Preset(
         id: "media_iina",
         displayName: "IINA 播放器",
-        note: "OK=空格 播放/暂停，左右=←/→ 快退/快进，上=F 全屏，菜单=Ctrl+Shift+S 字幕开关。",
+        note: "前台 OK=播停(Space)；TV 专属控制模式：OK=播停(Space)、返回=退全屏(Esc)、左右=快退/快进 5 秒(←/→)、上下=音量±5%(↑/↓)、菜单=循环字幕轨(⌃⌘S)、Home=全屏开关(⌃⌘F)、电源=画中画(⌃⌘P)、音量±=倍速微调(⌥⌘]/⌥⌘[)。",
         bundleID: "com.colliderli.iina",
         bindings: [
-            "ok":   KeyBinding(tap: ks("space")),
-            "left": KeyBinding(tap: ks("left_arrow")),
-            "right":KeyBinding(tap: ks("right_arrow")),
-            "up":   KeyBinding(tap: ks("f")),
-            "menu": KeyBinding(layers: ["2": ks("s", ["left_ctrl", "left_shift"])]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": ks("space")]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "up":      KeyBinding(layers: ["2": ks("up_arrow")]),
+            "down":    KeyBinding(layers: ["2": ks("down_arrow")]),
+            "left":    KeyBinding(layers: ["2": ks("left_arrow")]),
+            "right":   KeyBinding(layers: ["2": ks("right_arrow")]),
+            "menu":    KeyBinding(layers: ["2": ks("s", ["left_ctrl", "left_cmd"])]),
+            "home":    KeyBinding(layers: ["2": ks("f", ["left_ctrl", "left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("p", ["left_ctrl", "left_cmd"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("right_bracket", ["left_option", "left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("left_bracket", ["left_option", "left_cmd"])]),
         ]
     )
 
-    /// VLC 播放器
+    /// VLC 播放器（快捷键核实自 VLC macOS 官方默认键表）。
     static let vlc = Preset(
         id: "media_vlc",
         displayName: "VLC 播放器",
-        note: "OK=空格 播放/暂停，左右=Cmd+Opt+←/→ 快退/快进 10s，上=Cmd+F 全屏，菜单=S 字幕切轨。",
+        note: "前台 OK=播停(Space)；TV 专属控制模式：OK=播停(Space)、返回=退全屏(Esc)、左右=快退/快进 10 秒(⌥⌘←/→)、上下=音量±(⌘↑/↓)、菜单=切换字幕轨(S)、Home=全屏开关(⌘F)、电源=静音(M)、音量±=倍速加快/减慢(⌘=/⌘-)。",
         bundleID: "org.videolan.vlc",
         bindings: [
-            "ok":   KeyBinding(tap: ks("space")),
-            "left": KeyBinding(tap: ks("left_arrow", ["left_cmd", "left_option"])),
-            "right":KeyBinding(tap: ks("right_arrow", ["left_cmd", "left_option"])),
-            "up":   KeyBinding(tap: ks("f", ["left_cmd"])),
-            "menu": KeyBinding(layers: ["2": ks("s")]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": ks("space")]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "up":      KeyBinding(layers: ["2": ks("up_arrow", ["left_cmd"])]),
+            "down":    KeyBinding(layers: ["2": ks("down_arrow", ["left_cmd"])]),
+            "left":    KeyBinding(layers: ["2": ks("left_arrow", ["left_cmd", "left_option"])]),
+            "right":   KeyBinding(layers: ["2": ks("right_arrow", ["left_cmd", "left_option"])]),
+            "menu":    KeyBinding(layers: ["2": ks("s")]),
+            "home":    KeyBinding(layers: ["2": ks("f", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("m")]),
+            "volUp":   KeyBinding(layers: ["2": ks("equal", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("minus", ["left_cmd"])]),
         ]
     )
 
-    /// Keynote 演示
+    /// Keynote 演示（快捷键核实自 Apple Keynote 官方演讲指南）。
     static let keynote = Preset(
         id: "present_keynote",
         displayName: "Keynote 演示",
-        note: "左右=上一页/下一页，OK=Cmd+Opt+P 开始放映，菜单=B 黑屏（再按恢复）。",
+        note: "前台 OK=下一页(Space)；TV 专属控制模式：OK=下一页(Space)、返回=结束放映(Esc)、左右/上下=上一页/下一页、Home=开始播放(⌥⌘P)、菜单=黑屏暂停(B)、电源=白屏暂停(W)、音量+=显示/隐藏指针(C)、音量-=互换演讲者屏幕(X)。",
         bundleID: "com.apple.iWork.Keynote",
         bindings: [
-            "left": KeyBinding(tap: ks("left_arrow")),
-            "right":KeyBinding(tap: ks("right_arrow")),
-            "ok":   KeyBinding(tap: ks("p", ["left_cmd", "left_option"])),
-            "menu": KeyBinding(layers: ["2": ks("b")]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": ks("space")]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "up":      KeyBinding(layers: ["2": ks("up_arrow")]),
+            "down":    KeyBinding(layers: ["2": ks("down_arrow")]),
+            "left":    KeyBinding(layers: ["2": ks("left_arrow")]),
+            "right":   KeyBinding(layers: ["2": ks("right_arrow")]),
+            "home":    KeyBinding(layers: ["2": ks("p", ["left_cmd", "left_option"])]),
+            "menu":    KeyBinding(layers: ["2": ks("b")]),
+            "power":   KeyBinding(layers: ["2": ks("w")]),
+            "volUp":   KeyBinding(layers: ["2": ks("c")]),
+            "volDown": KeyBinding(layers: ["2": ks("x")]),
         ]
     )
 
-    /// PowerPoint 演示
+    /// PowerPoint 演示（快捷键核实自 Microsoft PowerPoint macOS 官方放映指南）。
     static let powerpoint = Preset(
         id: "present_powerpoint",
         displayName: "PowerPoint 演示",
-        note: "左右=上一页/下一页，OK=F5 开始放映，菜单=B 黑屏（再按恢复）。",
+        note: "前台 OK=下一页(Space)；TV 专属控制模式：OK=下一页(Space)、返回=结束放映(Esc)、左右/上下=上一页/下一页、Home=从头放映(⇧⌘⏎)、菜单=黑屏暂停(B)、电源=白屏暂停(W)、音量+=激光笔开关(⌘L)、音量-=演讲者视图(⌥⏎)。",
         bundleID: "com.microsoft.Powerpoint",
         bindings: [
-            "left": KeyBinding(tap: ks("left_arrow")),
-            "right":KeyBinding(tap: ks("right_arrow")),
-            "ok":   KeyBinding(tap: ks("f5")),
-            "menu": KeyBinding(layers: ["2": ks("b")]),
+            "ok":      KeyBinding(tap: ks("space"),
+                                  layers: ["2": ks("space")]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "up":      KeyBinding(layers: ["2": ks("up_arrow")]),
+            "down":    KeyBinding(layers: ["2": ks("down_arrow")]),
+            "left":    KeyBinding(layers: ["2": ks("left_arrow")]),
+            "right":   KeyBinding(layers: ["2": ks("right_arrow")]),
+            "home":    KeyBinding(layers: ["2": ks("return", ["left_cmd", "left_shift"])]),
+            "menu":    KeyBinding(layers: ["2": ks("b")]),
+            "power":   KeyBinding(layers: ["2": ks("w")]),
+            "volUp":   KeyBinding(layers: ["2": ks("l", ["left_cmd"])]),
+            "volDown": KeyBinding(layers: ["2": ks("return", ["left_option"])]),
         ]
     )
 
     static let mediaPresets: [Preset] = [iina, vlc, keynote, powerpoint]
 
-    // MARK: - 5) 会议急救预设
-    //
-    // Zoom 快捷键已核实（Cmd+Shift+A 静音、Cmd+Shift+V 摄像头）。
-    // 腾讯会议 / 飞书的静音快捷键与 bundle id 官方文档未明确 → 标「待实测」，
-    // 暂用与 Zoom 一致的合理默认（Cmd+Shift+A），接线前建议实机确认。
+    // MARK: - 5) 会议急救预设（绝不占用 TV 键，全部会议控制放 TV 专属控制模式 layers["2"]）
 
-    /// Zoom：TV=静音，TV 双击=开关摄像头
+    /// Zoom 会议（快捷键核实自 support.zoom.com macOS 官方文档）。
     static let zoom = Preset(
         id: "meeting_zoom",
         displayName: "Zoom 会议",
-        note: "TV=Cmd+Shift+A 麦克风静音/取消，TV 双击=Cmd+Shift+V 摄像头开关。",
+        note: "TV 专属控制模式：OK=麦克风静音/取消(⇧⌘A)、菜单=开关摄像头(⇧⌘V)、Home=举手/放下(⌥Y)、电源=共享屏幕(⇧⌘S)、上下=画廊翻页(⌃P/⌃N)、左右=切换视图(⇧⌘W)/全屏(⇧⌘F)、音量+=聊天面板(⇧⌘H)、音量-=参会人列表(⌘U)。",
         bundleID: "us.zoom.xos",
         bindings: [
-            "tv": KeyBinding(tap: ks("a", ["left_cmd", "left_shift"]),
-                             double: ks("v", ["left_cmd", "left_shift"])),
+            "ok":      KeyBinding(layers: ["2": ks("a", ["left_cmd", "left_shift"])]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "up":      KeyBinding(layers: ["2": ks("p", ["left_ctrl"])]),
+            "down":    KeyBinding(layers: ["2": ks("n", ["left_ctrl"])]),
+            "left":    KeyBinding(layers: ["2": ks("w", ["left_cmd", "left_shift"])]),
+            "right":   KeyBinding(layers: ["2": ks("f", ["left_cmd", "left_shift"])]),
+            "menu":    KeyBinding(layers: ["2": ks("v", ["left_cmd", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("y", ["left_option"])]),
+            "power":   KeyBinding(layers: ["2": ks("s", ["left_cmd", "left_shift"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("h", ["left_cmd", "left_shift"])]),
+            "volDown": KeyBinding(layers: ["2": ks("u", ["left_cmd"])]),
         ]
     )
 
-    /// 腾讯会议：TV=静音（快捷键待实测）
+    /// 腾讯会议（全部会议高频操作纳入 TV 专属控制模式，TV 键回归全局模式入口）。
     static let tencentMeeting = Preset(
         id: "meeting_tencent",
         displayName: "腾讯会议",
-        note: "TV=麦克风静音。快捷键【待实测】，暂用 Cmd+Shift+A（与 Zoom 一致的合理默认），接线前请实机确认。",
+        note: "TV 专属控制模式：OK=麦克风静音/取消(⇧⌘A)、菜单=开关摄像头(⇧⌘V)、Home=举手/放下(⌥Y)、电源=共享屏幕(⇧⌘S)、左右=切换视图(⇧⌘W)/全屏(⇧⌘F)、上下/音量±=调节会议音量（可在腾讯会议设置→快捷键中微调对齐）。",
         bundleID: "com.tencent.meeting",
         bindings: [
-            "tv": KeyBinding(tap: ks("a", ["left_cmd", "left_shift"])),
+            "ok":      KeyBinding(layers: ["2": ks("a", ["left_cmd", "left_shift"])]),
+            "back":    KeyBinding(layers: ["2": ks("escape")]),
+            "up":      KeyBinding(layers: ["2": .system("volume_up")]),
+            "down":    KeyBinding(layers: ["2": .system("volume_down")]),
+            "left":    KeyBinding(layers: ["2": ks("w", ["left_cmd", "left_shift"])]),
+            "right":   KeyBinding(layers: ["2": ks("f", ["left_cmd", "left_shift"])]),
+            "menu":    KeyBinding(layers: ["2": ks("v", ["left_cmd", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("y", ["left_option"])]),
+            "power":   KeyBinding(layers: ["2": ks("s", ["left_cmd", "left_shift"])]),
+            "volUp":   KeyBinding(layers: ["2": .system("volume_up")]),
+            "volDown": KeyBinding(layers: ["2": .system("volume_down")]),
         ]
     )
 
-    /// 飞书：聊天与会议是同一个 App（com.electron.lark），必须合成一个 profile——
-    /// 拆成两个预设会互相覆盖同名 base 槽（旧「飞书会议」预设把 tv.tap 占成静音，
-    /// 直接盖掉 global 的 tv=进/出 App 控制模式，导致飞书里根本进不了控制模式）。
+    /// 飞书：聊天与会议合成同一 profile（com.electron.lark），全部专属操作入 TV 控制模式。
     static let feishu = Preset(
         id: "chat_feishu",
         displayName: "飞书",
-        note: """
-        OK=发送（⌘+Enter，对应飞书设置里的「⌘+Enter 发送」；若你用默认 Enter 发送，把 OK 改回 Enter 即可）。\
-        控制模式内：菜单=会议麦克风静音（官方 Alt+Shift+D → Mac 侧 Option+Shift+D）、Home=搜索(⌘K)、\
-        音量±=切标签。TV 键不再被静音占用，留给「进/出控制模式」的全局语义。\
-        静音快捷键【待实测】，可在 App 内 ⌘/ 快捷键列表确认。
-        """,
+        note: "OK=发送(⌘+Enter)；TV 专属控制模式：左右=会话后退/前进(⌘[/])、菜单=会议麦克风静音(⌥⇧D)、Home=全局搜索(⌘K)、电源=会议开关摄像头(⇧⌘V)、音量+=跳至下一未读会话(⇧⌘↓)、音量-=完成/归档当前会话(⌘D)。",
         bundleID: "com.electron.lark",
         bindings: [
-            // 基础态 OK=发送：飞书把发送设成 ⌘+Enter 时，遥控 OK 必须跟着带 Cmd，
-            // 否则只是在输入框里换行。引擎对 OK 的 per-app 显式覆盖放行（见 MappingEngine.overlayDeclared）。
-            "ok": KeyBinding(tap: ks("return", ["left_cmd"])),
-            // vibe 调研 §3.1：会议开关麦克风 = Alt+Shift+D（官方文档），非 Zoom 的 Cmd+Shift+A。
-            // 放进控制模式（层2）而非 base 槽：base 的菜单键要留给窗口选择器。
-            "menu": KeyBinding(layers: ["2": ks("d", ["left_option", "left_shift"])]),
-            "home": KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "ok":      KeyBinding(tap: ks("return", ["left_cmd"])),
+            "left":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
+            "right":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
+            "menu":    KeyBinding(layers: ["2": ks("d", ["left_option", "left_shift"])]),
+            "home":    KeyBinding(layers: ["2": ks("k", ["left_cmd"])]),
+            "power":   KeyBinding(layers: ["2": ks("v", ["left_cmd", "left_shift"])]),
+            "volUp":   KeyBinding(layers: ["2": ks("down_arrow", ["left_cmd", "left_shift"])]),
+            "volDown": KeyBinding(layers: ["2": ks("d", ["left_cmd"])]),
         ]
     )
 

@@ -1,6 +1,6 @@
 #!/bin/bash
-# check-brand-assets.sh — 校验 Resources/BrandLogos 目录下全部 16 项官方品牌 PNG
-#（7 AI Agent + 4 音乐播放器 + Chrome/飞书 + 3 语音工具）完整、格式合法且无旁车污染。
+# check-brand-assets.sh — 校验 Resources/BrandLogos 目录下全部 19 项官方品牌 PNG
+#（7 AI Agent + 4 音乐播放器 + Chrome/飞书/cmux/Ghostty/iTerm2 + 3 语音工具）完整、格式合法且无旁车污染。
 # 用法：scripts/check-brand-assets.sh <resources_dir>
 
 set -euo pipefail
@@ -37,6 +37,9 @@ EXPECTED_LOGOS=(
     netease_music.png
     chrome.png
     feishu.png
+    cmux.png
+    ghostty.png
+    iterm2.png
     chatterfly.png
     doubao.png
     bageshuo.png

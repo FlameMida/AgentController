@@ -333,6 +333,40 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
         }
         cfg.version = 13
     }
+    if cfg.version < 14 {
+        // v14：优化默认长按判定阈值（450ms -> 300ms，兼顾跟手与防误触），仅迁移未自改的旧默认值；
+        // 新增 cmux / iTerm2 官方终端场景，归还 Zoom/腾讯会议被旧版占用的 TV 键，
+        // 并为所有已存在的内置场景无损补齐调研后的高频 TV 专属模式（layers["2"]）空槽，绝不覆盖用户自改项。
+        if cfg.settings.holdMs == 450 {
+            cfg.settings.holdMs = 300
+        }
+        let legacyMeetingMute = Action.keyStroke(key: "a", mods: ["left_cmd", "left_shift"])
+        let legacyMeetingVideo = Action.keyStroke(key: "v", mods: ["left_cmd", "left_shift"])
+        for meetingBundle in ["us.zoom.xos", "com.tencent.meeting"] {
+            guard var profile = cfg.profiles[meetingBundle], var tv = profile["tv"] else { continue }
+            var changed = false
+            if tv.tap == legacyMeetingMute { tv.tap = nil; changed = true }
+            if tv.double == legacyMeetingVideo { tv.double = nil; changed = true }
+            if changed {
+                if tv.tap == nil && tv.hold == nil && tv.double == nil
+                    && (tv.gesture?.isEmpty ?? true) && (tv.layers?.isEmpty ?? true) {
+                    profile.removeValue(forKey: "tv")
+                } else {
+                    profile["tv"] = tv
+                }
+                cfg.profiles[meetingBundle] = profile
+            }
+        }
+        // 新加入的官方终端场景（cmux / iTerm2）主动补齐；其余内置场景仅在用户尚未删除该场景时补齐空槽。
+        for preset in [Presets.cmux, Presets.iTerm2] {
+            Presets.apply(preset, to: &cfg, force: false)
+        }
+        for preset in Presets.all {
+            guard let bid = preset.bundleID, cfg.profiles[bid] != nil else { continue }
+            Presets.apply(preset, to: &cfg, force: false)
+        }
+        cfg.version = 14
+    }
     return cfg
 }
 
@@ -523,6 +557,8 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
     private var _forwardAudio: Bool
     private var _triggerVoiceTool: Bool
     private var _suspended = false
+    /// 识别按键模式期间屏蔽语音链路（不切麦、不发语音工具快捷键、不接受 ATVV MIC_REQUEST）。
+    private var _keyLearnActive = false
     /// 语音键触发策略（默认 immediate 保持离线单测兼容；AppServices 启动与热加载按 config 同步）。
     private var _voiceKeyPolicy: VoiceKeyTriggerPolicy = .immediate
     private var _voiceShortTapAction: Action?
@@ -543,10 +579,22 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         get { sessionQueue.sync { _suspended } }
         set { sessionQueue.sync { _suspended = newValue } }
     }
-    /// ATVV 收到 0x08 MIC_REQUEST 前快速查询：关闭语音模式、暂停或解绑语音动作时不发 MIC_OPEN。
+    var keyLearnActive: Bool {
+        get { sessionQueue.sync { _keyLearnActive } }
+        set {
+            sessionQueue.sync {
+                _keyLearnActive = newValue
+                if newValue && pendingHoldGate {
+                    cancelHoldGateLocked()
+                    sessionIgnored = true
+                }
+            }
+        }
+    }
+    /// ATVV 收到 0x08 MIC_REQUEST 前快速查询：关闭语音模式、暂停、识别按键模式或解绑语音动作时不发 MIC_OPEN。
     var shouldAcceptATVVSession: Bool {
         sessionQueue.sync {
-            !_suspended && (_forwardAudio || _triggerVoiceTool) && _voiceKeyPolicy != .disabled
+            !_suspended && !_keyLearnActive && (_forwardAudio || _triggerVoiceTool) && _voiceKeyPolicy != .disabled
         }
     }
     /// 本会话是否因暂停、关闭模式或短按取消被忽略（仅在 sessionQueue 读写）。
@@ -736,6 +784,10 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         var releaseTailMs: Int?
         var shortTapAction: Action?
         sessionQueue.sync {
+            if _keyLearnActive {
+                if !isDown { physicalVoiceDown = false }
+                return
+            }
             if isDown {
                 physicalVoiceDown = true
                 physicalVoiceDownAtNs = nowNs
@@ -794,7 +846,7 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         let notifyActive: Bool = sessionQueue.sync {
             let plan = Self.sessionPlan(forwardAudio: _forwardAudio,
                                         triggerVoiceTool: _triggerVoiceTool,
-                                        suspended: _suspended)
+                                        suspended: _suspended || _keyLearnActive)
             let hadPendingRestore = restoreWork.map { !$0.isCancelled } ?? false
             let policyAllows = _voiceKeyPolicy != .disabled
             sessionIgnored = (!plan.forwardAudio && !plan.trigger) || !policyAllows
@@ -1246,7 +1298,7 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         var unboundCfg = defCfg
         unboundCfg.profiles["global"]?["voice"] = KeyBinding()
         let unboundPolicy = resolveVoiceKeyPolicy(config: unboundCfg, profile: "global")
-        let policyOK = defPolicy == .hold(thresholdMs: 450)
+        let policyOK = defPolicy == .hold(thresholdMs: 300)
             && tapPolicy == .immediate
             && unboundPolicy == .disabled
 
@@ -2190,6 +2242,18 @@ final class AppServices {
     /// 暂停/恢复遥控（UI 菜单栏面板的暂停 toggle 入口）。幂等。
     func setRemoteSuspended(_ suspended: Bool) {
         keyMapper?.engine.setSuspended(suspended)
+    }
+
+    /// 识别按键模式开关：开启后按键引擎与语音链路均屏蔽真实触发，仅把实体按键回传给 UI 识别界面。
+    func setKeyLearnMode(_ active: Bool, onKey: ((ButtonEvent) -> Void)? = nil) {
+        voiceApp.keyLearnActive = active
+        if active {
+            keyMapper?.engine.setKeyLearnCapture { ev in
+                onKey?(ev)
+            }
+        } else {
+            keyMapper?.engine.setKeyLearnCapture(nil)
+        }
     }
 
     /// 暂停态变化通知（引擎执行上下文回调，接线方自行切主线程）。接线期设置，之后只读。

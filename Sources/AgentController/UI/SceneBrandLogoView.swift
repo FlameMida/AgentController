@@ -109,6 +109,9 @@ enum SceneBrandLogoResolver {
                        && musics.count == 4
                        && works.contains(SceneCatalog.chromeID)
                        && works.contains(SceneCatalog.feishuID)
+                       && works.contains(SceneCatalog.cmuxID)
+                       && works.contains(SceneCatalog.ghosttyID)
+                       && works.contains(SceneCatalog.iTerm2ID)
                        && works.contains("com.example.custom")
                        && all.count == agents.count + musics.count + works.count
                        && allCount == all.count + 1

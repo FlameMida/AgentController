@@ -309,18 +309,24 @@ struct OnboardingWizard: View {
 
                 // 行 2：本机已安装语音输入法检测与选择（未安装置灰、不探测快捷键）
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text("本机语音输入工具").font(.callout.weight(.medium)).noWrap()
-                        Text("自动检测安装状态，未安装项已跳过热键探测")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: 4)
-                        Button("重新检测") {
-                            model.reprobeVoiceTools(applyAutoProbed: false)
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("本机语音输入工具").font(.callout.weight(.medium)).noWrap()
+                            Text("自动检测安装状态，未安装项已跳过热键探测")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
-                        .controlSize(.mini)
+                        Spacer(minLength: 8)
+                        Button {
+                            model.reprobeVoiceTools(applyAutoProbed: false)
+                        } label: {
+                            Label("重新检测", systemImage: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
                         .noWrap()
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {

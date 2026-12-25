@@ -264,10 +264,10 @@ struct VoiceTriggerRule: Codable, Equatable, Sendable {
 }
 
 struct MappingConfig: Codable {
-    static let currentVersion = 13  // v13 = 优化默认长按阈值 450ms 与 Chatterfly 防短按 600ms
+    static let currentVersion = 14  // v14 = 新增 cmux/iTerm2 场景、Ghostty 升级官方场景，全 25 个内置场景补全高频 TV 模式预设，默认长按阈值调优为 300ms
     struct Settings: Codable {
-        /// 默认长按判定阈值（450ms）：蓝牙遥控器实体按键行程偏长，350ms 易把日常短按误判为长按。
-        var holdMs: Int = 450
+        /// 默认长按判定阈值（300ms）：在蓝牙遥控器实体键行程与防误触之间取折中，兼顾跟手与日常轻按容错。
+        var holdMs: Int = 300
         /// 双击判定窗口。默认配置存在双击绑定（如 Zoom 预设 TV 双击=摄像头），故必须 >0；
         /// 引擎只对「配了 double 的键」引入此延迟，其余键 tap 仍零延迟（P7 收敛：定 250）。
         var doubleMs: Int = 250

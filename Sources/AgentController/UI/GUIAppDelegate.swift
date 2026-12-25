@@ -91,7 +91,7 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.showWindow(selecting: .mapping, scope: .activeScene)
         }
         statusController?.onQuit = { NSApp.terminate(nil) }
-        badgeController = FloatingBadgeController(model: model)
+        badgeController = FloatingBadgeController(model: model, statusController: statusController)
 
         if uiPreview {
             log("UI 预览模式：引擎不启动")

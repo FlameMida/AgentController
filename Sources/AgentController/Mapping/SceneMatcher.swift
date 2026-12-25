@@ -367,7 +367,16 @@ enum SceneMatcher {
             let rBackHost = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.mitchellh.ghostty", appName: "Ghostty", terminalProcesses: [pZsh]),
                                     configuredProfiles: allConfigured)
             let rBackGlobal = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.mitchellh.ghostty", appName: "Ghostty", terminalProcesses: [pZsh]),
-                                      configuredProfiles: Set(SceneCatalog.officialProfileIDs + ["global"]))
+                                      configuredProfiles: Set(SceneCatalog.officialProfileIDs.filter { $0 != SceneCatalog.ghosttyID } + ["global"]))
+            // cmux / iTerm2 宿主终端：运行 CLI Agent 命中对应场景，退回空闲 shell 命中终端专属场景
+            let rCmuxClaude = resolve(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [pClaude]),
+                                      configuredProfiles: allConfigured)
+            let rCmuxIdle = resolve(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [pZsh]),
+                                    configuredProfiles: allConfigured)
+            let rITermIdle = resolve(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.iTerm2ID, appName: "iTerm2", terminalProcesses: [pZsh]),
+                                     configuredProfiles: allConfigured)
+            let cmuxPollOK = needsLivePolling(bundleID: SceneCatalog.cmuxID)
+                && needsLivePolling(bundleID: SceneCatalog.iTerm2ID)
             // 窗口标题兜底 + Claude Hooks 活跃加权
             let rTitle = resolve(snapshot: SceneProbeSnapshot(bundleID: "com.googlecode.iterm2", appName: "iTerm2", windowTitle: "codex - ~/repo"),
                                  configuredProfiles: allConfigured)
@@ -388,11 +397,15 @@ enum SceneMatcher {
                        && r4.profileID == SceneCatalog.piAgentID && r4.displayName == "Pi Coding Agent"
                        && rBackHost.profileID == "com.mitchellh.ghostty"
                        && rBackGlobal.profileID == "global"
+                       && rCmuxClaude.profileID == SceneCatalog.claudeCodeID
+                       && rCmuxIdle.profileID == SceneCatalog.cmuxID && rCmuxIdle.displayName == "cmux"
+                       && rITermIdle.profileID == SceneCatalog.iTerm2ID && rITermIdle.displayName == "iTerm2"
+                       && cmuxPollOK
                        && rTitle.profileID == SceneCatalog.codexCLIID
                        && rHook.profileID == SceneCatalog.claudeCodeID
                        && rHookNoSteal.profileID == SceneCatalog.codexCLIID,
                        "终端内运行 4 款 CLI Agent 自动命中对应场景并在退出后切回",
-                       detail: "r1=\(r1.profileID) r2=\(r2.profileID) r3=\(r3.profileID) r4=\(r4.profileID) host=\(rBackHost.profileID) glob=\(rBackGlobal.profileID) title=\(rTitle.profileID) hook=\(rHook.profileID) noSteal=\(rHookNoSteal.profileID)")
+                       detail: "r1=\(r1.profileID) r2=\(r2.profileID) r3=\(r3.profileID) r4=\(r4.profileID) host=\(rBackHost.profileID) glob=\(rBackGlobal.profileID) cmux=\(rCmuxClaude.profileID)/\(rCmuxIdle.profileID) iterm=\(rITermIdle.profileID) title=\(rTitle.profileID) hook=\(rHook.profileID) noSteal=\(rHookNoSteal.profileID)")
         }
 
         // Scenario 2: 浏览器切换至 YouTube Music 标签自动生效，切离标签立即切回浏览器场景
@@ -518,7 +531,7 @@ enum SceneMatcher {
                        && rMultiTab.profileID == SceneCatalog.claudeCodeID
                        && rExpired.profileID == "com.mitchellh.ghostty"
                        && rFuture.profileID == "com.mitchellh.ghostty"
-                       && rCrossTerm.profileID == "global"
+                       && rCrossTerm.profileID == SceneCatalog.iTerm2ID
                        && webProbeOK
                        && proberOK,
                        "复合场景负例边界、多标签消歧、Hook 跨终端隔离与探测硬超时容错",

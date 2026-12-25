@@ -918,6 +918,14 @@ final class AppModel: ObservableObject {
         services?.setRemoteSuspended(on)
     }
 
+    /// 进入或退出「识别按键」模式：屏蔽所有真实映射触发与语音收音，仅接收实体键按下事件定位键位。
+    func setKeyLearnMode(_ active: Bool, onKey: ((RemoteKey) -> Void)? = nil) {
+        services?.setKeyLearnMode(active) { ev in
+            guard ev.isDown else { return }
+            onKey?(ev.key)
+        }
+    }
+
     /// 引擎回推的真实暂停态（主线程）。
     func noteRemoteSuspended(_ on: Bool) {
         if remoteSuspended != on { remoteSuspended = on }

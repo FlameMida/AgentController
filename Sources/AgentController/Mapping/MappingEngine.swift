@@ -107,6 +107,8 @@ final class MappingEngine: @unchecked Sendable {
     /// 浮层键捕获（M5 v2「UI 模态路由」）：非 nil 时按键事件不走动作分发，
     /// 经 mainDispatch 投递到主线程交给浮层处理；浮层关闭（置 nil）即恢复。
     private var overlayHandler: ((ButtonEvent) -> Void)?
+    /// 识别按键模式独占捕获：非 nil 时吞掉全部遥控键（含方向键、功能键与逃生键）仅用于识别回显，绝不触发任何映射动作。
+    private var keyLearnHandler: ((ButtonEvent) -> Void)?
 
     // MARK: - 全局逃生键（P2：模式迷路兜底）
 
@@ -188,7 +190,7 @@ final class MappingEngine: @unchecked Sendable {
         let route = TapRoute(effectiveLayer: effectiveLayer,
                              okDown: okPhysicallyDown,
                              nativeDirections: native,
-                             uiCapture: overlayHandler != nil,
+                             uiCapture: overlayHandler != nil || keyLearnHandler != nil,
                              mouseCapture: isMouseActive())
         let changed = tapRouteLock.withLock { current -> Bool in
             guard current != route else { return false }
@@ -302,6 +304,16 @@ final class MappingEngine: @unchecked Sendable {
         }
     }
 
+    /// 识别按键模式捕获：打开期间截获所有遥控键并同步开启 TapRoute.uiCapture（吞掉方向键不透传），
+    /// 严禁触发任何层切换、浮层、鼠标模式或动作执行；退出置 nil 立即恢复正常分发。
+    func setKeyLearnCapture(_ handler: ((ButtonEvent) -> Void)?) {
+        dispatch { [weak self] in
+            guard let self else { return }
+            self.keyLearnHandler = handler
+            self._resetInputState(handler != nil ? "进入识别按键模式" : "退出识别按键模式")
+        }
+    }
+
     // MARK: - 对外 API 实现（均在执行上下文内）
 
     private func _setConfig(_ config: MappingConfig) {
@@ -356,6 +368,11 @@ final class MappingEngine: @unchecked Sendable {
     private func _handle(_ event: ButtonEvent) {
         // 暂停态：遥控完全惰性——不进状态机、不追踪逃生、不喂浮层。
         if suspendedLock.withLock({ $0 }) { return }
+        // 识别按键模式：优先于逃生键/浮层/鼠标模式/状态机截获所有键，绝不触发任何真实功能。
+        if let keyLearnHandler {
+            mainDispatch { keyLearnHandler(event) }
+            return
+        }
         // 锁定控制模式中的每次遥控操作都延后空闲退出。
         if lockedLayer != 0 { restartLockedLayerIdleTimer() }
         // 全局逃生键跟踪必须在浮层捕获分支【之前】：仅在按下瞬间已处于非基础态

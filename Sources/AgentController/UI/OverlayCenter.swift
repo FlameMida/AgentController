@@ -430,8 +430,7 @@ final class OverlayCenter {
         overlayIdleTimer = nil
         stopRepeat()
         cancelConfirm(refresh: false)
-        previewCapturer.resetSession()
-        uiState.pickerThumbnails.removeAll()
+        previewCapturer.stopCapturing()
         snapshotWheelEntries = nil
         snapshotFrontAppName = nil
         uiState.wheelFixedIdleFraction = nil
@@ -1335,8 +1334,8 @@ enum HintBarCatalog {
     static func hints(forLayer layer: Int, config: MappingConfig, profile: String, model: RemoteModel = .rc003) -> [Hint] {
         let supported = Set(model.supportedKeys)
         let candidateOrder: [RemoteKey] = [
-            .ok, .back, .up, .down, .left, .right, .volUp, .volDown,
-            .menu, .youtube, .netflix, .home, .mute, .playPause, .power,
+            .ok, .back, .up, .down, .left, .right, .menu, .home,
+            .volUp, .volDown, .youtube, .netflix, .mute, .playPause, .power,
         ]
         let baseOrder = candidateOrder.filter { supported.contains($0) }
         let layerKey = "\(layer)"
@@ -2411,6 +2410,7 @@ struct ControlModeIslandView: View {
                 Divider().overlay(Color.white.opacity(0.12))
                 HStack(spacing: 8) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
+                        let cardShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(KeyDisplay.badge(item.key))
                                 .font(.system(size: 10, weight: .semibold))
@@ -2420,17 +2420,15 @@ struct ControlModeIslandView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
+                                .truncationMode(.tail)
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .frame(minWidth: 116, maxWidth: 196, alignment: .leading)
-                        .background(Color.white.opacity(0.08),
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(Color.white.opacity(0.11), lineWidth: 0.75)
-                        )
+                        .frame(minWidth: 124, maxWidth: 220, alignment: .leading)
+                        .background(Color.white.opacity(0.08), in: cardShape)
+                        .clipShape(cardShape)
+                        .overlay(cardShape.stroke(Color.white.opacity(0.11), lineWidth: 0.75))
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }

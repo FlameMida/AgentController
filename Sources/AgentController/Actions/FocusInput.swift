@@ -16,6 +16,7 @@ enum FocusInput {
 
     static let terminalBundles: Set<String> = [
         "com.mitchellh.ghostty",
+        "com.cmuxterm.app",
         "com.apple.Terminal",
         "com.googlecode.iterm2",
         "dev.warp.Warp-Stable",
