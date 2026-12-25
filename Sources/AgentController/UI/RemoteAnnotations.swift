@@ -11,7 +11,7 @@ enum AnnotationLayer: Hashable, CaseIterable {
     var stageTitle: String {
         switch self {
         case .base:   return "日常直按"
-        case .layer1: return "按住 OK+方向"
+        case .layer1: return "按住 OK 组合"
         case .layer2: return "TV 专属模式"
         case .layer3: return "App 导航"
         }

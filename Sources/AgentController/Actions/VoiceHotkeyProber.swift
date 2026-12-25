@@ -7,6 +7,7 @@ enum VoiceProbeStatus: String, Equatable, Sendable {
     case probed
     case systemDictation
     case defaultFallback
+    case notInstalled
 }
 
 struct VoiceProbeResult: Equatable, Sendable {
@@ -99,6 +100,21 @@ enum VoiceHotkeyProber {
             || fm.fileExists(atPath: userApp.path)
             || tisIDs.contains(where: { $0.lowercased().hasPrefix("com.tencent.inputmethod.chatterfly") })
 
+        // 未安装时直接跳过快捷键探测，避免把卸载残留配置误展示为有效热键。
+        guard installed else {
+            return VoiceProbeResult(
+                toolID: .chatterfly,
+                installed: false,
+                status: .notInstalled,
+                badgeText: "未安装",
+                shortcut: desc.defaultShortcut,
+                mode: desc.defaultMode,
+                globalVoiceEnabled: false,
+                sourcePath: nil,
+                detailText: "未检测到本机安装腾讯 Chatterfly，已跳过热键探测"
+            )
+        }
+
         let imRoot = env.homeDirectory.appendingPathComponent("Library/Application Support/Chatterfly/InputMethod", isDirectory: true)
         let basePlistURL = imRoot.appendingPathComponent("ChatterflyPY/UserPreferences.plist")
         let usersDir = imRoot.appendingPathComponent("ChatterflyPY.users", isDirectory: true)
@@ -140,9 +156,9 @@ enum VoiceHotkeyProber {
                     let rel = abbreviateHome(plistURL, home: env.homeDirectory)
                     return VoiceProbeResult(
                         toolID: .chatterfly,
-                        installed: installed,
+                        installed: true,
                         status: .probed,
-                        badgeText: installed ? "已自动探测热键" : "读取到残留配置",
+                        badgeText: "已自动探测热键",
                         shortcut: parsed,
                         mode: "hold",
                         globalVoiceEnabled: globalVoice,
@@ -155,19 +171,41 @@ enum VoiceHotkeyProber {
 
         return VoiceProbeResult(
             toolID: .chatterfly,
-            installed: installed,
+            installed: true,
             status: .defaultFallback,
-            badgeText: installed ? "使用默认热键" : "未安装 · 默认热键",
+            badgeText: "使用默认热键",
             shortcut: desc.defaultShortcut,
             mode: desc.defaultMode,
             globalVoiceEnabled: false,
             sourcePath: nil,
-            detailText: installed ? "已检出 Chatterfly，未读到自定义语音热键，使用默认右侧 Option" : "未检出 Chatterfly 本地配置，使用默认热键"
+            detailText: "已检出 Chatterfly，未读到自定义语音热键，使用默认右侧 Option"
         )
     }
 
     private static func probeDoubao(env: ProbeEnvironment, tisIDs: Set<String>) -> VoiceProbeResult {
         let desc = VoiceToolRegistry.descriptor(for: .doubao)
+        // 仅依据 Input Methods 内的真实输入法包或已注册 TIS 源判定安装，避免卸载残留 plist/支持目录导致误报。
+        let hasAppBundle = hasMatchingApp(in: [
+            env.systemInputMethodsDirectory,
+            env.homeDirectory.appendingPathComponent("Library/Input Methods", isDirectory: true),
+        ], keywords: ["doubao", "豆包", "bytedance.inputmethod"])
+        let installed = hasAppBundle
+            || tisIDs.contains(where: { $0.lowercased().hasPrefix("com.bytedance.inputmethod") })
+
+        guard installed else {
+            return VoiceProbeResult(
+                toolID: .doubao,
+                installed: false,
+                status: .notInstalled,
+                badgeText: "未安装",
+                shortcut: desc.defaultShortcut,
+                mode: desc.defaultMode,
+                globalVoiceEnabled: false,
+                sourcePath: nil,
+                detailText: "未检测到本机安装豆包输入法，已跳过热键探测"
+            )
+        }
+
         let prefsDir = env.homeDirectory.appendingPathComponent("Library/Preferences", isDirectory: true)
         let doubaoPrefs = matchingFiles(in: prefsDir) { name in
             let lower = name.lowercased()
@@ -180,15 +218,6 @@ enum VoiceHotkeyProber {
             let lower = name.lowercased()
             return lower.contains("doubaoime") || lower.contains("bytedance.inputmethod")
         }
-        // 仅扫描 Input Methods 目录（不扫 /Applications，防止将独立豆包聊天客户端 /Applications/Doubao.app 误判为输入法）。
-        let hasAppBundle = hasMatchingApp(in: [
-            env.systemInputMethodsDirectory,
-            env.homeDirectory.appendingPathComponent("Library/Input Methods", isDirectory: true),
-        ], keywords: ["doubao", "豆包", "bytedance.inputmethod"])
-        let installed = hasAppBundle
-            || !doubaoPrefs.isEmpty
-            || !doubaoSupportDirs.isEmpty
-            || tisIDs.contains(where: { $0.lowercased().hasPrefix("com.bytedance.inputmethod") })
 
         var configFiles: [URL] = doubaoPrefs
         for dir in doubaoSupportDirs {
@@ -214,19 +243,37 @@ enum VoiceHotkeyProber {
 
         return VoiceProbeResult(
             toolID: .doubao,
-            installed: installed,
+            installed: true,
             status: .defaultFallback,
-            badgeText: installed ? "使用默认热键" : "未安装 · 默认热键",
+            badgeText: "使用默认热键",
             shortcut: desc.defaultShortcut,
             mode: desc.defaultMode,
             globalVoiceEnabled: false,
             sourcePath: nil,
-            detailText: installed ? "已检出豆包输入法，未读到自定义热键配置，使用默认右侧 Option" : "未检出豆包输入法配置，使用默认热键"
+            detailText: "已检出豆包输入法，未读到自定义热键配置，使用默认右侧 Option"
         )
     }
 
     private static func probeBageshuo(env: ProbeEnvironment) -> VoiceProbeResult {
         let desc = VoiceToolRegistry.descriptor(for: .bageshuo)
+        // 仅依据 /Applications 或 ~/Applications 中的真实 App 包判定安装，避免卸载残留配置目录误报。
+        let userAppsDir = env.homeDirectory.appendingPathComponent("Applications", isDirectory: true)
+        let installed = hasMatchingApp(in: [env.applicationsDirectory, userAppsDir], keywords: ["bageshuo", "叭哥"])
+
+        guard installed else {
+            return VoiceProbeResult(
+                toolID: .bageshuo,
+                installed: false,
+                status: .notInstalled,
+                badgeText: "未安装",
+                shortcut: desc.defaultShortcut,
+                mode: desc.defaultMode,
+                globalVoiceEnabled: false,
+                sourcePath: nil,
+                detailText: "未检测到本机安装网易叭哥说，已跳过热键探测"
+            )
+        }
+
         let appSupportDir = env.homeDirectory.appendingPathComponent("Library/Application Support", isDirectory: true)
         let prefsDir = env.homeDirectory.appendingPathComponent("Library/Preferences", isDirectory: true)
 
@@ -238,8 +285,6 @@ enum VoiceHotkeyProber {
             let lower = name.lowercased()
             return lower.hasSuffix(".plist") && lower.contains("bageshuo")
         }
-        let hasAppBundle = hasMatchingApp(in: [env.applicationsDirectory], keywords: ["bageshuo", "叭哥"])
-        let installed = hasAppBundle || !supportDirs.isEmpty || !prefFiles.isEmpty
 
         var configFiles: [URL] = []
         for dir in supportDirs {
@@ -273,14 +318,14 @@ enum VoiceHotkeyProber {
 
         return VoiceProbeResult(
             toolID: .bageshuo,
-            installed: installed,
+            installed: true,
             status: .defaultFallback,
-            badgeText: installed ? "使用默认热键" : "未安装 · 默认热键",
+            badgeText: "使用默认热键",
             shortcut: desc.defaultShortcut,
             mode: desc.defaultMode,
             globalVoiceEnabled: true,
             sourcePath: nil,
-            detailText: installed ? "已检出网易叭哥说，未读到自定义热键配置，使用默认右侧 Control" : "未检出网易叭哥说本地配置，使用默认热键（可随时录制覆盖）"
+            detailText: "已检出网易叭哥说，未读到自定义热键配置，使用默认右侧 Control"
         )
     }
 
@@ -629,7 +674,7 @@ enum VoiceHotkeyProber {
                    "探测 macOS 系统听写 SymbolicHotKeys ID 164",
                    detail: "mod=\(dictMod) std=\(dictStd)")
 
-        // 3) 工具未安装或无配置时显式标示默认回退 + 叭哥说 JSON 探测
+        // 3) 未安装工具跳过热键探测（即便存在残留配置）+ 已安装叭哥说 JSON 探测
         let emptyHome = tmp.appendingPathComponent("empty-home", isDirectory: true)
         try? fm.createDirectory(at: emptyHome, withIntermediateDirectories: true)
         let emptyEnv = ProbeEnvironment(
@@ -644,11 +689,20 @@ enum VoiceHotkeyProber {
         let recWhenOnlyCF = recommendedDefaultTool(from: probeAll(env: env))
         let recWhenEmpty = recommendedDefaultTool(from: allEmpty)
 
-        // 额外验证：叭哥说 settings.json 存在时可成功探测
+        // 残留配置但未装 App 包：必须判定未安装且跳过热键探测（sourcePath == nil）
         let bgDir = home.appendingPathComponent("Library/Application Support/bageshuo", isDirectory: true)
         try? fm.createDirectory(at: bgDir, withIntermediateDirectories: true)
         try? Data(#"{"globalVoiceHotkey":"Option+Space"}"#.utf8)
             .write(to: bgDir.appendingPathComponent("settings.json"))
+        let bgUninstalledWithResidual = probe(.bageshuo, env: env)
+        let bgSkippedWhenUninstalled = !bgUninstalledWithResidual.installed
+            && bgUninstalledWithResidual.status == .notInstalled
+            && bgUninstalledWithResidual.sourcePath == nil
+            && bgUninstalledWithResidual.badgeText == "未安装"
+
+        // 安装 Bageshuo.app 后即可正常探测 settings.json
+        let bgAppDir = apps.appendingPathComponent("Bageshuo.app", isDirectory: true)
+        try? fm.createDirectory(at: bgAppDir, withIntermediateDirectories: true)
         let bgProbed = probe(.bageshuo, env: env)
         let bgProbedOK = bgProbed.installed
             && bgProbed.status == .probed
@@ -656,19 +710,20 @@ enum VoiceHotkeyProber {
             && bgProbed.globalVoiceEnabled
 
         let fallbackOK = dbEmpty?.installed == false
-            && dbEmpty?.status == .defaultFallback
-            && dbEmpty?.shortcut == VoiceShortcut(keyName: "right_option")
-            && (dbEmpty?.badgeText.contains("默认") == true)
+            && dbEmpty?.status == .notInstalled
+            && dbEmpty?.badgeText == "未安装"
+            && dbEmpty?.sourcePath == nil
             && bgEmpty?.installed == false
-            && bgEmpty?.status == .defaultFallback
-            && bgEmpty?.shortcut == VoiceShortcut(keyName: "right_ctrl")
-            && (bgEmpty?.badgeText.contains("默认") == true)
+            && bgEmpty?.status == .notInstalled
+            && bgEmpty?.badgeText == "未安装"
+            && bgEmpty?.sourcePath == nil
             && recWhenOnlyCF == .chatterfly
             && recWhenEmpty == .custom
+            && bgSkippedWhenUninstalled
             && bgProbedOK
         ctx.expect(fallbackOK,
-                   "工具未安装或无配置时显式标示默认回退",
-                   detail: "db=\(String(describing: dbEmpty)) bg=\(String(describing: bgEmpty)) recCF=\(recWhenOnlyCF) recEmpty=\(recWhenEmpty) bgProbed=\(bgProbed)")
+                   "未安装语音工具跳过热键探测且仅在真实安装时读取配置",
+                   detail: "db=\(String(describing: dbEmpty)) bg=\(String(describing: bgEmpty)) recCF=\(recWhenOnlyCF) recEmpty=\(recWhenEmpty) skipRes=\(bgSkippedWhenUninstalled) bgProbed=\(bgProbed)")
 
         // 4) 审查回归：SymbolicHotKeys 越界 Int 参数（-1 / 4294967295）不崩溃 + /Applications/Doubao.app 与 ByteDance 非输入法目录不误判为豆包输入法
         let oobPlist: [String: Any] = [
@@ -717,7 +772,8 @@ enum VoiceHotkeyProber {
             installedTISBundleIDs: []
         )
         let dbFalsePos = probe(.doubao, env: chatEnv)
-        let doubaoNoFalsePos = !dbFalsePos.installed && dbFalsePos.status == .defaultFallback
+        let doubaoNoFalsePos = !dbFalsePos.installed && dbFalsePos.status == .notInstalled
+            && dbFalsePos.sourcePath == nil
             && recommendedDefaultTool(from: probeAll(env: chatEnv)) == .custom
 
         ctx.expect(oobSafeOK && doubaoNoFalsePos,

@@ -4,6 +4,7 @@ import ModelIO
 import SceneKit
 import SceneKit.ModelIO
 import SwiftUI
+import simd
 
 /// 3D 遥控器视角预设。
 enum Remote3DCameraPreset: String, CaseIterable, Equatable, Sendable {
@@ -161,16 +162,37 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         var startTime: TimeInterval?
         let duration: TimeInterval
         let fromR: Double, toR: Double
-        let fromTheta: Double, toTheta: Double
-        let fromPhi: Double, toPhi: Double
+        let fromOrientation: simd_quatd
+        let toOrientation: simd_quatd
     }
 
-    // 球面轨道相机状态（角度单位：弧度）
+    // 相机局部四元数轨球状态：相对屏幕坐标系做增量旋转，任意仰角/倒置下拖动方向永不反向、无万向节锁。
     private var orbitRadius: Double = 350
-    private var orbitTheta: Double = -0.22
-    private var orbitPhi: Double = .pi / 2 - 0.11
+    private var orbitOrientation: simd_quatd = Remote3DController.orientationForSpherical(theta: -0.22, phi: .pi / 2 - 0.11)
     private var activeOrbitAnim: OrbitAnimation?
+    /// 关联的 SCNView（动画期间临时打开 isPlaying 驱动渲染循环，结束后关闭保持空闲零开销）。
+    weak var attachedView: SCNView?
     var distanceScale: Double = 2.55
+
+    static func orientationForSpherical(theta: Double, phi: Double) -> simd_quatd {
+        let qYaw = simd_quatd(angle: theta, axis: SIMD3<Double>(0, 1, 0))
+        let qPitch = simd_quatd(angle: phi - .pi / 2, axis: SIMD3<Double>(1, 0, 0))
+        return simd_normalize(qYaw * qPitch)
+    }
+
+    /// 供自测核验当前相机四元数朝向。
+    var currentOrbitOrientation: simd_quatd {
+        renderStateLock.lock()
+        defer { renderStateLock.unlock() }
+        return orbitOrientation
+    }
+
+    /// 供自测核验是否存在进行中的视角切换动画。
+    var hasActiveOrbitAnimation: Bool {
+        renderStateLock.lock()
+        defer { renderStateLock.unlock() }
+        return activeOrbitAnim != nil
+    }
 
     override init() {
         super.init()
@@ -431,6 +453,24 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         renderStateLock.lock()
         activeOrbitAnim = nil
         renderStateLock.unlock()
+        setViewPlaying(false)
+    }
+
+    private func setViewPlaying(_ playing: Bool) {
+        let update: @MainActor () -> Void = { [weak self] in
+            guard let self, let view = self.attachedView else { return }
+            if playing {
+                if !view.isPlaying { view.isPlaying = true }
+                view.needsDisplay = true
+            } else if !self.hasActiveOrbitAnimation {
+                if view.isPlaying { view.isPlaying = false }
+            }
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { update() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { update() } }
+        }
     }
 
     private func applyHighlights() {
@@ -466,6 +506,14 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
                         mat.emission.intensity = orig.emissionIntensity
                     }
                 }
+            }
+        }
+        // SCNView 默认 isPlaying == false，材质变化后必须主动标脏触发重绘，保证遥控器按下即亮与悬停即时反馈。
+        if let view = attachedView {
+            if Thread.isMainThread {
+                view.needsDisplay = true
+            } else {
+                DispatchQueue.main.async { [weak view] in view?.needsDisplay = true }
             }
         }
     }
@@ -814,44 +862,49 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             targetTheta = .pi - 0.24
             targetPhi = .pi / 2 - 0.08
         }
+        let targetOrientation = Self.orientationForSpherical(theta: targetTheta, phi: targetPhi)
 
-        if animated {
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             renderStateLock.lock()
-            // 沿最短圆弧插值水平方位角，避免正面切背面时直线穿模遥控器机身
-            var deltaTheta = (targetTheta - orbitTheta).truncatingRemainder(dividingBy: 2 * .pi)
-            if deltaTheta > .pi { deltaTheta -= 2 * .pi }
-            if deltaTheta < -.pi { deltaTheta += 2 * .pi }
+            let fromQ = orbitOrientation
+            // 保证四元数点积非负，始终沿最短球面弧插值
+            let toQ = simd_dot(fromQ.vector, targetOrientation.vector) < 0
+                ? simd_quatd(vector: -targetOrientation.vector)
+                : targetOrientation
             activeOrbitAnim = OrbitAnimation(
                 startTime: nil,
-                duration: 0.36,
+                duration: 0.34,
                 fromR: orbitRadius,
                 toR: targetR,
-                fromTheta: orbitTheta,
-                toTheta: orbitTheta + deltaTheta,
-                fromPhi: orbitPhi,
-                toPhi: targetPhi
+                fromOrientation: fromQ,
+                toOrientation: toQ
             )
             renderStateLock.unlock()
+            // SCNView 默认 isPlaying == false；必须显式唤醒渲染循环，否则点击预设按钮后不会立即切换视图。
+            setViewPlaying(true)
         } else {
             renderStateLock.lock()
             activeOrbitAnim = nil
             orbitRadius = targetR
-            orbitTheta = targetTheta
-            orbitPhi = targetPhi
+            orbitOrientation = targetOrientation
             renderStateLock.unlock()
-            applyCameraTransformImmediate(r: targetR, theta: targetTheta, phi: targetPhi)
+            applyCameraTransformImmediate(r: targetR, orientation: targetOrientation)
+            setViewPlaying(false)
         }
     }
 
     func orbitBy(deltaX: CGFloat, deltaY: CGFloat) {
+        // 相机局部轴增量旋转（右乘）：屏幕向右拖 deltaX > 0 绕相机局部 +Y 反向转相机（模型正面随手向右），
+        // AppKit 向上拖 deltaY > 0 绕相机局部 +X 正向转相机（模型正面随手向上抬转），任何朝向都不反转。
+        let dqYaw = simd_quatd(angle: -Double(deltaX) * 0.0095, axis: SIMD3<Double>(0, 1, 0))
+        let dqPitch = simd_quatd(angle: Double(deltaY) * 0.0085, axis: SIMD3<Double>(1, 0, 0))
         renderStateLock.lock()
         activeOrbitAnim = nil
-        orbitTheta -= Double(deltaX) * 0.0095
-        // AppKit 非翻转坐标系 Y 向上：向上拖拽 deltaY > 0 时增大 phi，遥控器正面随手势向上抬转
-        orbitPhi = min(.pi - 0.18, max(0.18, orbitPhi + Double(deltaY) * 0.0085))
-        let (r, th, ph) = (orbitRadius, orbitTheta, orbitPhi)
+        orbitOrientation = simd_normalize(orbitOrientation * dqYaw * dqPitch)
+        let (r, orient) = (orbitRadius, orbitOrientation)
         renderStateLock.unlock()
-        applyCameraTransformImmediate(r: r, theta: th, phi: ph)
+        applyCameraTransformImmediate(r: r, orientation: orient)
+        setViewPlaying(false)
     }
 
     func zoomBy(delta: CGFloat) {
@@ -860,22 +913,33 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         renderStateLock.lock()
         activeOrbitAnim = nil
         orbitRadius = min(maxR, max(minR, orbitRadius * (1.0 - Double(delta) * 0.02)))
-        let (r, th, ph) = (orbitRadius, orbitTheta, orbitPhi)
+        let (r, orient) = (orbitRadius, orbitOrientation)
         renderStateLock.unlock()
-        applyCameraTransformImmediate(r: r, theta: th, phi: ph)
+        applyCameraTransformImmediate(r: r, orientation: orient)
+        setViewPlaying(false)
     }
 
-    private func applyCameraTransformImmediate(r: Double, theta: Double, phi: Double) {
-        let x = CGFloat(r * sin(phi) * sin(theta))
-        let y = CGFloat(r * cos(phi))
-        let z = CGFloat(r * sin(phi) * cos(theta))
-        let pos = SCNVector3(x, y, z)
+    private func applyCameraTransformImmediate(r: Double, orientation: simd_quatd) {
+        let p = orientation.act(SIMD3<Double>(0, 0, r))
+        let pos = SCNVector3(CGFloat(p.x), CGFloat(p.y), CGFloat(p.z))
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         cameraNode.position = pos
-        cameraNode.look(at: SCNVector3Zero)
+        cameraNode.simdOrientation = simd_quatf(
+            ix: Float(orientation.imag.x),
+            iy: Float(orientation.imag.y),
+            iz: Float(orientation.imag.z),
+            r: Float(orientation.real)
+        )
         updateBackfaceOpacity(cameraPosition: pos)
         SCNTransaction.commit()
+        if let view = attachedView {
+            if Thread.isMainThread {
+                view.needsDisplay = true
+            } else {
+                DispatchQueue.main.async { [weak view] in view?.needsDisplay = true }
+            }
+        }
     }
 
     func updateBackfaceOpacity(cameraPosition: SCNVector3? = nil) {
@@ -894,7 +958,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
     }
 
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        let step: (r: Double, theta: Double, phi: Double)? = {
+        let step: (r: Double, orientation: simd_quatd, finished: Bool)? = {
             renderStateLock.lock()
             defer { renderStateLock.unlock() }
             guard var anim = activeOrbitAnim else { return nil }
@@ -906,18 +970,20 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             let rawT = anim.duration > 0 ? min(1.0, max(0.0, (time - start) / anim.duration)) : 1.0
             let eased = 1.0 - pow(1.0 - rawT, 3.0)
             let r = anim.fromR + (anim.toR - anim.fromR) * eased
-            let th = anim.fromTheta + (anim.toTheta - anim.fromTheta) * eased
-            let ph = anim.fromPhi + (anim.toPhi - anim.fromPhi) * eased
+            let orient = simd_normalize(simd_slerp(anim.fromOrientation, anim.toOrientation, eased))
             orbitRadius = r
-            orbitTheta = th
-            orbitPhi = ph
-            if rawT >= 1.0 {
+            orbitOrientation = orient
+            let finished = rawT >= 1.0
+            if finished {
                 activeOrbitAnim = nil
             }
-            return (r, th, ph)
+            return (r, orient, finished)
         }()
         if let s = step {
-            applyCameraTransformImmediate(r: s.r, theta: s.theta, phi: s.phi)
+            applyCameraTransformImmediate(r: s.r, orientation: s.orientation)
+            if s.finished {
+                setViewPlaying(false)
+            }
         } else {
             updateBackfaceOpacity()
         }
@@ -1167,6 +1233,7 @@ struct Remote3DSceneView: NSViewRepresentable {
         let view = Remote3DSCNView()
         let ctrl = context.coordinator.controller
         ctrl.distanceScale = enableZoom ? 2.35 : 2.55
+        ctrl.attachedView = view
         view.scene = ctrl.scene
         view.delegate = ctrl
         view.controller = ctrl
@@ -1198,6 +1265,7 @@ struct Remote3DSceneView: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: Remote3DSCNView, coordinator: Coordinator) {
         coordinator.controller.stopAnimations()
+        coordinator.controller.attachedView = nil
         nsView.stop(nil)
         nsView.delegate = nil
         nsView.controller = nil

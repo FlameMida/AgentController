@@ -21,7 +21,7 @@ struct Fullscreen3DPreviewView: View {
         dragDistance < 4 && !hitRemoteNode
     }
 
-    /// 底部 4 槽摘要固定顺序：日常直按 / 长按动作 / TV 专属模式 / 按住 OK+方向。
+    /// 底部 4 槽摘要固定顺序：日常直按 / 长按动作 / TV 专属模式 / 按住 OK 组合。
     nonisolated static func slotSummary(config: MappingConfig,
                                         profile: String,
                                         key: RemoteKey) -> [SlotSummaryItem] {
@@ -30,9 +30,18 @@ struct Fullscreen3DPreviewView: View {
             ("日常直按", .tap),
             ("长按动作", .hold),
             ("TV 专属模式", .layer(2)),
-            ("按住 OK+方向", .layer(1)),
+            ("按住 OK 组合", .layer(1)),
         ]
         return specs.map { title, slot in
+            if key == .ok, slot == .layer(1) {
+                return SlotSummaryItem(
+                    title: title,
+                    slot: slot,
+                    text: "组合触发键",
+                    isUnset: true,
+                    isOverride: false
+                )
+            }
             let res = SlotResolver.resolve(config: config, profile: profile, key: key, slot: slot)
             let isUnset = res.source == .unset || res.action == nil || res.action == Action.none
             let desc = isUnset ? "未设置" : ActionSummary.describe(res.action)

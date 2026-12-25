@@ -186,9 +186,14 @@ struct OnboardingWizard: View {
             }
         }
         .padding(24)
-        .frame(width: 500, height: 470)
+        .frame(width: 520, height: 520)
         .glassSheetBackground()
         .onAppear { startPolling() }
+        .onChange(of: step) { _, next in
+            if next == 1 && !PermissionStatus.snapshotMode {
+                model.reprobeVoiceTools(applyAutoProbed: false)
+            }
+        }
         .onDisappear {
             pollTimer?.invalidate(); pollTimer = nil
         }
@@ -302,32 +307,27 @@ struct OnboardingWizard: View {
 
                 PermissionDivider()
 
-                // 行 2：首选语音输入工具选择（零豆包硬编码）
-                HStack(spacing: 10) {
-                    VoiceBrandLogoView(toolID: model.activeVoiceToolID, size: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("首选语音工具").font(.callout.weight(.medium)).noWrap()
-                        Text("支持 Chatterfly、豆包、叭哥说或自定义")
+                // 行 2：本机已安装语音输入法检测与选择（未安装置灰、不探测快捷键）
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("本机语音输入工具").font(.callout.weight(.medium)).noWrap()
+                        Text("自动检测安装状态，未安装项已跳过热键探测")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Button("重新检测") {
+                            model.reprobeVoiceTools(applyAutoProbed: false)
+                        }
+                        .controlSize(.mini)
+                        .noWrap()
                     }
-                    Spacer(minLength: 6)
-                    Picker("", selection: Binding(
-                        get: { model.activeVoiceToolID },
-                        set: { model.selectVoiceTool($0, for: "global") }
-                    )) {
-                        ForEach(VoiceToolID.allCases) { tool in
-                            let desc = VoiceToolRegistry.descriptor(for: tool)
-                            let installed = model.voiceProbe(for: tool)?.installed == true && tool != .custom
-                            Text(installed ? "\(desc.name)（已安装）" : desc.name)
-                                .tag(tool)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(VoiceToolRegistry.all, id: \.id) { desc in
+                            onboardingVoiceToolTile(desc)
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(maxWidth: 185)
                 }
                 .padding(.vertical, 9)
                 .padding(.horizontal, 12)
@@ -360,6 +360,61 @@ struct OnboardingWizard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func onboardingVoiceToolTile(_ desc: VoiceToolDescriptor) -> some View {
+        let installed = model.isVoiceToolInstalled(desc.id)
+        let selected = model.activeVoiceToolID == desc.id && installed
+        let probe = model.voiceProbe(for: desc.id)
+        let accent = Palette.accent(colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        return Button {
+            guard installed else { return }
+            model.selectVoiceTool(desc.id, for: "global")
+        } label: {
+            HStack(spacing: 7) {
+                VoiceBrandLogoView(toolID: desc.id, size: 22)
+                    .saturation(installed ? 1 : 0)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(desc.name)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(installed ? .primary : .secondary)
+                            .lineLimit(1)
+                        if installed && desc.id != .custom && probe != nil {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    Text(installed
+                         ? (desc.id == .custom ? "自定义 / 系统听写" : (probe?.status == .probed ? "已安装 · 已探测热键" : "已安装"))
+                         : "未安装")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                if installed {
+                    let shortcut = selected ? model.voiceShortcut(for: "global") : (probe?.shortcut ?? desc.defaultShortcut)
+                    KeycapSymbolsView(shortcut: shortcut, compact: true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? accent.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                                 : Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03),
+                        in: shape)
+            .overlay(shape.stroke(selected ? accent : Color(nsColor: .separatorColor).opacity(0.6),
+                                  lineWidth: selected ? 1.4 : 0.6))
+            .opacity(installed ? 1.0 : 0.45)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(!installed)
+        .help(installed ? "" : "未检测到本机安装「\(desc.name)」，已跳过热键探测")
     }
 
     private func onboardingBlackHoleSubtitle(for status: BlackHoleStatus) -> String {
@@ -432,7 +487,7 @@ struct OnboardingWizard: View {
     }
 
     private func startPolling() {
-        if !PermissionStatus.snapshotMode && model.voiceProbes.isEmpty {
+        if !PermissionStatus.snapshotMode {
             model.reprobeVoiceTools(applyAutoProbed: false)
         }
         refresh()

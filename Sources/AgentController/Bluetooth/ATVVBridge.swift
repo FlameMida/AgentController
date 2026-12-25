@@ -209,6 +209,13 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         get { micExtendLock.withLock { $0 } }
         set { micExtendLock.withLock { $0 = newValue } }
     }
+    /// 收到 0x08 MIC_REQUEST 时决定是否响应开麦（关闭语音模式或暂停遥控时拒绝开麦，避免无谓拉起遥控器麦）。
+    var shouldAcceptMicRequest: (() -> Bool)?
+    /// 音频流无包超时（秒）：遥控器丢发 0x00 AUDIO_STOP 时自动停麦并发送 MIC_CLOSE，防止系统麦克风常亮。
+    static let audioIdleTimeoutSec: TimeInterval = 2.5
+    private var audioIdleWork: DispatchWorkItem?
+    private var releaseStopWork: DispatchWorkItem?
+    private var releaseStopToken: UInt64 = 0
     private var batteryChar: CBCharacteristic?
     private var batteryRefreshWork: DispatchWorkItem?
 
@@ -364,7 +371,60 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         central.connect(p, options: nil)
     }
 
+    /// 主动结束当前语音流并向遥控器发送 MIC_CLOSE（用于短按取消、实体语音键松开收尾或无音频超时）。
+    func requestStopStream(reason: String = "host_stop") {
+        queue.async { [weak self] in
+            self?.stopStreamOnQueue(reason: reason)
+        }
+    }
+
+    /// 实体语音键松开通知：留出短暂尾音窗等待遥控器自然发 0x00；若遥控器为 click-to-talk 固件未主动停麦，
+    /// 到时即由主机主动发 MIC_CLOSE 并结束会话，杜绝 MIC_EXTEND 续期导致麦克风长期占用。
+    func notifyPhysicalVoiceRelease(tailMs: Int = 180) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.micOpenPending = false
+            self.releaseStopWork?.cancel()
+            self.releaseStopToken &+= 1
+            let token = self.releaseStopToken
+            guard self.keepAlive.streaming else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.releaseStopToken == token, self.keepAlive.streaming else { return }
+                self.stopStreamOnQueue(reason: "physical_voice_release")
+            }
+            self.releaseStopWork = work
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(max(0, tailMs)), execute: work)
+        }
+    }
+
+    private func stopStreamOnQueue(reason: String) {
+        micOpenPending = false
+        cancelStreamWatchdogs()
+        guard keepAlive.streaming else { return }
+        log("AUDIO_STOP (\(reason))")
+        keepAlive.onAudioStop()
+    }
+
+    private func cancelStreamWatchdogs() {
+        audioIdleWork?.cancel()
+        audioIdleWork = nil
+        releaseStopWork?.cancel()
+        releaseStopWork = nil
+        releaseStopToken &+= 1
+    }
+
+    private func resetAudioIdleWatchdog() {
+        audioIdleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.keepAlive.streaming else { return }
+            self.stopStreamOnQueue(reason: "audio_idle_timeout")
+        }
+        audioIdleWork = work
+        queue.asyncAfter(deadline: .now() + Self.audioIdleTimeoutSec, execute: work)
+    }
+
     private func resetSessionState() {
+        cancelStreamWatchdogs()
         // 链路中断（断连/连接失败/蓝牙关闭/stop）时若语音流仍在进行，遥控器不会再发 0x00，
         // handleStreamStop 永远等不到：必须在此停表并补发结束回调。链路已断，不再发 MIC_CLOSE。
         if keepAlive.streaming {
@@ -669,6 +729,10 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
         case 0x08: // 用户按下语音键，请求开麦
             log("MIC_REQUEST (0x08)")
+            if let accept = shouldAcceptMicRequest, !accept() {
+                log("MIC_REQUEST ignored (voice disabled or suspended)")
+                return
+            }
             // S8：能力帧尚未就绪时暂存请求，caps 完成后补发 MIC_OPEN。
             if capsReady {
                 sendMicOpen()
@@ -741,6 +805,9 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                                                sessionID: sessionID,
                                                codec: selectedCodec,
                                                micExtendEnabled: micExtendEnabled)
+        releaseStopWork?.cancel()
+        releaseStopWork = nil
+        resetAudioIdleWatchdog()
         log("AUDIO_START sessionID=\(hex16(sessionID))\(reentrant ? " (reentrant)" : "")")
     }
 
@@ -769,6 +836,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         // 实机发现：MIC_CLOSE 会引来遥控器再回一个 0x00，若不加门控会无限乒乓。
         // 只有"流进行中"的第一个 0x00 才算数，其余静默忽略。
         guard keepAlive.streaming else { return }
+        cancelStreamWatchdogs()
         log("AUDIO_STOP")
         keepAlive.onAudioStop()
     }
@@ -778,6 +846,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private func handleAudio(_ data: Data) {
         // C2：0x04 之前 / 0x00 之后到达的音频帧一律丢弃（非流内数据）。
         guard streaming else { return }
+        resetAudioIdleWatchdog()
 
         // C5：帧长错乱后进入等待重同步——丢弃所有音频，直到 0x0A 重新对齐。
         if waitingForResync {

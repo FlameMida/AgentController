@@ -309,7 +309,8 @@ enum VoiceToolRegistry {
             defaultIMEBundlePrefix: "com.tencent.inputmethod.chatterfly",
             defaultShortcut: VoiceShortcut(keyName: "right_option"),
             defaultMode: "hold",
-            defaultMinHoldMs: 300,
+            // 600ms 避开 Chatterfly 短按右 Option 进入“免提持续收音”开关阈值，防止麦克风常亮不退出。
+            defaultMinHoldMs: 600,
             logoFileName: "chatterfly.png",
             sfSymbolFallback: "waveform.circle"
         ),

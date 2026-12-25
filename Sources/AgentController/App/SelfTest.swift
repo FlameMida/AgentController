@@ -2,6 +2,8 @@ import Foundation
 import CoreBluetooth
 import CoreGraphics
 import CryptoKit
+import SceneKit
+import simd
 
 // ponytail: CLT 不带 XCTest/Swift Testing，测试编进二进制用 --self-test 跑；装了 Xcode 后可迁回 testTarget
 
@@ -638,10 +640,11 @@ enum SelfTest {
                    && migrated.settings.doubleMs == 250
                    && migrated.profiles["global"]?["menu"]?.tap == .overlay("window_picker"),
                    "v1 迁移版本/菜单键 v2 语义/双击窗口")
-            // 零同按原则：预设不再注入 OK 手势，但用户自己设过的手势必须原样保留。
-            expect(migrated.profiles["global"]?["ok"]?.gesture?["up"] == .openApp("com.example.custom")
-                   && migrated.profiles["global"]?["ok"]?.gesture?["down"] == nil,
-                   "v1 迁移保留用户手势且不注入新手势")
+            // v13 统一按住 OK 组合：旧 ok.gesture 方向动作无损迁入对应键 layers["1"] 并清零 ok.gesture，不注入未设方向。
+            expect(migrated.profiles["global"]?["up"]?.layers?["1"] == .openApp("com.example.custom")
+                   && migrated.profiles["global"]?["ok"]?.gesture == nil
+                   && migrated.profiles["global"]?["down"]?.layers?["1"] == nil,
+                   "v1 迁移保留用户 OK 组合（迁入 layers[1]）且不注入新组合")
             expect(migrated.profiles["com.mitchellh.ghostty"] != nil
                    && migrated.profiles["com.openai.codex"] != nil
                    && migrated.profiles["com.google.Chrome"] != nil
@@ -1270,7 +1273,7 @@ enum SelfTest {
             ])
             expect(ruleOnlyCF.toolID == "chatterfly"
                    && ruleOnlyCF.keyName == "right_option"
-                   && ruleOnlyCF.minHoldMs == 300
+                   && ruleOnlyCF.minHoldMs == 600
                    && ruleOnlyCF.autoProbed == true
                    && ruleOnlyCF.imeBundlePrefix == "com.tencent.inputmethod.chatterfly"
                    && ruleNoneInstalled.toolID == "custom"
@@ -1381,14 +1384,38 @@ enum SelfTest {
             let ghosttyKept = migrated.profiles["com.mitchellh.ghostty"]?["home"]?.layers?["2"] == .focusInput
             let feishuUserOKKept = migrated.profiles["com.electron.lark"]?["ok"]?.tap == .keyStroke(key: "return", mods: [])
             let feishuLayer2Filled = migrated.profiles["com.electron.lark"]?["home"]?.layers?["2"] == .keyStroke(key: "k", mods: ["left_cmd"])
-            expect(MappingConfig.currentVersion == 12
-                   && migrated.version == 12
+            expect(MappingConfig.currentVersion >= 12
+                   && migrated.version == MappingConfig.currentVersion
                    && missingMigrated.isEmpty
                    && ghosttyKept
                    && feishuUserOKKept
                    && feishuLayer2Filled,
-                   "老配置 v11 升级至 v12 补齐官方场景且保留用户自定义键位",
+                   "老配置 v11 升级至当前版本补齐官方场景且保留用户自定义键位",
                    "cur=\(MappingConfig.currentVersion) migV=\(migrated.version) missing=\(missingMigrated) ghostty=\(ghosttyKept) feishuOK=\(feishuUserOKKept)")
+
+            // v12 -> v13 迁移：长按阈值 350 -> 450、Chatterfly 最短按住 300 -> 600、ok.gesture 并入 layers["1"]、默认语音键改长按
+            var v12 = MappingConfig()
+            v12.version = 12
+            v12.settings.holdMs = 350
+            v12.voiceProfiles = [
+                "global": VoiceTriggerRule(toolID: "chatterfly", keyName: "right_option", mode: "hold",
+                                           imeBundlePrefix: "com.tencent.inputmethod.chatterfly", minHoldMs: 300),
+            ]
+            v12.profiles["global"] = [
+                "ok": KeyBinding(tap: .keyStroke(key: "return", mods: []),
+                                 gesture: ["left": .system("space_left")]),
+                "left": KeyBinding(tap: .keyStroke(key: "left_arrow", mods: [])),
+            ]
+            let m13 = migrateConfigIfNeeded(v12)
+            let defVoice = defaultConfig().profiles["global"]?["voice"]
+            expect(m13.version == 13
+                   && m13.settings.holdMs == 450
+                   && m13.voiceProfiles?["global"]?.minHoldMs == 600
+                   && m13.profiles["global"]?["ok"]?.gesture == nil
+                   && m13.profiles["global"]?["left"]?.layers?["1"] == .system("space_left")
+                   && defVoice?.tap == nil && defVoice?.hold == .voice,
+                   "v12→v13 迁移阈值与 OK 组合统一且默认语音键为长按触发",
+                   "v=\(m13.version) hold=\(m13.settings.holdMs) cfMin=\(String(describing: m13.voiceProfiles?["global"]?.minHoldMs))")
 
             let defCfg = defaultConfig()
             let missingDef = expectedOfficialIDs.filter { defCfg.profiles[$0] == nil }
@@ -2009,6 +2036,32 @@ enum SelfTest {
             expect(MacroEngine.utf16Chunks("", size: 20).isEmpty
                    && MacroEngine.utf16Chunks(String(repeating: "x", count: 40), size: 20).map(\.count) == [20, 20],
                    "宏 text 分段边界")
+
+            // 常规文本走 keyboardSetUnicodeString 绕过中文输入法（如 Chatterfly）组字重排，安全输入保持 ANSI 键码
+            let normalTokens = MacroEngine.tokenizeTextForDelivery("since1996\n", secureInput: false)
+            let expectedUnicode = MacroTextToken.unicodeChunk(Array("since1996".utf16))
+            let secureTokens = MacroEngine.tokenizeTextForDelivery("since1996", secureInput: true)
+            let allANSIKeys = secureTokens.count == 9 && secureTokens.allSatisfy {
+                if case .key = $0 { return true }
+                return false
+            }
+            expect(normalTokens == [expectedUnicode, .key(code: 36, shift: false)] && allANSIKeys,
+                   "常规宏文本走 Unicode 注入防中文输入法串字（since1996），安全输入走真实 ANSI 键码",
+                   "normal=\(normalTokens) secureCount=\(secureTokens.count)")
+        }
+
+        // 窗口预览缩略图：按原始宽高比缩放并拒绝动画过渡退化小窗，具备初始稳定延迟与实时刷新周期
+        do {
+            let wide = WindowPreviewCapturer.capturePixelSize(for: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+            let tall = WindowPreviewCapturer.capturePixelSize(for: CGRect(x: 0, y: 0, width: 500, height: 1000))
+            let tiny = WindowPreviewCapturer.capturePixelSize(for: CGRect(x: 0, y: 0, width: 10, height: 10))
+            expect(wide?.width == 360 && (wide?.height ?? 0) >= 200 && (wide?.height ?? 0) <= 205
+                   && tall?.height == 220 && (tall?.width ?? 0) >= 108 && (tall?.width ?? 0) <= 112
+                   && tiny == nil
+                   && WindowPreviewCapturer.initialSettleDelayMs >= 100
+                   && WindowPreviewCapturer.liveRefreshIntervalMs >= 400,
+                   "窗口预览按真实宽高比缩放、拦截过渡退化帧并启用稳定延迟与实时刷新",
+                   "wide=\(String(describing: wide)) tall=\(String(describing: tall)) tiny=\(String(describing: tiny))")
         }
 
         // M4-5. MouseMode 加速曲线纯函数
@@ -2439,13 +2492,32 @@ enum SelfTest {
                 filter.hidButton(ButtonEvent(key: key, isDown: false, timeNs: 10))
             }
 
-            // 校验 IOHIDOnlyFilter.allowedKeys 四态精确集合（默认 .rc003）
+            // 校验 IOHIDOnlyFilter.allowedKeys 四态精确集合（默认 .rc003，安全输入基础态放行音量±以支持长按宏）
             expect(IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false) == [.back]
-                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false) == [.back, .home, .menu, .tv, .power]
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false) == [.back, .home, .menu, .tv, .power, .volUp, .volDown]
                    && IOHIDOnlyFilter.allowedKeys(mode: .secureInputCaptured, suspended: false) == Set(RemoteModel.rc003.supportedKeys).subtracting([.voice])
                    && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty
                    && IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty,
                    "IOHIDOnlyFilter.allowedKeys 四态与暂停态精确路由集合")
+
+            // Secure Input 权威判定：全局关闭/解锁后 loginwindow 残留/切换前台 App 后后台泄露均立即退出
+            let siOff = TapEngine.evaluateSecureInput(isEnabled: false, ownerPID: 100, ownerProcessName: "Safari",
+                                                      frontmostPID: 100, ownerBelongsToFrontmost: true, screenLocked: false)
+            let siLoginUnlocked = TapEngine.evaluateSecureInput(isEnabled: true, ownerPID: 88, ownerProcessName: "loginwindow",
+                                                                frontmostPID: 200, ownerBelongsToFrontmost: false, screenLocked: false)
+            let siLoginLocked = TapEngine.evaluateSecureInput(isEnabled: true, ownerPID: 88, ownerProcessName: "loginwindow",
+                                                              frontmostPID: 200, ownerBelongsToFrontmost: false, screenLocked: true)
+            let siSecAgent = TapEngine.evaluateSecureInput(isEnabled: true, ownerPID: 99, ownerProcessName: "SecurityAgent",
+                                                           frontmostPID: 200, ownerBelongsToFrontmost: false, screenLocked: false)
+            let siBgLeak = TapEngine.evaluateSecureInput(isEnabled: true, ownerPID: 100, ownerProcessName: "Google Chrome",
+                                                         frontmostPID: 300, ownerBelongsToFrontmost: false, screenLocked: false)
+            let siFrontMatch = TapEngine.evaluateSecureInput(isEnabled: true, ownerPID: 300, ownerProcessName: "Terminal",
+                                                             frontmostPID: 300, ownerBelongsToFrontmost: true, screenLocked: false)
+            let siChildMatch = TapEngine.evaluateSecureInput(isEnabled: true, ownerPID: 305, ownerProcessName: "sudo",
+                                                             frontmostPID: 300, ownerBelongsToFrontmost: true, screenLocked: false)
+            expect(!siOff && !siLoginUnlocked && siLoginLocked && siSecAgent && !siBgLeak && siFrontMatch && siChildMatch,
+                   "Secure Input 判定过滤解锁残留与后台泄露，切换前台 App 立即退出",
+                   "off=\(siOff) loginUnl=\(siLoginUnlocked) loginLck=\(siLoginLocked) secAgent=\(siSecAgent) bg=\(siBgLeak) front=\(siFrontMatch) child=\(siChildMatch)")
 
             // Scenario 1: 密码框基础态下原生回车与功能键触发宏并存
             tap.applySecureInput(true)
@@ -2683,7 +2755,8 @@ enum SelfTest {
                 && relayDict[0x700000052] == 0x70000006E             // up (0x07) -> F19
                 && relayDict[0xC00000042] == 0x70000006E             // up (0x0C) -> F19
             let baseG9OK = !baseSrcs.contains(0x700000052) && !baseSrcs.contains(0xC00000042)
-                && !baseSrcs.contains(0xC000000E9) && !baseSrcs.contains(0xC000000E2)
+                && baseSrcs.contains(0xC000000E9) && baseSrcs.contains(0xC000000EA)
+                && !baseSrcs.contains(0xC000000E2)
                 && baseSrcs.contains(0xC00000223) && baseSrcs.contains(0xC00000030)
                 && baseSrcs.contains(0xC000000CD) && baseSrcs.contains(0xC00000221)
                 && baseG9.allSatisfy { $0.dst == inert64 }
@@ -2700,12 +2773,12 @@ enum SelfTest {
             let ioBaseGY = IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false, model: .gy3le)
             expect(relayG9OK && baseG9OK && capPauseOK
                    && ioRelayG9 == [.back, .youtube, .netflix, .inputSource]
-                   && ioBaseG9 == [.back, .home, .power, .youtube, .netflix, .inputSource]
+                   && ioBaseG9 == [.back, .home, .power, .volUp, .volDown, .youtube, .netflix, .inputSource]
                    && ioCapG9 == Set(RemoteModel.g9n9n.supportedKeys).subtracting([.voice])
                    && ioCapG9.count == 14
                    && ioPauseG9.isEmpty
                    && ioRelayGY == [.back, .youtube, .netflix, .star]
-                   && ioBaseGY == [.back, .home, .power, .youtube, .netflix, .star],
+                   && ioBaseGY == [.back, .home, .power, .volUp, .volDown, .youtube, .netflix, .star],
                    "G9N9N 在 Secure Input 四态下的双页映射与 IOHID 分流完全正确",
                    "relay=\(relayG9OK) base=\(baseG9OK) cap=\(capPauseOK) ioRelay=\(ioRelayG9.count) ioBase=\(ioBaseG9.count) ioCap=\(ioCapG9.count)")
 
@@ -3179,8 +3252,8 @@ enum SelfTest {
                 activeLayer: 0, frontAppName: "Ghostty",
                 mouseModeActive: false, voiceActive: false
             )
-            expect(baseBadge == "安全输入 · 方向/OK原生 · 功能键与TV层可执行宏",
-                   "Secure Input 层 0 胶囊文案精确匹配",
+            expect(baseBadge == "安全输入",
+                   "Secure Input 层 0 胶囊文案精确匹配（精简为「安全输入」）",
                    "actual=\(String(describing: baseBadge))")
 
             let l2Badge = SecureInputTips.badgeText(
@@ -3220,13 +3293,14 @@ enum SelfTest {
                 activeLayer: 0, frontAppName: "Ghostty",
                 mouseModeActive: false, voiceActive: false
             ).joined(separator: " · ")
-            expect(statusOn == "已连接 · 安全输入（支持宏）" && statusOff == "已连接 · 空闲",
+            expect(statusOn == "已连接 · 安全输入" && statusOff == "已连接 · 空闲",
                    "菜单栏状态行在安全输入进入与退出时精确切换",
                    "on=\(statusOn) off=\(statusOff)")
 
-            expect(HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: true) == true
-                   && HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: false) == false,
-                   "HintBarCatalog.visible 在安全输入基础态为 true、退出后为 false")
+            expect(HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: true) == false
+                   && HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: false) == false
+                   && HintBarCatalog.visible(overlayActive: false, layer: 2, secureInput: true) == true,
+                   "HintBarCatalog.visible 在安全输入基础态保持隐藏、仅在浮层或功能层激活时出现")
 
             var cfg = defaultConfig()
             cfg.profiles["global"]?["menu"]?.tap = .macro(steps: [.text("sudo\n")])
@@ -3269,7 +3343,7 @@ enum SelfTest {
                 activeLayer: 0, frontAppName: nil, mouseModeActive: false, voiceActive: false
             )
             expect(tooltipPaused == "AgentController · 已连接 · 已暂停遥控"
-                   && tooltipSecure == "AgentController · 已连接 · 安全输入（支持宏）",
+                   && tooltipSecure == "AgentController · 已连接 · 安全输入",
                    "StatusItemController tooltip 与 SecureInputTips.statusParts 完全同源",
                    "paused=\(tooltipPaused) secure=\(tooltipSecure)")
 
@@ -3551,17 +3625,79 @@ enum SelfTest {
                    "g9=\(g9Modes) rc3=\(rc3Modes) gen=\(genModes) drag=\(RemoteArtwork2DView.allowsDrag) vol=\(String(describing: volHit)) up=\(String(describing: upHit))")
 
             let slots = Fullscreen3DPreviewView.slotSummary(config: defaultConfig(), profile: "global", key: .power)
+            let okSlots = Fullscreen3DPreviewView.slotSummary(config: defaultConfig(), profile: "global", key: .ok)
             let slotTitles = slots.map(\.title)
             let slotKinds = slots.map(\.slot)
             let stageCases = AnnotationLayer.stageCases
             let stageTitles = stageCases.map(\.stageTitle)
-            expect(slotTitles == ["日常直按", "长按动作", "TV 专属模式", "按住 OK+方向"]
+            expect(slotTitles == ["日常直按", "长按动作", "TV 专属模式", "按住 OK 组合"]
                    && slotKinds == [.tap, .hold, .layer(2), .layer(1)]
+                   && okSlots.last?.text == "组合触发键"
                    && Fullscreen3DPreviewView.cameraPresets == [.threeQuarter, .front, .side, .back]
                    && stageCases == [.base, .layer1, .layer2]
-                   && stageTitles == ["日常直按", "按住 OK+方向", "TV 专属模式"],
+                   && stageTitles == ["日常直按", "按住 OK 组合", "TV 专属模式"],
                    "全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、4 槽摘要与 Esc 退出",
                    "slots=\(slotTitles) presets=\(Fullscreen3DPreviewView.cameraPresets) layers=\(stageTitles)")
+
+            // 按住 OK 组合浮层数据源：排除 OK 自身并包含所有非 OK 绑定键
+            var comboCfg = defaultConfig()
+            comboCfg.profiles["global"]?["ok"]?.layers = ["1": .system("spotlight")]
+            comboCfg.profiles["global"]?["power"]?.layers = ["1": .system("lock_screen")]
+            let comboRows = OverlayCenter.okComboRows(config: comboCfg, profile: "global", model: .rc003)
+            expect(!comboRows.contains(where: { $0.0 == .ok })
+                   && comboRows.contains(where: { $0.0 == .up })
+                   && comboRows.contains(where: { $0.0 == .power }),
+                   "按住 OK 组合浮层键表覆盖全非 OK 按键且排除 OK 自身",
+                   "keys=\(comboRows.map(\.0.rawValue))")
+
+            // 教程浮层方向键导航状态机（上下循环选择 + 左右场景/全局切换或全局翻页）
+            let qlOK = MainActor.assumeIsolated { () -> Bool in
+                let st = QuickLookUIState()
+                st.remoteModel = .rc003
+                st.sceneProfile = SceneCatalog.claudeCodeID
+                st.sceneAppName = "Claude Code"
+                st.stepSelection(-1) // 从 0 回绕到末尾
+                let wrappedEnd = st.selectedIndex == st.keys.count - 1
+                st.stepSelection(1)  // 回绕到 0
+                let wrappedStart = st.selectedIndex == 0
+                st.handleHorizontal(1) // 非全局场景切到全局
+                let toggledGlobal = st.showGlobal && st.effectiveProfile == "global"
+                st.handleHorizontal(-1) // 切回场景
+                let toggledBack = !st.showGlobal && st.effectiveProfile == SceneCatalog.claudeCodeID
+                st.sceneProfile = "global"
+                st.handleHorizontal(1) // 全局场景下按右翻页 +4
+                let pagedRight = st.selectedIndex == 4
+                return wrappedEnd && wrappedStart && toggledGlobal && toggledBack && pagedRight
+            }
+            expect(qlOK, "教程速查浮层支持方向键上下循环高亮、左右切范围与全局翻页")
+
+            // 未安装语音工具在 AppModel 中精确判定为不可选（#15）
+            let voiceInstallCheckOK = MainActor.assumeIsolated { () -> Bool in
+                let tmpDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ac-voice-inst-\(UUID().uuidString)")
+                try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: tmpDir) }
+                let am = AppModel(configURL: tmpDir.appendingPathComponent("config.json"), services: nil)
+                am.voiceProbes = [
+                    .chatterfly: VoiceProbeResult(toolID: .chatterfly, installed: false, status: .notInstalled,
+                                                  badgeText: "未安装", shortcut: VoiceShortcut(keyName: "right_option"), mode: "hold",
+                                                  globalVoiceEnabled: false, sourcePath: nil, detailText: "未安装"),
+                    .doubao: VoiceProbeResult(toolID: .doubao, installed: true, status: .probed,
+                                              badgeText: "已识别", shortcut: VoiceShortcut(keyName: "f13"), mode: "hold",
+                                              globalVoiceEnabled: true, sourcePath: "/Applications/Doubao", detailText: "已安装"),
+                    .bageshuo: VoiceProbeResult(toolID: .bageshuo, installed: false, status: .notInstalled,
+                                                badgeText: "未安装", shortcut: VoiceShortcut(keyName: "right_ctrl"), mode: "hold",
+                                                globalVoiceEnabled: false, sourcePath: nil, detailText: "未安装"),
+                    .custom: VoiceProbeResult(toolID: .custom, installed: true, status: .defaultFallback,
+                                              badgeText: "自定义", shortcut: VoiceShortcut(keyName: "f13"), mode: "hold",
+                                              globalVoiceEnabled: true, sourcePath: nil, detailText: "自定义"),
+                ]
+                return !am.isVoiceToolInstalled(.chatterfly)
+                    && am.isVoiceToolInstalled(.doubao)
+                    && !am.isVoiceToolInstalled(.bageshuo)
+                    && am.isVoiceToolInstalled(.custom)
+            }
+            expect(voiceInstallCheckOK, "AppModel 准确区分已安装与未安装语音工具并在未安装时禁选")
         }
 
         // ===== Subproject #2 T08: 主界面接入、零电池化学/零手动切型号与快照覆盖契约 =====
@@ -3659,6 +3795,32 @@ enum SelfTest {
             expect(yAfter < yBefore - 1.0,
                    "3D 垂直向上拖拽遵循 AppKit 坐标系方向（正面向上抬转）",
                    "yBefore=\(yBefore) yAfter=\(yAfter)")
+
+            // 四元数轨球在背面视角下向右拖拽依旧沿相机局部 -X 轨道运动（绝不与拖拽方向反向），且点击预设立即唤醒 SCNView 渲染动画
+            ctrl.setCameraPreset(.back, animated: false)
+            let backOrientBefore = ctrl.currentOrbitOrientation
+            let backPosBefore = backOrientBefore.act(SIMD3<Double>(0, 0, 1))
+            let camRightInWorld = backOrientBefore.act(SIMD3<Double>(1, 0, 0))
+            ctrl.orbitBy(deltaX: 30, deltaY: 0)
+            let backPosAfter = ctrl.currentOrbitOrientation.act(SIMD3<Double>(0, 0, 1))
+            let backDragConsistent = simd_dot(backPosAfter - backPosBefore, camRightInWorld) < -0.05
+
+            let presetAnimOK = MainActor.assumeIsolated { () -> Bool in
+                let scnView = SCNView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+                scnView.scene = ctrl.scene
+                scnView.isPlaying = false
+                ctrl.attachedView = scnView
+                defer { ctrl.attachedView = nil }
+                ctrl.setCameraPreset(.side, animated: true)
+                let startedPlaying = ctrl.hasActiveOrbitAnimation && scnView.isPlaying
+                ctrl.renderer(scnView, updateAtTime: 10.0)
+                ctrl.renderer(scnView, updateAtTime: 10.5)
+                let stoppedAfterFinish = !ctrl.hasActiveOrbitAnimation && !scnView.isPlaying
+                return startedPlaying && stoppedAfterFinish
+            }
+            expect(backDragConsistent && presetAnimOK,
+                   "3D 背面拖拽方向不反转且切换视角预设立即驱动 SCNView 渲染循环",
+                   "backDrag=\(backDragConsistent) presetAnim=\(presetAnimOK)")
 
             // 终审补强（R1-M5 / R1-M7 / R2-M6 / R2-M8 / R1-H3 断连恢复）
             let allHotspotSpecs: [(RemoteModel, Int)] = [(.rc003, 13), (.rc001, 13), (.g9n9n, 15), (.gy3le, 15)]
@@ -4058,7 +4220,7 @@ enum SelfTest {
             let manifestOK = !manifestJoined.localizedCaseInsensitiveContains("Seize")
                 && !manifestJoined.contains("独占按键")
                 && !manifestJoined.contains("(M5)")
-                && manifestJoined.contains("AgentController v1.0.0")
+                && manifestJoined.contains("AgentController v\(GeneralPage.fallbackVersion)")
                 && manifestJoined.contains("com.agentcontroller.app")
             let showUIEvent = AgentEvent(kind: .showUI, source: "app", session: "", cwd: "", message: "")
             let hookEvent = AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "ok")

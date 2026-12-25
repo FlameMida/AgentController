@@ -105,7 +105,7 @@ enum BaseTapNote {
         return InspectorGuidance(
             isProtected: false,
             title: "自由映射键位",
-            detail: "日常直按、长按动作、TV 专属模式与按住 OK+方向均支持独立覆盖，未设置槽位自动继承全局默认。"
+            detail: "日常直按、长按动作、TV 专属模式与按住 OK 组合均支持独立覆盖，未设置槽位自动继承全局默认。"
         )
     }
 

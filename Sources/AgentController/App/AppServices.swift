@@ -293,6 +293,46 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
         }
         cfg.version = 12
     }
+    if cfg.version < 13 {
+        // v13：优化蓝牙遥控器默认长按判定阈值（350ms -> 450ms，减少短按误触长按）与
+        // Chatterfly 默认防短按阈值（300ms -> 600ms，避免触发 Chatterfly 免提持续收音锁死麦克风）。
+        // 仅迁移未改动的旧默认值，用户自定义阈值保持不变。
+        if cfg.settings.holdMs == 350 {
+            cfg.settings.holdMs = 450
+        }
+        if var rules = cfg.voiceProfiles {
+            var changed = false
+            for (profile, var rule) in rules {
+                let id = rule.toolID.flatMap(VoiceToolID.init(rawValue:))
+                    ?? VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
+                if id == .chatterfly, rule.minHoldMs == 300 {
+                    rule.minHoldMs = 600
+                    rules[profile] = rule
+                    changed = true
+                }
+            }
+            if changed { cfg.voiceProfiles = rules }
+        }
+        // 将历史 ok.gesture 方向手势统一合并进目标键的 layers["1"]（按住 OK 组合），消除两套并存歧义。
+        for (profileName, var profile) in cfg.profiles {
+            guard var okBinding = profile["ok"], let gestures = okBinding.gesture, !gestures.isEmpty else {
+                continue
+            }
+            for (dir, action) in gestures where ["up", "down", "left", "right"].contains(dir) {
+                var target = profile[dir] ?? KeyBinding()
+                var layers = target.layers ?? [:]
+                if layers["1"] == nil {
+                    layers["1"] = action
+                    target.layers = layers
+                    profile[dir] = target
+                }
+            }
+            okBinding.gesture = nil
+            profile["ok"] = okBinding
+            cfg.profiles[profileName] = profile
+        }
+        cfg.version = 13
+    }
     return cfg
 }
 
@@ -430,7 +470,8 @@ func defaultConfig(voiceProbes: [VoiceToolID: VoiceProbeResult]? = nil) -> Mappi
         "power":   KeyBinding(tap: .mouseMode, hold: .system("display_sleep")),
         "volUp":   KeyBinding(tap: .system("volume_up")),
         "volDown": KeyBinding(tap: .system("volume_down")),
-        "voice":   KeyBinding(tap: .voice),
+        // 语音键默认长按触发语音输入，避免轻触误开麦或切走蓝牙耳机输入。
+        "voice":   KeyBinding(hold: .voice),
     ]
     for (k, b) in googleExtensionDefaultBindings() {
         cfg.profiles["global"]?[k] = b
@@ -458,6 +499,16 @@ final class LevelMeterSink: PCMSink, @unchecked Sendable {
     func streamStopped() { onLevel?(0) }
 }
 
+/// 语音键在当前配置下的触发策略：
+/// - immediate：短按位（tap）绑定了 .voice，收到语音流立即开启；
+/// - hold(thresholdMs)：仅长按位（hold）绑定了 .voice，需按住满阈值才切麦并触发语音工具，短按即取消；
+/// - disabled：未绑定 .voice，忽略 ATVV 语音请求。
+enum VoiceKeyTriggerPolicy: Equatable, Sendable {
+    case immediate
+    case hold(thresholdMs: Int)
+    case disabled
+}
+
 // MARK: - 语音链路（M1）
 
 final class VoiceBridgeApp: ATVVBridgeDelegate {
@@ -472,14 +523,55 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
     private var _forwardAudio: Bool
     private var _triggerVoiceTool: Bool
     private var _suspended = false
+    /// 语音键触发策略（默认 immediate 保持离线单测兼容；AppServices 启动与热加载按 config 同步）。
+    private var _voiceKeyPolicy: VoiceKeyTriggerPolicy = .immediate
+    private var _voiceShortTapAction: Action?
+    /// 实体语音键按压跟踪（HID 0x07:0x3E / 0x0C:0x0221 实时回推）。
+    private var physicalVoiceDown = false
+    private var physicalVoiceDownAtNs: UInt64 = 0
+    private var lastShortTapCancelledAtNs: UInt64 = 0
+    /// 长按门控状态：等待满 holdMs 期间暂存预卷帧，既不切默认麦克风也不发送快捷键。
+    private var pendingHoldGate = false
+    private var pendingHoldToken: UInt64 = 0
+    private var holdGateWork: DispatchWorkItem?
+    private var pendingGateInheritedRestore = false
+    private var preRollFrames: [(frame: Data, sync: (predictor: Int16, stepIndex: Int)?)] = []
+    private static let maxPreRollFrames = 60
     /// 暂停遥控（引擎 onSuspendChanged 接线）：暂停期间新语音会话被忽略——
     /// 不切麦克风、不触发语音工具、不转发音频、不报「语音中」。
     var suspended: Bool {
         get { sessionQueue.sync { _suspended } }
         set { sessionQueue.sync { _suspended = newValue } }
     }
-    /// 本会话是否因暂停或关闭模式被忽略（仅在 sessionQueue 读写）。
+    /// ATVV 收到 0x08 MIC_REQUEST 前快速查询：关闭语音模式、暂停或解绑语音动作时不发 MIC_OPEN。
+    var shouldAcceptATVVSession: Bool {
+        sessionQueue.sync {
+            !_suspended && (_forwardAudio || _triggerVoiceTool) && _voiceKeyPolicy != .disabled
+        }
+    }
+    /// 本会话是否因暂停、关闭模式或短按取消被忽略（仅在 sessionQueue 读写）。
     private var sessionIgnored = false
+
+    /// 从当前配置与生效场景解析语音键触发策略（纯函数，供运行时与自测复用）。
+    static func resolveVoiceKeyPolicy(config: MappingConfig, profile: String) -> VoiceKeyTriggerPolicy {
+        let b = SlotResolver.binding(in: config, profile: profile, key: .voice)
+        if b?.tap == .voice { return .immediate }
+        if b?.hold == .voice { return .hold(thresholdMs: max(150, config.settings.holdMs)) }
+        return .disabled
+    }
+
+    static func resolveVoiceShortTapAction(config: MappingConfig, profile: String) -> Action? {
+        guard let tap = SlotResolver.binding(in: config, profile: profile, key: .voice)?.tap,
+              tap != .voice, tap != .none else { return nil }
+        return tap
+    }
+
+    func setVoiceKeyBinding(policy: VoiceKeyTriggerPolicy, shortTapAction: Action?) {
+        sessionQueue.sync {
+            _voiceKeyPolicy = policy
+            _voiceShortTapAction = shortTapAction
+        }
+    }
 
     /// 语音会话计划（纯函数，供 self-test）：
     /// - suspended 或 off：全关；
@@ -516,6 +608,10 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         sessionQueue.sync {
             _forwardAudio = forwardAudio
             _triggerVoiceTool = triggerVoiceTool
+            if !forwardAudio && !triggerVoiceTool && pendingHoldGate {
+                cancelHoldGateLocked()
+                sessionIgnored = true
+            }
             if !forwardAudio {
                 pendingMicSwitch = false
                 if sessionForwardAudio {
@@ -544,31 +640,42 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         }
     }
 
-    /// 会话锁存（cfgLock 保护）：一次语音会话实际执行过的操作。stop/结束只按锁存
+    /// 会话锁存（sessionQueue 保护）：一次语音会话实际执行过的操作。stop/结束只按锁存
     /// 状态对称清理——会话中把模式切到 off/macMic 不能跳过已做操作的回滚。
     private var sessionActive = false
     private var sessionForwardAudio = false
     private var sessionSwitchedMic = false
     private var sessionTrigger = false
 
-    /// GUI 状态反馈钩子（ATVV 队列回调）。
+    /// GUI 状态反馈钩子（ATVV/session 队列回调）。
     var onConnection: ((Bool, String?) -> Void)?
     var onVoiceActive: ((Bool) -> Void)?
     /// GUI 注入：在一次语音会话开始时，按最近的前台 App 解析快捷键。
     var resolveTriggerConfig: (() -> VoiceTriggerConfig)?
+    /// 主动通知 ATVVBridge 发送 MIC_CLOSE（短按取消或解绑时立刻关麦）。
+    var onRequestStopATVV: ((String) -> Void)?
+    /// 实体语音键松开时通知 ATVVBridge 准备收尾停麦（防止 click-to-talk 固件持续保活占用麦克风）。
+    var onPhysicalVoiceRelease: ((Int) -> Void)?
+    /// 语音键绑了非语音短按动作时，在短按取消语音后补发该短按动作。
+    var onVoiceShortTapAction: ((Action) -> Void)?
 
     /// 语音会话期间默认麦克风的切换目标（默认精确绑定 BlackHole2ch_UID）。
     private let micDeviceName: String?
-    private let micEngageHandler: () -> Bool
+    private let micEngageHandler: () -> DefaultInput.EngageResult
     private let micRestoreHandler: () -> Void
     private let triggerBeginHandler: (VoiceTriggerConfig?) -> Void
     private let triggerEndHandler: () -> Void
+    /// 默认输入从外接设备（如 AirPods）刚切向 BlackHole 后的 HAL 稳定等待（毫秒），
+    /// 保证语音工具收到热键时 CoreAudio 默认输入通知已生效，不会仍抢占 AirPods 麦克风。
+    private let micSwitchSettleMs: Int
 
     init(outputName: String?, wavPath: String?, gainDB: Double, verbose: Bool,
          forwardAudio: Bool, triggerVoiceTool: Bool, micDeviceName: String? = nil,
          extraSink: PCMSink? = nil,
          primarySink: PCMSink? = nil,
          micEngage: (() -> Bool)? = nil,
+         micEngageDetailed: (() -> DefaultInput.EngageResult)? = nil,
+         micSwitchSettleMs: Int? = nil,
          micRestore: (() -> Void)? = nil,
          onTriggerBegin: ((VoiceTriggerConfig?) -> Void)? = nil,
          onTriggerEnd: (() -> Void)? = nil) {
@@ -577,7 +684,16 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         self._forwardAudio = forwardAudio
         self._triggerVoiceTool = triggerVoiceTool
         self.micDeviceName = micDeviceName
-        self.micEngageHandler = micEngage ?? { DefaultInput.engage(deviceName: micDeviceName) }
+        if let micEngageDetailed {
+            self.micEngageHandler = micEngageDetailed
+            self.micSwitchSettleMs = micSwitchSettleMs ?? 0
+        } else if let micEngage {
+            self.micEngageHandler = { micEngage() ? .switched(previous: nil) : .failed }
+            self.micSwitchSettleMs = micSwitchSettleMs ?? 0
+        } else {
+            self.micEngageHandler = { DefaultInput.engageDetailed(deviceName: micDeviceName) }
+            self.micSwitchSettleMs = micSwitchSettleMs ?? 100
+        }
         self.micRestoreHandler = micRestore ?? { DefaultInput.restore() }
         self.triggerBeginHandler = onTriggerBegin ?? { VoiceTrigger.begin(config: $0) }
         self.triggerEndHandler = onTriggerEnd ?? { VoiceTrigger.end() }
@@ -612,23 +728,100 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         onConnection?(false, nil)
     }
 
+    /// 实体语音键按下/松开回推（来自 HIDEngine，独立于 ATVV 控制帧）：
+    /// 1) 长按策略下未满阈值即松开 → 立即中止预卷并通知遥控器 MIC_CLOSE，零切麦、零误触发语音输入；
+    /// 2) 语音已激活后松开 → 通知 ATVVBridge 在短暂尾音后主动 MIC_CLOSE，避免固件保活使麦克风常亮。
+    func handlePhysicalVoiceKey(isDown: Bool, nowNs: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        var stopReason: String?
+        var releaseTailMs: Int?
+        var shortTapAction: Action?
+        sessionQueue.sync {
+            if isDown {
+                physicalVoiceDown = true
+                physicalVoiceDownAtNs = nowNs
+                lastShortTapCancelledAtNs = 0
+                return
+            }
+            let heldMs = physicalVoiceDown && nowNs >= physicalVoiceDownAtNs
+                ? Int((nowNs - physicalVoiceDownAtNs) / 1_000_000)
+                : Int.max
+            physicalVoiceDown = false
+
+            if case .hold(let thresholdMs) = _voiceKeyPolicy {
+                if pendingHoldGate || (!sessionActive && heldMs < thresholdMs) {
+                    let wasGated = pendingHoldGate
+                    cancelHoldGateLocked()
+                    if wasGated {
+                        sessionIgnored = true
+                    }
+                    lastShortTapCancelledAtNs = nowNs
+                    stopReason = "短按未达长按阈值 (\(heldMs)ms < \(thresholdMs)ms)"
+                    shortTapAction = _voiceShortTapAction
+                    log("语音键短按 \(heldMs)ms < \(thresholdMs)ms，已取消本次语音输入")
+                    return
+                }
+            }
+
+            if sessionActive {
+                releaseTailMs = 180
+            }
+        }
+        if let reason = stopReason {
+            onRequestStopATVV?(reason)
+        }
+        if let tail = releaseTailMs {
+            onPhysicalVoiceRelease?(tail)
+        }
+        if let action = shortTapAction {
+            onVoiceShortTapAction?(action)
+        }
+    }
+
+    private func cancelHoldGateLocked() {
+        pendingHoldGate = false
+        pendingHoldToken &+= 1
+        holdGateWork?.cancel()
+        holdGateWork = nil
+        preRollFrames.removeAll(keepingCapacity: false)
+        if pendingGateInheritedRestore {
+            pendingGateInheritedRestore = false
+            micRestoreHandler()
+        }
+    }
+
     func atvvVoiceStarted() {
+        var stopReason: String?
         let notifyActive: Bool = sessionQueue.sync {
             let plan = Self.sessionPlan(forwardAudio: _forwardAudio,
                                         triggerVoiceTool: _triggerVoiceTool,
                                         suspended: _suspended)
             let hadPendingRestore = restoreWork.map { !$0.isCancelled } ?? false
-            sessionIgnored = !plan.forwardAudio && !plan.trigger
+            let policyAllows = _voiceKeyPolicy != .disabled
+            sessionIgnored = (!plan.forwardAudio && !plan.trigger) || !policyAllows
             if sessionIgnored {
                 if hadPendingRestore {
                     restoreWork?.cancel()
                     restoreWork = nil
                     micRestoreHandler()
                 }
-                log("语音开始（已暂停或关闭语音模式，忽略本次会话）")
+                if !policyAllows {
+                    stopReason = "语音键未绑定语音输入"
+                }
+                log("语音开始（已暂停、关闭语音模式或未绑定语音动作，忽略本次会话）")
                 return false
             }
-            log("语音开始")
+
+            // 短按松开先于 0x04 AUDIO_START 到达的竞态防护：600ms 内的迟到流直接拒绝并关麦。
+            if case .hold = _voiceKeyPolicy, !physicalVoiceDown, lastShortTapCancelledAtNs > 0 {
+                let nowNs = DispatchTime.now().uptimeNanoseconds
+                if nowNs >= lastShortTapCancelledAtNs, (nowNs - lastShortTapCancelledAtNs) < 600_000_000 {
+                    sessionIgnored = true
+                    stopReason = "短按迟到流立即关闭"
+                    log("语音开始被拦截（实体语音键已在长按阈值前松开）")
+                    return false
+                }
+            }
+
             restoreWork?.cancel()
             restoreWork = nil
             // 若新会话不需要虚拟声卡（macMic）但上一会话仍在 1.2s 还麦窗口内，必须立刻还原，
@@ -641,23 +834,120 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
                     micRestoreHandler()
                 }
             }
-            sessionActive = true
-            sessionForwardAudio = plan.forwardAudio
-            sessionSwitchedMic = inheritedMicRestore
-            sessionTrigger = plan.trigger
-            pendingMicSwitch = plan.switchMic
-            pendingTrigger = plan.trigger
-            triggered = false
 
-            if plan.forwardAudio {
-                decoder.reset(predictor: 0, stepIndex: 0)
-                post.reset()
-                sink.streamStarted(sampleRate: 16000)
+            // 长按触发策略：先进入门控预卷窗，待满 holdMs 且未松手再真正切麦并唤醒语音工具。
+            if case .hold(let thresholdMs) = _voiceKeyPolicy {
+                let nowNs = DispatchTime.now().uptimeNanoseconds
+                let elapsedMs = (physicalVoiceDown && nowNs >= physicalVoiceDownAtNs)
+                    ? Int((nowNs - physicalVoiceDownAtNs) / 1_000_000)
+                    : 0
+                let remainingMs = max(0, thresholdMs - elapsedMs)
+                if remainingMs > 0 {
+                    pendingHoldGate = true
+                    pendingHoldToken &+= 1
+                    let token = pendingHoldToken
+                    pendingGateInheritedRestore = inheritedMicRestore
+                    preRollFrames.removeAll(keepingCapacity: true)
+                    let work = DispatchWorkItem { [weak self] in
+                        self?.completeHoldGateIfStillPending(token: token)
+                    }
+                    holdGateWork = work
+                    sessionQueue.asyncAfter(deadline: .now() + .milliseconds(remainingMs), execute: work)
+                    log("语音开始进入长按门控（剩余 \(remainingMs)ms，等待确认）")
+                    return false
+                }
             }
+
+            log("语音开始")
+            beginImmediateSessionLocked(plan: plan, inheritedMicRestore: inheritedMicRestore)
             return true
+        }
+        if let reason = stopReason {
+            onRequestStopATVV?(reason)
         }
         if notifyActive {
             onVoiceActive?(true)
+        }
+    }
+
+    private func beginImmediateSessionLocked(plan: (switchMic: Bool, trigger: Bool, forwardAudio: Bool),
+                                             inheritedMicRestore: Bool) {
+        sessionActive = true
+        sessionForwardAudio = plan.forwardAudio
+        sessionSwitchedMic = inheritedMicRestore
+        sessionTrigger = plan.trigger
+        pendingMicSwitch = plan.switchMic
+        pendingTrigger = plan.trigger
+        triggered = false
+        if plan.forwardAudio {
+            decoder.reset(predictor: 0, stepIndex: 0)
+            post.reset()
+            sink.streamStarted(sampleRate: 16000)
+        }
+    }
+
+    /// 长按门控到期后正式激活语音会话：切麦（带 HAL 稳定窗）→ 触发语音工具 → 启动音频桥并回放预卷帧。
+    private func completeHoldGateIfStillPending(token: UInt64) {
+        guard pendingHoldGate, pendingHoldToken == token else { return }
+        pendingHoldGate = false
+        holdGateWork = nil
+        let inheritedRestore = pendingGateInheritedRestore
+        pendingGateInheritedRestore = false
+        let buffered = preRollFrames
+        preRollFrames.removeAll(keepingCapacity: false)
+
+        let plan = Self.sessionPlan(forwardAudio: _forwardAudio,
+                                    triggerVoiceTool: _triggerVoiceTool,
+                                    suspended: _suspended)
+        guard plan.forwardAudio || plan.trigger else {
+            if inheritedRestore { micRestoreHandler() }
+            sessionIgnored = true
+            return
+        }
+        log("语音长按已确认，正式开启语音会话（回放预卷 \(buffered.count) 帧）")
+        beginImmediateSessionLocked(plan: plan, inheritedMicRestore: inheritedRestore)
+        engageMicAndTriggerIfPendingLocked()
+        if sessionForwardAudio {
+            for item in buffered {
+                if let sync = item.sync {
+                    decoder.reset(predictor: sync.predictor, stepIndex: sync.stepIndex)
+                }
+                sink.write(post.process(decoder.decode(item.frame)))
+            }
+        }
+        // 在当前回调外通知 UI，避免持有队列重入
+        let notify = onVoiceActive
+        DispatchQueue.global(qos: .userInitiated).async { notify?(true) }
+    }
+
+    private func engageMicAndTriggerIfPendingLocked() {
+        let doMic = pendingMicSwitch
+        let doTrig = pendingTrigger
+        pendingMicSwitch = false
+        pendingTrigger = false
+        if doTrig { triggered = true }
+
+        var switchedFromOther = false
+        if doMic {
+            let result = micEngageHandler()
+            switch result {
+            case .alreadyTarget:
+                sessionSwitchedMic = true
+                log("默认麦克风已在目标 \(micDeviceName ?? CoreAudioDevices.blackHole2chUID)")
+            case .switched:
+                sessionSwitchedMic = true
+                switchedFromOther = true
+                log("默认麦克风 → \(micDeviceName ?? CoreAudioDevices.blackHole2chUID)")
+            case .failed:
+                log("切换默认麦克风失败（未找到 \(micDeviceName ?? CoreAudioDevices.blackHole2chUID)，未装虚拟声卡？语音出字不可用，按键功能不受影响）")
+            }
+        }
+        // 外接蓝牙耳机（如 AirPods）切向 BlackHole 后给 CoreAudio 通知留短暂稳定窗，再发送语音工具快捷键。
+        if switchedFromOther && doTrig && micSwitchSettleMs > 0 {
+            usleep(useconds_t(micSwitchSettleMs) * 1000)
+        }
+        if doTrig {
+            triggerBeginHandler(resolveTriggerConfig?())
         }
     }
 
@@ -668,9 +958,17 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
 
     func atvvVoiceStopped() {
         let notifyInactive: Bool = sessionQueue.sync {
+            if pendingHoldGate {
+                cancelHoldGateLocked()
+                log("语音在长按门控期内结束，已取消")
+                return false
+            }
             if sessionIgnored {
                 sessionIgnored = false
                 log("语音结束（已忽略）")
+                return false
+            }
+            guard sessionActive || sessionSwitchedMic || triggered else {
                 return false
             }
             log("语音结束")
@@ -718,6 +1016,7 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
     ///（松开触发键、还原默认麦克风），防止 stop 后修饰键粘住/麦克风停在 BlackHole。
     func forceEndSessionIfActive() {
         let (wasActive, needRestore): (Bool, Bool) = sessionQueue.sync {
+            cancelHoldGateLocked()
             sessionIgnored = false
             let hadPendingMicRestore = restoreWork.map { !$0.isCancelled } ?? false
             restoreWork?.cancel()
@@ -754,28 +1053,15 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
 
     func atvvAudioFrame(_ frame: Data, sync: (predictor: Int16, stepIndex: Int)?) {
         sessionQueue.sync {
-            if sessionIgnored { return }
-            let doMic = pendingMicSwitch
-            let doTrig = pendingTrigger
-            pendingMicSwitch = false
-            pendingTrigger = false
-            if doTrig { triggered = true }
-            let shouldForward = sessionForwardAudio
-
-            if doMic {
-                let engaged = micEngageHandler()
-                if engaged {
-                    sessionSwitchedMic = true
+            if pendingHoldGate {
+                if preRollFrames.count < Self.maxPreRollFrames {
+                    preRollFrames.append((frame: frame, sync: sync))
                 }
-                let targetDesc = micDeviceName ?? CoreAudioDevices.blackHole2chUID
-                log(engaged
-                    ? "默认麦克风 → \(targetDesc)"
-                    : "切换默认麦克风失败（未找到 \(targetDesc)，未装虚拟声卡？语音出字不可用，按键功能不受影响）")
+                return
             }
-            if doTrig {
-                triggerBeginHandler(resolveTriggerConfig?())
-            }
-            guard shouldForward else { return }
+            if sessionIgnored { return }
+            engageMicAndTriggerIfPendingLocked()
+            guard sessionForwardAudio else { return }
             if let sync {
                 decoder.reset(predictor: sync.predictor, stepIndex: sync.stepIndex)
             }
@@ -950,6 +1236,100 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         ctx.expect(macAfterSwitchOK && cutAllImmediately && noDoubleEnd && gainClampedOK && emptyOutputSafeOK,
                    "回归：还原窗切 macMic、切 off 释放热键、NaN/超界增益钳位与空声卡名不外放",
                    detail: "macAfter=\(macAfterSwitchOK)(r=\(rwRestores)) cutOff=\(cutAllImmediately)/\(noDoubleEnd) gain=\(gainClampedOK)(c=\(peakClamped),p18=\(peak18)) out=\(emptyOutputSafeOK)")
+
+        // 6) 语音键短按门控、预卷重放、松开停麦与外接输入切换稳定等待（#1 / #2 / #8）
+        let defCfg = defaultConfig()
+        let defPolicy = resolveVoiceKeyPolicy(config: defCfg, profile: "global")
+        var tapCfg = defCfg
+        tapCfg.profiles["global"]?["voice"] = KeyBinding(tap: .voice)
+        let tapPolicy = resolveVoiceKeyPolicy(config: tapCfg, profile: "global")
+        var unboundCfg = defCfg
+        unboundCfg.profiles["global"]?["voice"] = KeyBinding()
+        let unboundPolicy = resolveVoiceKeyPolicy(config: unboundCfg, profile: "global")
+        let policyOK = defPolicy == .hold(thresholdMs: 450)
+            && tapPolicy == .immediate
+            && unboundPolicy == .disabled
+
+        // 6a) 长按策略下短按（120ms < 450ms）：零切麦、零触发语音工具、零推音频，主动发 MIC_CLOSE 并补发短按动作
+        let shortSink = RecordingSink()
+        var shortMicEngages = 0
+        var shortTrigBegins = 0
+        var shortStopReasons: [String] = []
+        var shortFallbackActions: [Action] = []
+        let shortApp = VoiceBridgeApp(
+            outputName: nil, wavPath: nil, gainDB: 0, verbose: false,
+            forwardAudio: true, triggerVoiceTool: true,
+            primarySink: shortSink,
+            micEngageDetailed: { shortMicEngages += 1; return .switched(previous: 42) },
+            micSwitchSettleMs: 0,
+            micRestore: {},
+            onTriggerBegin: { _ in shortTrigBegins += 1 },
+            onTriggerEnd: {}
+        )
+        shortApp.setVoiceKeyBinding(policy: .hold(thresholdMs: 450), shortTapAction: .system("spotlight"))
+        shortApp.onRequestStopATVV = { shortStopReasons.append($0) }
+        shortApp.onVoiceShortTapAction = { shortFallbackActions.append($0) }
+        let t0Ns = DispatchTime.now().uptimeNanoseconds
+        shortApp.handlePhysicalVoiceKey(isDown: true, nowNs: t0Ns)
+        shortApp.atvvVoiceStarted()
+        shortApp.atvvAudioFrame(sampleFrame, sync: (predictor: 1000, stepIndex: 10))
+        shortApp.handlePhysicalVoiceKey(isDown: false, nowNs: t0Ns + 120_000_000)
+        shortApp.atvvVoiceStopped()
+        let shortCancelOK = shortMicEngages == 0
+            && shortTrigBegins == 0
+            && shortSink.starts == 0
+            && shortSink.writtenSamples.isEmpty
+            && shortStopReasons.count == 1
+            && shortFallbackActions == [.system("spotlight")]
+
+        // 6b) 长按超过阈值（测试阈值 50ms）：先缓冲预卷帧，达阈值后切麦并重放预卷帧、触发语音工具；松开后发出停麦尾音回调
+        let holdSink = RecordingSink()
+        let holdLock = NSLock()
+        var holdMicEngages = 0
+        var holdTrigBegins = 0
+        var holdTrigEnds = 0
+        var releaseTails: [Int] = []
+        let trigSem = DispatchSemaphore(value: 0)
+        let holdApp = VoiceBridgeApp(
+            outputName: nil, wavPath: nil, gainDB: 0, verbose: false,
+            forwardAudio: true, triggerVoiceTool: true,
+            primarySink: holdSink,
+            micEngageDetailed: {
+                holdLock.lock(); holdMicEngages += 1; holdLock.unlock()
+                return .switched(previous: 77)
+            },
+            micSwitchSettleMs: 10,
+            micRestore: {},
+            onTriggerBegin: { _ in
+                holdLock.lock(); holdTrigBegins += 1; holdLock.unlock()
+                trigSem.signal()
+            },
+            onTriggerEnd: {
+                holdLock.lock(); holdTrigEnds += 1; holdLock.unlock()
+            }
+        )
+        holdApp.setVoiceKeyBinding(policy: .hold(thresholdMs: 50), shortTapAction: nil)
+        holdApp.onPhysicalVoiceRelease = { tail in
+            holdLock.lock(); releaseTails.append(tail); holdLock.unlock()
+        }
+        let h0Ns = DispatchTime.now().uptimeNanoseconds
+        holdApp.handlePhysicalVoiceKey(isDown: true, nowNs: h0Ns)
+        holdApp.atvvVoiceStarted()
+        holdApp.atvvAudioFrame(sampleFrame, sync: (predictor: 1200, stepIndex: 10))
+        let gatedBeforeThreshold = holdSink.starts == 0
+        let openedInTime = trigSem.wait(timeout: .now() + .milliseconds(400)) == .success
+        holdApp.handlePhysicalVoiceKey(isDown: false, nowNs: DispatchTime.now().uptimeNanoseconds)
+        holdApp.atvvVoiceStopped()
+        holdLock.lock()
+        let holdPassOK = gatedBeforeThreshold && openedInTime
+            && holdMicEngages == 1 && holdTrigBegins == 1 && holdTrigEnds == 1
+            && holdSink.starts == 1 && holdSink.writtenSamples.count == 1
+            && releaseTails == [180]
+        holdLock.unlock()
+
+        ctx.expect(policyOK && shortCancelOK && holdPassOK,
+                   "语音键长按门控取消短按、达阈值切麦重放预卷帧并在松手时主动停麦",
+                   detail: "policy=\(policyOK) short=\(shortCancelOK) hold=\(holdPassOK)")
     }
 }
 
@@ -1326,6 +1706,8 @@ final class IOHIDOnlyFilter: HIDEngineDelegate, @unchecked Sendable {
     private var allowed: Set<RemoteKey> = RemoteRegistry.iohidDirectKeys(for: RemoteIdentity.activeModel)
     /// 所有原始按键事件（含被过滤不进引擎的），GUI「识别按键」学习模式用。
     var onRawButton: ((ButtonEvent) -> Void)?
+    /// 实体语音键按下/松开独立回调（不被 GUI onRawButton 覆写），用于长按门控与松手收尾停麦。
+    var onVoiceKeyEvent: ((ButtonEvent) -> Void)?
     init(_ target: HIDEngineDelegate) { self.target = target }
 
     static func allowedKeys(mode: KeyRemapper.MappingMode,
@@ -1358,6 +1740,9 @@ final class IOHIDOnlyFilter: HIDEngineDelegate, @unchecked Sendable {
     func hidLog(_ message: String) { target.hidLog(message) }
     func hidButton(_ event: ButtonEvent) {
         target.hidLog("IOHID读到 \(event.key.rawValue) \(event.isDown ? "↓" : "↑")")
+        if event.key == .voice {
+            onVoiceKeyEvent?(event)
+        }
         onRawButton?(event)
         let shouldForward: Bool = {
             allowedLock.lock(); defer { allowedLock.unlock() }
@@ -1408,9 +1793,14 @@ final class AppServices {
     private(set) var hidEngine: HIDEngine?
     private(set) var started = false
     private let voiceRuleStore = VoiceRuleStore()
+    /// 当前运行时 MappingConfig 缓存（用于在场景切换时重算语音键短按/长按策略）。
+    private let activeConfigLock = NSLock()
+    private var activeConfigSnapshot: MappingConfig?
+    private var activeSceneProfileSnapshot: String = "global"
     /// 睡眠/唤醒/设备事件的 observer tokens：stop 时逐个移除（否则旧服务无法释放、
     /// 重新 start 会叠加回调；闭包内一律弱捕获 tap/km 作为第二道防线）。
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
     /// HID 与 BLE DIS 融合身份状态锁（跨 runloop / ATVV 队列安全访问）。
     private let remoteFusionLock = NSLock()
     private var cachedDISModel: String?
@@ -1490,6 +1880,15 @@ final class AppServices {
                                   extraSink: options.levelSink)
         bridge = ATVVBridge(delegate: voiceApp)
         bridge.micExtendEnabled = settings.micExtendKeepAlive ?? true
+        bridge.shouldAcceptMicRequest = { [weak voiceApp] in
+            voiceApp?.shouldAcceptATVVSession ?? false
+        }
+        voiceApp.onRequestStopATVV = { [weak bridge] reason in
+            bridge?.requestStopStream(reason: reason)
+        }
+        voiceApp.onPhysicalVoiceRelease = { [weak bridge] tailMs in
+            bridge?.notifyPhysicalVoiceRelease(tailMs: tailMs)
+        }
         agentHooksEnabledFlag = settings.agentHooksEnabled ?? true
         bridge.onModelNumber = { [weak self] modelNumber in
             self?.handleDISModelNumber(modelNumber)
@@ -1524,10 +1923,15 @@ final class AppServices {
             let km = KeyMapperApp(config: config, verbose: options.verbose, observeWorkspace: false)
             km.onActiveSceneChanged = { [weak self, weak voiceRuleStore] scene in
                 voiceRuleStore?.update(scene: scene)
+                self?.syncVoiceKeyPolicy(config: nil, sceneProfileID: scene.profileID)
                 self?.onActiveSceneChanged?(scene)
             }
             km.startWorkspaceObservation()
             voiceRuleStore.update(scene: km.activeScene)
+            syncVoiceKeyPolicy(config: config, sceneProfileID: km.activeScene.profileID)
+            voiceApp.onVoiceShortTapAction = { [weak km] action in
+                DispatchQueue.main.async { km?.runner.run(action) }
+            }
             if options.perAppVoiceRouting {
                 voiceApp.resolveTriggerConfig = { [weak voiceRuleStore] in
                     voiceRuleStore?.resolve() ?? VoiceTriggerConfig()
@@ -1541,6 +1945,9 @@ final class AppServices {
             tap.router = km.engine  // 方向键三态分流的快照来源
             tap.setSecureInputTakeoverEnabled(config.settings.secureInputTakeoverEnabled ?? true)
             let filter = IOHIDOnlyFilter(km)
+            filter.onVoiceKeyEvent = { [weak voiceApp] ev in
+                voiceApp?.handlePhysicalVoiceKey(isDown: ev.isDown, nowNs: ev.timeNs)
+            }
             let hid = HIDEngine(delegate: filter)
             hid.setActiveModel(RemoteIdentity.activeModel)
             hid.setUsageOverrides(config.settings.remoteUsageOverrides)
@@ -1595,11 +2002,26 @@ final class AppServices {
             workspaceObservers.append(wsnc.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak tap] _ in
                 tap?.reinstallMapping(reason: "系统唤醒")
+                tap?.refreshSecureInputNow()
+            })
+            workspaceObservers.append(wsnc.addObserver(
+                forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: nil) { [weak tap] _ in
+                tap?.refreshSecureInputNow()
+            })
+            workspaceObservers.append(wsnc.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { [weak tap] _ in
+                // 切换前台 App 或焦点时即时复核 Secure Input，避免后台进程残留锁导致一直卡在安全输入态。
+                tap?.refreshSecureInputNow()
             })
             workspaceObservers.append(wsnc.addObserver(
                 forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak km, weak tap] _ in
                 km?.engine.resetInputState(reason: "系统睡眠")
                 tap?.resetPressState()
+            })
+            let dnc = DistributedNotificationCenter.default()
+            distributedObservers.append(dnc.addObserver(
+                forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: nil) { [weak tap] _ in
+                tap?.refreshSecureInputNow()
             })
             tap.start()
             hid.start()
@@ -1653,6 +2075,9 @@ final class AppServices {
         let wsnc = NSWorkspace.shared.notificationCenter
         workspaceObservers.forEach { wsnc.removeObserver($0) }
         workspaceObservers.removeAll()
+        let dnc = DistributedNotificationCenter.default()
+        distributedObservers.forEach { dnc.removeObserver($0) }
+        distributedObservers.removeAll()
         keyMapper?.invalidate()
         ActionRunner.onAppMRUBack = nil
         MouseMode.shared.deactivate()
@@ -1739,7 +2164,21 @@ final class AppServices {
         isAgentHooksEnabled = config.settings.agentHooksEnabled ?? true
         tapEngine?.setSecureInputTakeoverEnabled(config.settings.secureInputTakeoverEnabled ?? true)
         voiceRuleStore.update(config: config)
+        syncVoiceKeyPolicy(config: config, sceneProfileID: nil)
         keyMapper?.updateConfig(config)
+    }
+
+    private func syncVoiceKeyPolicy(config: MappingConfig?, sceneProfileID: String?) {
+        let pair: (MappingConfig, String)? = activeConfigLock.withLock {
+            if let config { activeConfigSnapshot = config }
+            if let sceneProfileID { activeSceneProfileSnapshot = sceneProfileID }
+            guard let cfg = activeConfigSnapshot else { return nil }
+            return (cfg, activeSceneProfileSnapshot)
+        }
+        guard let (cfg, profile) = pair else { return }
+        let policy = VoiceBridgeApp.resolveVoiceKeyPolicy(config: cfg, profile: profile)
+        let shortTap = VoiceBridgeApp.resolveVoiceShortTapAction(config: cfg, profile: profile)
+        voiceApp.setVoiceKeyBinding(policy: policy, shortTapAction: shortTap)
     }
 
     /// 权威生效场景变化通知（终端/浏览器/前台 App 切换后回调，接线方自行切主线程）。

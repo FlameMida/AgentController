@@ -63,7 +63,7 @@ struct KeyInspectorView: View {
         }
     }
 
-    // MARK: - 固定 4 槽卡片（日常直按 / 长按动作 / TV 专属模式 / 按住 OK+方向）
+    // MARK: - 固定 4 槽卡片（日常直按 / 长按动作 / TV 专属模式 / 按住 OK 组合）
 
     private var primarySlotsCard: some View {
         VStack(spacing: 0) {
@@ -98,16 +98,20 @@ struct KeyInspectorView: View {
                 }
             }
             RowDivider()
-            inspectorSlotRow(
-                slot: .layer(1),
-                title: "按住 OK+方向",
-                subtitle: "按住确认键组合触发的瞬时快捷动作",
-                isProtectedTap: false
-            ) { new in
-                model.updateBinding(for: selectedKey, in: profile) { b in
-                    var l = b.layers ?? [:]
-                    if let new { l["1"] = new } else { l.removeValue(forKey: "1") }
-                    b.layers = l.isEmpty ? nil : l
+            if selectedKey == .ok {
+                okComboTriggerRoleRow
+            } else {
+                inspectorSlotRow(
+                    slot: .layer(1),
+                    title: "按住 OK 组合",
+                    subtitle: "按住 OK 键同时按下此键触发",
+                    isProtectedTap: false
+                ) { new in
+                    model.updateBinding(for: selectedKey, in: profile) { b in
+                        var l = b.layers ?? [:]
+                        if let new { l["1"] = new } else { l.removeValue(forKey: "1") }
+                        b.layers = l.isEmpty ? nil : l
+                    }
                 }
             }
         }
@@ -117,6 +121,35 @@ struct KeyInspectorView: View {
             RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
         )
+    }
+
+    /// 选中 OK 键时的第 4 槽占位行（保持相同行高零跳动）：说明 OK 本身是组合触发键，组合动作配在其他键上。
+    private var okComboTriggerRoleRow: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("按住 OK 组合")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.onSurface(colorScheme))
+                    .noWrap()
+                Text("OK 为组合触发键，请选择其他键配置组合动作")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(minWidth: 118, maxWidth: .infinity, alignment: .leading)
+
+            Text("组合触发键")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.unsetInk(colorScheme))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.secondary.opacity(0.10), in: Capsule())
+                .noWrap()
+        }
+        .padding(.horizontal, Spacing.rowH)
+        .padding(.vertical, 8)
+        .frame(minHeight: KeyInspectorLayout.slotRowMinHeight)
     }
 
     private func inspectorSlotRow(slot: MappingSlot,
@@ -290,7 +323,8 @@ struct KeyInspectorView: View {
                     set: { value in
                         if value == "follow_global" {
                             model.resetVoiceRuleToGlobal(for: profile)
-                        } else if let toolID = VoiceToolID(rawValue: value) {
+                        } else if let toolID = VoiceToolID(rawValue: value),
+                                  model.isVoiceToolInstalled(toolID) {
                             model.selectVoiceTool(toolID, for: profile)
                         }
                     }
@@ -299,7 +333,9 @@ struct KeyInspectorView: View {
                     Text("跟随全局（\(model.activeVoiceToolDescriptor.name)）").tag("follow_global")
                     Divider()
                     ForEach(VoiceToolID.allCases) { tool in
-                        Text(VoiceToolRegistry.descriptor(for: tool).name).tag(tool.rawValue)
+                        let desc = VoiceToolRegistry.descriptor(for: tool)
+                        let installed = model.isVoiceToolInstalled(tool)
+                        Text(installed ? desc.name : "\(desc.name)（未安装）").tag(tool.rawValue)
                     }
                 }
                 .labelsHidden()
@@ -345,27 +381,10 @@ struct KeyInspectorView: View {
                         b.layers = l.isEmpty ? nil : l
                     }
                 }
-                if selectedKey == .ok {
-                    ForEach([("up", "OK + 上"), ("down", "OK + 下"), ("left", "OK + 左"), ("right", "OK + 右")], id: \.0) { dir, label in
-                        RowDivider()
-                        inspectorSlotRow(
-                            slot: .gesture(dir),
-                            title: label,
-                            subtitle: "按住 OK 同时推方向键（同按手势）",
-                            isProtectedTap: false
-                        ) { new in
-                            model.updateBinding(for: .ok, in: profile) { b in
-                                var g = b.gesture ?? [:]
-                                if let new { g[dir] = new } else { g.removeValue(forKey: dir) }
-                                b.gesture = g.isEmpty ? nil : g
-                            }
-                        }
-                    }
-                }
             }
             .padding(.top, 2)
         } label: {
-            Text("更多触发（双击 / 导航层 / OK 手势）")
+            Text("更多触发（双击 / 导航层）")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.secondary)
         }

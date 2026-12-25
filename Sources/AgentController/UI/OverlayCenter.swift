@@ -214,6 +214,17 @@ final class HintBarUIState: ObservableObject {
     @Published var maxWidth: CGFloat = 1024
 }
 
+/// 按住 OK 组合提示浮层持久数据源（非捕获、可点穿，按住 OK 达阈值时弹出，松开即收起）。
+@MainActor
+final class OKComboHintHUDState: ObservableObject {
+    @Published var isVisible = false
+    @Published var profileID: String = "global"
+    @Published var sceneName: String = "全局默认"
+    @Published var okHoldLabel: String? = nil
+    @Published var rows: [(key: RemoteKey, label: String)] = []
+    @Published var triggeredKey: RemoteKey? = nil
+}
+
 /// 窗口选择器的菜单键三段流程：全局跨桌面 → 当前 App → 关闭。
 enum WindowPickerFlow {
     /// true=当前 App，false=全局，nil=关闭。
@@ -281,11 +292,18 @@ final class OverlayCenter {
     private var hudPanel: NSPanel?
     private var hudHost: NSHostingView<ControlModeIslandHost>?
     private let hudState = ControlModeHUDState()
+    private var hudGeneration: UInt64 = 0
     private var lastHUDSceneID: String?
     // 按键提示条（gamepad-ux B1：持久宿主 + .move(edge: .bottom)）
     private var hintPanel: NSPanel?
     private var hintHost: NSHostingView<HintBarHostView>?
     private let hintState = HintBarUIState()
+    private var hintGeneration: UInt64 = 0
+    // 按住 OK 组合提示浮层（非捕获、松开即收起）
+    private var okComboPanel: NSPanel?
+    private var okComboHost: NSHostingView<OKComboHintIslandHost>?
+    private let okComboState = OKComboHintHUDState()
+    private var okComboGeneration: UInt64 = 0
     // 列表导航按住加速（gamepad-ux D3）：400ms 起连发，1.5s 后提速
     private var repeatKey: RemoteKey?
     nonisolated(unsafe) private var repeatTimer: Timer?
@@ -434,6 +452,7 @@ final class OverlayCenter {
     func escapeHatch() {
         close()
         noteLayer(0)
+        noteOKComboHint(visible: false, triggeredKey: nil)
     }
 
     /// 真键盘 Esc 关闭（浮层不抢焦点，收不到 keyDown，用全局监听兜底；需输入监控权限，已具备）。
@@ -469,9 +488,22 @@ final class OverlayCenter {
         case .systemMenu:   handleMenuKey(event.key)
         case .appWheel:     handleWheelKey(event.key)
         case .tutorial:
-            // 再按 Home / 返回 / OK / 菜单 / YouTube 关闭；其余键吞掉（教程页不该有副作用）。
-            if event.key == .home || event.key == .back || event.key == .ok
-                || event.key == .menu || event.key == .youtube { close() }
+            switch event.key {
+            case .up:
+                quickLook.stepSelection(-1)
+                startRepeat(.up) { [weak self] in self?.quickLook.stepSelection(-1) }
+            case .down:
+                quickLook.stepSelection(1)
+                startRepeat(.down) { [weak self] in self?.quickLook.stepSelection(1) }
+            case .left:
+                quickLook.handleHorizontal(-1)
+            case .right:
+                quickLook.handleHorizontal(1)
+            case .home, .back, .ok, .menu, .youtube:
+                close()
+            default:
+                break
+            }
         }
     }
 
@@ -511,7 +543,24 @@ final class OverlayCenter {
     private func pickerStep(_ delta: Int) {
         guard !pickerEntries.isEmpty else { return }
         pickerIndex = (pickerIndex + delta + pickerEntries.count) % pickerEntries.count
+        previewCapturer.updatePrioritizedIDs(prioritizedPickerWindowIDs())
         sync()
+    }
+
+    /// 优先刷新当前选中窗口及其左右邻近卡片，保持实时画面高响应。
+    private func prioritizedPickerWindowIDs() -> [CGWindowID] {
+        guard !pickerEntries.isEmpty else { return [] }
+        let count = pickerEntries.count
+        var ids: [CGWindowID] = []
+        var seen = Set<CGWindowID>()
+        for offset in [0, 1, -1, 2, -2, 3, -3] {
+            let idx = (pickerIndex + offset + count * 4) % count
+            let wid = pickerEntries[idx].window.windowID
+            if seen.insert(wid).inserted {
+                ids.append(wid)
+            }
+        }
+        return ids
     }
 
     private func handlePickerKey(_ key: RemoteKey) {
@@ -721,7 +770,10 @@ final class OverlayCenter {
                 dismissed: dismissed
             )
             if granted {
-                previewCapturer.capturePreviews(for: pickerEntries.map(\.window.windowID)) { [weak self] wid, img in
+                previewCapturer.capturePreviews(
+                    for: pickerEntries.map(\.window.windowID),
+                    prioritizedIDs: prioritizedPickerWindowIDs()
+                ) { [weak self] wid, img in
                     guard let self, self.active == .windowPicker else { return }
                     self.uiState.pickerThumbnails[wid] = img
                 }
@@ -812,6 +864,8 @@ final class OverlayCenter {
             onPickWheelApp: { [weak self] idx in self?.activateWheelApp(at: idx) }
         ))
         host.appearance = NSAppearance(named: .darkAqua)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
         p.contentView = host
         panel = p
         return p
@@ -867,6 +921,8 @@ final class OverlayCenter {
         if let hudPanel, let hudHost { return (hudPanel, hudHost) }
         let host = NSHostingView(rootView: ControlModeIslandHost(state: hudState))
         host.appearance = NSAppearance(named: .darkAqua)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
         let p = NSPanel(contentRect: .zero,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -892,6 +948,7 @@ final class OverlayCenter {
             return
         }
         guard let model else { return }
+        hudGeneration &+= 1
         let sceneProfile = activeSceneProfileID
         let rows = Self.islandCheatStripRows(config: model.config,
                                              profile: sceneProfile,
@@ -925,9 +982,11 @@ final class OverlayCenter {
 
     private func hideControlModeIsland() {
         guard let panel = hudPanel, hudState.isVisible else { return }
+        hudGeneration &+= 1
+        let expectedGen = hudGeneration
         hudState.isVisible = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
-            guard let self, !self.hudState.isVisible else { return }
+            guard let self, self.hudGeneration == expectedGen, !self.hudState.isVisible else { return }
             panel.orderOut(nil)
         }
     }
@@ -949,6 +1008,107 @@ final class OverlayCenter {
         let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
         rows.append((KeyDisplay.badge(exitKey), "退出控制模式"))
         return rows
+    }
+
+    /// 当前场景下已绑定的「按住 OK 组合」键表（剔除 OK 自身，复用 SlotResolver 继承合并）。纯函数可测。
+    nonisolated static func okComboRows(config: MappingConfig,
+                                        profile: String,
+                                        model: RemoteModel = .rc003) -> [(RemoteKey, String)] {
+        let supported = Set(model.supportedKeys)
+        let order: [RemoteKey] = [
+            .up, .down, .left, .right,
+            .back, .home, .menu, .tv,
+            .volUp, .volDown, .power, .voice,
+            .mute, .playPause, .inputSource, .youtube, .netflix, .star,
+        ].filter { $0 != .ok && supported.contains($0) }
+        var out: [(RemoteKey, String)] = []
+        for key in order {
+            guard let action = MappingDetailResolver.binding(in: config, profile: profile, key: key)?.layers?["1"],
+                  action != .none else { continue }
+            out.append((key, ActionSummary.describe(action)))
+        }
+        return out
+    }
+
+    private func ensureOKComboPanel() -> (NSPanel, NSHostingView<OKComboHintIslandHost>) {
+        if let okComboPanel, let okComboHost { return (okComboPanel, okComboHost) }
+        let host = NSHostingView(rootView: OKComboHintIslandHost(state: okComboState))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        let p = NSPanel(contentRect: .zero,
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.level = .statusBar
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.isReleasedWhenClosed = false
+        p.ignoresMouseEvents = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView = host
+        okComboPanel = p
+        okComboHost = host
+        return (p, host)
+    }
+
+    /// 按住 OK 组合提示浮层钩子（MappingEngine.onOKComboHintChanged 接线）：
+    /// 按住 OK 满阈值弹出展示所有已绑定组合键及操作，按下对应组合键时即时高亮，松开 OK 平滑收起。
+    func noteOKComboHint(visible: Bool, triggeredKey: RemoteKey?) {
+        guard visible else {
+            hideOKComboHint()
+            return
+        }
+        guard let model else { return }
+        let sceneProfile = activeSceneProfileID
+        let rows = Self.okComboRows(config: model.config,
+                                    profile: sceneProfile,
+                                    model: model.displayRemoteModel)
+        guard !rows.isEmpty else {
+            hideOKComboHint()
+            return
+        }
+        okComboGeneration &+= 1
+        let (panel, host) = ensureOKComboPanel()
+        okComboState.profileID = sceneProfile
+        okComboState.sceneName = activeSceneDisplayName
+        let okHold = MappingDetailResolver.binding(in: model.config, profile: sceneProfile, key: .ok)?.hold
+        if let okHold, okHold != .none {
+            if case .layerMomentary = okHold {
+                okComboState.okHoldLabel = nil
+            } else {
+                okComboState.okHoldLabel = ActionSummary.describe(okHold)
+            }
+        } else {
+            okComboState.okHoldLabel = nil
+        }
+        okComboState.rows = rows.map { (key: $0.0, label: $0.1) }
+        okComboState.triggeredKey = triggeredKey
+        okComboState.isVisible = true
+
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize
+        if let screen = currentDisplayScreen() {
+            let f = screen.visibleFrame
+            let bottomOffset: CGFloat = (model.activeLayer != 0 && model.showHintBar) ? 74 : 20
+            let y = (f.minY + bottomOffset - OKComboHintIslandHost.bottomPadding).rounded()
+            panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
+                                  y: y,
+                                  width: size.width, height: size.height), display: true)
+        }
+        panel.orderFrontRegardless()
+    }
+
+    private func hideOKComboHint() {
+        guard let panel = okComboPanel, okComboState.isVisible else { return }
+        okComboGeneration &+= 1
+        let expectedGen = okComboGeneration
+        okComboState.isVisible = false
+        okComboState.triggeredKey = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
+            guard let self, self.okComboGeneration == expectedGen, !self.okComboState.isVisible else { return }
+            panel.orderOut(nil)
+        }
     }
 
     /// Secure Input 状态变化钩子（GUIAppDelegate 接线）：进入安全输入且无浮层时展示非抢焦屏底提示条，
@@ -1007,6 +1167,8 @@ final class OverlayCenter {
         if let hintPanel, let hintHost { return (hintPanel, hintHost) }
         let host = NSHostingView(rootView: HintBarHostView(state: hintState))
         host.appearance = NSAppearance(named: .darkAqua)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
         let p = NSPanel(contentRect: .zero,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -1028,6 +1190,7 @@ final class OverlayCenter {
             hideHintBar()
             return
         }
+        hintGeneration &+= 1
         let activeScreen = currentDisplayScreen()
         let maxWidth = max(320, (activeScreen?.visibleFrame.width ?? 1024) - 48)
         let (panel, host) = ensureHintPanel()
@@ -1038,8 +1201,10 @@ final class OverlayCenter {
         let size = host.fittingSize
         if let screen = activeScreen {
             let f = screen.visibleFrame
+            // 补偿底部透明阴影留白，避免投影被 NSPanel 裁成灰/黑矩形框，同时保持提示条贴合屏底视觉边距。
+            let y = (f.minY + 14 - HintBarHostView.bottomPadding).rounded()
             panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
-                                  y: (f.minY - 6).rounded(),
+                                  y: y,
                                   width: size.width, height: size.height), display: true)
         }
         panel.orderFrontRegardless()
@@ -1047,9 +1212,11 @@ final class OverlayCenter {
 
     private func hideHintBar() {
         guard let panel = hintPanel, hintState.isVisible else { return }
+        hintGeneration &+= 1
+        let expectedGen = hintGeneration
         hintState.isVisible = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
-            guard let self, !self.hintState.isVisible else { return }
+            guard let self, self.hintGeneration == expectedGen, !self.hintState.isVisible else { return }
             panel.orderOut(nil)
         }
     }
@@ -1152,13 +1319,16 @@ enum HintBarCatalog {
                     Hint(keys: [.ok, modeKey], text: "切换"),
                     Hint(keys: [.back], text: "取消")]
         case .tutorial:
-            return [Hint(keys: [.home, .back, .ok], text: "关闭教程")]
+            return [Hint(keys: [.up, .down], text: "上下浏览"),
+                    Hint(keys: [.left, .right], text: "翻页 / 切全局"),
+                    Hint(keys: [.home, .back, .ok], text: "关闭教程")]
         }
     }
 
-    /// 提示条出现时机（规格：模式、浮层或 Secure Input 安全输入保护态激活时）。
+    /// 提示条出现时机：仅在浮层或功能层激活时展示；空闲安全输入状态仅由右下角精简胶囊提示，避免冗余遮挡。
     static func visible(overlayActive: Bool, layer: Int, secureInput: Bool = false) -> Bool {
-        overlayActive || layer != 0 || secureInput
+        _ = secureInput
+        return overlayActive || layer != 0
     }
 
     /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示），数据与 HUD 同源。
@@ -1265,7 +1435,7 @@ struct HintBarView: View {
         .padding(.vertical, Self.vPadding)
         .fixedSize()
         .glassSurface(.darkOverlay, in: shape)
-        .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+        .glassOverlayShadow(color: .black.opacity(0.28), radius: 14, y: 5)
         .preferredColorScheme(.dark)
     }
 }
@@ -1274,6 +1444,10 @@ struct HintBarView: View {
 private struct HintBarHostView: View {
     @ObservedObject var state: HintBarUIState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let horizontalPadding: CGFloat = 38
+    static let topPadding: CGFloat = 26
+    static let bottomPadding: CGFloat = 40
 
     var body: some View {
         ZStack {
@@ -1284,8 +1458,10 @@ private struct HintBarHostView: View {
                                 : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 22)
+        // 阴影外扩约 2*radius+y=33pt，四周留足透明缓冲杜绝 NSPanel 边线裁出灰色矩形底框。
+        .padding(.horizontal, Self.horizontalPadding)
+        .padding(.top, Self.topPadding)
+        .padding(.bottom, Self.bottomPadding)
         .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: state.isVisible)
     }
@@ -1535,7 +1711,7 @@ private struct WindowPickerView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 18)
         .glassSurface(.darkOverlay, in: panelShape)
-        .shadow(color: .black.opacity(0.58), radius: 34, y: 14)
+        .glassOverlayShadow(color: .black.opacity(0.58), radius: 34, y: 14)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0.04), value: selected)
         .preferredColorScheme(.dark)
     }
@@ -1756,7 +1932,7 @@ struct SystemMenuView: View {
         .padding(.vertical, 18)
         .padding(.horizontal, 20)
         .glassSurface(.darkOverlay, in: panelShape)
-        .shadow(color: .black.opacity(0.58), radius: 34, y: 14)
+        .glassOverlayShadow(color: .black.opacity(0.58), radius: 34, y: 14)
         .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: selected)
     }
 
@@ -1977,7 +2153,7 @@ struct AppWheelView: View {
         .padding(20)
         .frame(width: 220, height: 220)
         .glassSurface(.darkOverlay, in: Circle())
-        .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
+        .glassOverlayShadow(color: .black.opacity(0.55), radius: 28, y: 12)
     }
 
     private func singleAppLens(entry: Entry, bezelFraction: CGFloat) -> some View {
@@ -2012,7 +2188,7 @@ struct AppWheelView: View {
         }
         .frame(width: 216, height: 216)
         .glassSurface(.darkOverlay, in: Circle())
-        .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
+        .glassOverlayShadow(color: .black.opacity(0.55), radius: 28, y: 12)
         .onTapGesture { onSelectIndex?(0) }
     }
 
@@ -2043,7 +2219,7 @@ struct AppWheelView: View {
                         .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
                         .frame(width: ringOuter - ringStroke * 2, height: ringOuter - ringStroke * 2)
                 )
-                .shadow(color: .black.opacity(0.54), radius: 30, y: 14)
+                .glassOverlayShadow(color: .black.opacity(0.54), radius: 30, y: 14)
 
             // 2. 沿 cumulativeAngle 最短弧连续旋转的蓝光指示轨道点
             ZStack {
@@ -2066,15 +2242,15 @@ struct AppWheelView: View {
             ZStack {
                 Circle()
                     .fill(RadialGradient(
-                        colors: [Color.white.opacity(0.14), Palette.surfaceGlassDark.opacity(0.86)],
+                        colors: [Color.white.opacity(0.10), Color.clear],
                         center: .topLeading,
                         startRadius: 10,
                         endRadius: 130
                     ))
                     .frame(width: lensSize, height: lensSize)
                     .glassSurface(.darkOverlay, in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.26), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.48), radius: 24, y: 10)
+                    .overlay(Circle().stroke(Color.white.opacity(0.20), lineWidth: 0.75))
+                    .glassOverlayShadow(color: .black.opacity(0.48), radius: 24, y: 10)
 
                 Circle()
                     .stroke(Color.white.opacity(0.12), lineWidth: 1.5)
@@ -2271,7 +2447,127 @@ struct ControlModeIslandView: View {
         .padding(.vertical, 13)
         .fixedSize()
         .glassSurface(.darkOverlay, in: shape)
-        .shadow(color: .black.opacity(0.55), radius: 28, y: 12)
+        .glassOverlayShadow(color: .black.opacity(0.32), radius: 22, y: 10)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// 按住 OK 组合提示浮层宿主（非捕获、可点穿，充足透明阴影缓冲杜绝矩形裁切）。
+private struct OKComboHintIslandHost: View {
+    @ObservedObject var state: OKComboHintHUDState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let horizontalPadding: CGFloat = 40
+    static let topPadding: CGFloat = 28
+    static let bottomPadding: CGFloat = 44
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if state.isVisible && !state.rows.isEmpty {
+                OKComboHintView(
+                    profileID: state.profileID,
+                    sceneName: state.sceneName,
+                    okHoldLabel: state.okHoldLabel,
+                    rows: state.rows,
+                    triggeredKey: state.triggeredKey
+                )
+                .transition(reduceMotion
+                            ? .opacity
+                            : .move(edge: .bottom)
+                                .combined(with: .scale(scale: 0.95, anchor: .bottom))
+                                .combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, Self.horizontalPadding)
+        .padding(.top, Self.topPadding)
+        .padding(.bottom, Self.bottomPadding)
+        .preferredColorScheme(.dark)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: state.isVisible)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: state.triggeredKey)
+    }
+}
+
+/// 按住 OK 组合速查卡片：展示当前场景下所有「按住 OK + 某键」的绑定，按下对应键实时高亮。
+struct OKComboHintView: View {
+    let profileID: String
+    let sceneName: String
+    let okHoldLabel: String?
+    let rows: [(key: RemoteKey, label: String)]
+    var triggeredKey: RemoteKey? = nil
+
+    private var columnCount: Int {
+        min(max(rows.count, 1), 4)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let columns = Array(repeating: GridItem(.fixed(158), spacing: 8), count: columnCount)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                KeyCapView(key: .ok)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 7) {
+                        Text("按住 OK 组合")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .noWrap()
+                        Text(sceneName)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Palette.primary(.dark).opacity(0.20), in: Capsule())
+                            .noWrap()
+                    }
+                    Text(okHoldLabel.map { "按下方任意键触发组合 · 直接松开 OK 执行长按（\($0)）" }
+                         ?? "保持按住 OK，按下以下任意键即可触发对应操作")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+            }
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
+                    let active = triggeredKey == item.key
+                    HStack(spacing: 8) {
+                        KeyCapView(key: item.key)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(KeyDisplay.name(item.key))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(active ? .white : Color.white.opacity(0.62))
+                                .lineLimit(1)
+                            Text(item.label)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        (active ? Palette.primary(.dark).opacity(0.32) : Color.white.opacity(0.08)),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(active ? Palette.primary(.dark) : Color.white.opacity(0.12),
+                                    lineWidth: active ? 1.5 : 0.75)
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .fixedSize()
+        .glassSurface(.darkOverlay, in: shape)
+        .glassOverlayShadow(color: .black.opacity(0.32), radius: 22, y: 10)
         .preferredColorScheme(.dark)
     }
 }

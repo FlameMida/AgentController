@@ -369,17 +369,27 @@ enum WindowPickerPromptPolicy {
     }
 }
 
-/// 基于 macOS 14+ ScreenCaptureKit 的异步窗口缩略图捕获器：
+/// 基于 macOS 14+ ScreenCaptureKit 的实时窗口缩略图捕获器：
 /// 严格受 `CGPreflightScreenCaptureAccess()` 只读门控，绝不静默弹系统授权窗；
-/// 单会话内存缓存，任意窗口捕获失败安全返回 nil 并保留原生窗口结构卡。
+/// 打开窗口选择器后先短暂避开系统切换动画帧，再持续按 ~650ms 周期低开销刷新实时画面，
+/// 关闭浮层即取消后台任务（零空闲占用），任意窗口捕获失败安全保留既有帧或原生结构卡。
 @MainActor
 final class WindowPreviewCapturer {
+    /// 首轮捕获前的动画稳定延迟（ms），避开 Mission Control / 切桌面过渡期间的倾斜变形帧。
+    nonisolated static let initialSettleDelayMs: UInt64 = 140
+    /// 窗口选择器打开期间的实时画面刷新周期（ms）。
+    nonisolated static let liveRefreshIntervalMs: UInt64 = 650
+
     private var cache: [CGWindowID: NSImage] = [:]
     private var activeTask: Task<Void, Never>?
+    private var trackedIDs: [CGWindowID] = []
+    private var prioritizedIDs: [CGWindowID] = []
 
     func resetSession() {
         activeTask?.cancel()
         activeTask = nil
+        trackedIDs.removeAll()
+        prioritizedIDs.removeAll()
         cache.removeAll()
     }
 
@@ -387,49 +397,106 @@ final class WindowPreviewCapturer {
         cache[windowID]
     }
 
+    /// 方向键移动选中项时更新优先刷新窗口（当前选中 + 相邻可见卡片优先实时刷新）。
+    func updatePrioritizedIDs(_ ids: [CGWindowID]) {
+        prioritizedIDs = ids
+    }
+
+    /// 计算按窗口真实宽高比缩放的缩略图尺寸，避免拉伸变形或捕获退化小窗。
+    nonisolated static func capturePixelSize(for frame: CGRect,
+                                             maxWidth: Int = 360,
+                                             maxHeight: Int = 220) -> (width: Int, height: Int)? {
+        guard frame.width >= 24, frame.height >= 24 else { return nil }
+        let scale = min(Double(maxWidth) / Double(frame.width),
+                        Double(maxHeight) / Double(frame.height))
+        let w = max(64, Int((Double(frame.width) * scale).rounded()))
+        let h = max(48, Int((Double(frame.height) * scale).rounded()))
+        return (min(maxWidth, w), min(maxHeight, h))
+    }
+
+    /// 兼容旧调用入口，内部启动避开过渡帧的实时预览捕获循环。
     func capturePreviews(for windowIDs: [CGWindowID],
+                         prioritizedIDs: [CGWindowID] = [],
                          onUpdate: @escaping @MainActor (CGWindowID, NSImage) -> Void) {
         activeTask?.cancel()
         activeTask = nil
-        guard CGPreflightScreenCaptureAccess(), !windowIDs.isEmpty else { return }
+        trackedIDs = Array(windowIDs.prefix(16))
+        self.prioritizedIDs = prioritizedIDs
+        guard CGPreflightScreenCaptureAccess(), !trackedIDs.isEmpty else { return }
 
-        // 先立即回填本会话已有缓存
-        var missing: [CGWindowID] = []
-        for wid in windowIDs.prefix(12) {
+        // 先立即回填当前已有缓存，避免切范围时闪烁
+        for wid in trackedIDs {
             if let cached = cache[wid] {
                 onUpdate(wid, cached)
-            } else {
-                missing.append(wid)
             }
         }
-        guard !missing.isEmpty else { return }
 
-        let targetSet = Set(missing)
         activeTask = Task { [weak self] in
             defer { self?.activeTask = nil }
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
-                  !Task.isCancelled else { return }
-            // 系统在跨桌面或窗口过渡态可能返回重复 windowID，使用 uniquingKeysWith 防御崩溃。
-            let byID = Dictionary(content.windows.map { ($0.windowID, $0) },
-                                  uniquingKeysWith: { first, _ in first })
-            for wid in missing {
-                guard let self, !Task.isCancelled else { return }
-                guard targetSet.contains(wid), let scWindow = byID[wid] else { continue }
-                let filter = SCContentFilter(desktopIndependentWindow: scWindow)
-                let cfg = SCStreamConfiguration()
-                cfg.width = 320
-                cfg.height = 200
-                cfg.scalesToFit = true
-                cfg.showsCursor = false
-                guard let cgImg = try? await SCScreenshotManager.captureImage(
-                    contentFilter: filter,
-                    configuration: cfg
-                ) else { continue }
+            // 短暂等待窗口切换/桌面动画稳定，避免把切窗途中的倾斜动画帧截进预览图。
+            try? await Task.sleep(nanoseconds: Self.initialSettleDelayMs * 1_000_000)
+            var isFirstPass = true
+            while !Task.isCancelled {
+                guard let self else { return }
+                let ordered = self.orderedTargets(fullPass: isFirstPass)
+                isFirstPass = false
+                if !ordered.isEmpty {
+                    await self.captureBatch(ordered, onUpdate: onUpdate)
+                }
                 guard !Task.isCancelled else { return }
-                let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
-                self.cache[wid] = nsImg
-                onUpdate(wid, nsImg)
+                try? await Task.sleep(nanoseconds: Self.liveRefreshIntervalMs * 1_000_000)
             }
+        }
+    }
+
+    /// 首轮捕获全部可见候选窗（优先当前选中与相邻窗）；后续实时刷新优先更新焦点邻域及此前未成功的窗口。
+    private func orderedTargets(fullPass: Bool) -> [CGWindowID] {
+        var seen = Set<CGWindowID>()
+        var result: [CGWindowID] = []
+        for wid in prioritizedIDs where trackedIDs.contains(wid) && seen.insert(wid).inserted {
+            result.append(wid)
+        }
+        if fullPass {
+            for wid in trackedIDs where seen.insert(wid).inserted {
+                result.append(wid)
+            }
+        } else {
+            // 尚未捕获到实图的窗口（如刚稳定下来的系统设置）持续补采；已捕获的非焦点窗口轮询降频
+            for wid in trackedIDs where cache[wid] == nil && seen.insert(wid).inserted {
+                result.append(wid)
+            }
+            for wid in trackedIDs.prefix(6) where seen.insert(wid).inserted {
+                result.append(wid)
+            }
+        }
+        return result
+    }
+
+    private func captureBatch(_ targets: [CGWindowID],
+                              onUpdate: @escaping @MainActor (CGWindowID, NSImage) -> Void) async {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+              !Task.isCancelled else { return }
+        // 系统在跨桌面或窗口过渡态可能返回重复 windowID，使用 uniquingKeysWith 防御崩溃。
+        let byID = Dictionary(content.windows.map { ($0.windowID, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        for wid in targets {
+            guard !Task.isCancelled else { return }
+            guard let scWindow = byID[wid],
+                  let pixelSize = Self.capturePixelSize(for: scWindow.frame) else { continue }
+            let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+            let cfg = SCStreamConfiguration()
+            cfg.width = pixelSize.width
+            cfg.height = pixelSize.height
+            cfg.scalesToFit = true
+            cfg.showsCursor = false
+            guard let cgImg = try? await SCScreenshotManager.captureImage(
+                contentFilter: filter,
+                configuration: cfg
+            ) else { continue }
+            guard !Task.isCancelled else { return }
+            let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+            cache[wid] = nsImg
+            onUpdate(wid, nsImg)
         }
     }
 }

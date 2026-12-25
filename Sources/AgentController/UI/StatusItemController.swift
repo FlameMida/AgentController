@@ -340,6 +340,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let visible = screen?.visibleFrame ?? anchor
         let host = NSHostingView(rootView: makePanelView(glass: true).modifier(GlassPanelShadow()))
         host.appearance = NSAppearance(named: .darkAqua)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         let panel = StatusGlassPanel(contentRect: NSRect(origin: .zero, size: size),
@@ -827,20 +829,29 @@ struct PanelSegmented<Value: Hashable>: View {
 /// 只画在面板形状之外：阴影层用反向形状遮罩挖空，透过半透明玻璃看不到阴影本体。
 struct GlassPanelShadow: ViewModifier {
     nonisolated static let insets = EdgeInsets(top: 16, leading: 40, bottom: 56, trailing: 40)
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ObservedObject private var systemTransparency = SystemTransparencyObserver.shared
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: StatusPanelView.cornerRadius, style: .continuous)
+        let isLiquidGlass = GlassSurface.appearance(
+            kind: .darkOverlay,
+            glassAvailable: GlassSurface.glassAvailable,
+            reduceTransparency: reduceTransparency || systemTransparency.reduceTransparency
+        ) == .liquidGlass
         content
             .background {
-                shape.fill(Color.black)
-                    .shadow(color: .black.opacity(0.25), radius: 24, x: 0, y: 14)
-                    .mask {
-                        Rectangle()
-                            .padding(-80)
-                            .overlay(shape.fill(Color.black).blendMode(.destinationOut))
-                            .compositingGroup()
-                    }
-                    .allowsHitTesting(false)
+                if !isLiquidGlass {
+                    shape.fill(Color.black)
+                        .shadow(color: .black.opacity(0.25), radius: 24, x: 0, y: 14)
+                        .mask {
+                            Rectangle()
+                                .padding(-80)
+                                .overlay(shape.fill(Color.black).blendMode(.destinationOut))
+                                .compositingGroup()
+                        }
+                        .allowsHitTesting(false)
+                }
             }
             .padding(Self.insets)
     }
@@ -907,18 +918,24 @@ private struct FloatingBadgeHostView: View {
                 .padding(.horizontal, 13)
                 .padding(.vertical, 7)
                 .glassSurface(.darkOverlay, in: Capsule())
-                .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                .glassOverlayShadow(color: .black.opacity(0.26), radius: 12, y: 4)
                 .transition(reduceMotion
                             ? .opacity
                             : .move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 14)
+        // 阴影外扩约 2*radius+y=28pt，面板四周必须保留充足透明缓冲，彻底消除矩形裁切暗框。
+        .padding(.top, Self.topPadding)
+        .padding(.bottom, Self.bottomPadding)
+        .padding(.horizontal, Self.horizontalPadding)
         .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: state.isVisible)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.text)
     }
+
+    static let horizontalPadding: CGFloat = 32
+    static let topPadding: CGFloat = 24
+    static let bottomPadding: CGFloat = 34
 }
 
 @MainActor
@@ -1008,6 +1025,8 @@ final class FloatingBadgeController {
         if let panel, let host { return (panel, host) }
         let h = NSHostingView(rootView: FloatingBadgeHostView(state: state))
         h.appearance = NSAppearance(named: .darkAqua)
+        h.wantsLayer = true
+        h.layer?.backgroundColor = NSColor.clear.cgColor
         let p = NSPanel(contentRect: .zero,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -1026,8 +1045,7 @@ final class FloatingBadgeController {
 
     private func show(text: String, symbol: String? = nil, profileID: String? = nil) {
         let frontPid = model.services?.keyMapper?.lastExternalApplication?.processIdentifier
-        let hintBarVisible = model.showHintBar && (model.activeLayer != 0
-            || (model.secureInputActive && model.connected && !model.remoteSuspended))
+        let hintBarVisible = model.showHintBar && model.activeLayer != 0
         let snapshot = RenderSnapshot(
             text: text,
             symbol: symbol,
@@ -1049,9 +1067,11 @@ final class FloatingBadgeController {
         let size = host.fittingSize
         if let screen = ActiveScreen.current(frontAppPid: frontPid, mode: model.hudDisplayMode) {
             let f = screen.visibleFrame
-            let bottomOffset: CGFloat = hintBarVisible ? 66 : 16
-            panel.setFrame(NSRect(x: f.maxX - size.width - 10, y: f.minY + bottomOffset,
-                                  width: size.width, height: size.height), display: true)
+            let bottomOffset: CGFloat = hintBarVisible ? 70 : 18
+            // 补偿外层透明阴影缓冲，保证胶囊本体的视觉边距贴合屏幕右下角而不裁切阴影。
+            let x = (f.maxX - size.width + FloatingBadgeHostView.horizontalPadding - 20).rounded()
+            let y = (f.minY + bottomOffset - FloatingBadgeHostView.bottomPadding).rounded()
+            panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
         }
         panel.orderFrontRegardless()
     }

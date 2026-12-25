@@ -1,6 +1,8 @@
 import Foundation
+import AppKit
 import CoreGraphics
 import Carbon.HIToolbox
+import Darwin
 import os
 
 /// M2 按键接管的最终架构（实机验证 2026-07-19）：
@@ -72,9 +74,10 @@ enum KeyRemapper {
     static let inertUsage: UInt32 = 0x70
     static let inertUsage64: UInt64 = 0x700000070
 
-    /// Secure Input 基础态回到原生的键：方向/OK/音量/静音维持系统原生语义，
-    /// 其余功能键的原生 usage 有副作用，改映 F21 静默并由 IOHID 监听接管。
-    static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .volUp, .volDown, .mute]
+    /// Secure Input 基础态回到原生的键：方向/OK/静音维持系统原生语义，
+    /// 音量键与其他功能键一样改映 F21 并由 IOHID 监听接管（短按仍走 ActionRunner 调系统音量，
+    /// 长按/双击绑定的宏在安全输入中也可正常触发）。
+    static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .mute]
 
     /// 两层判定优先级：!secureInput 恒返回 .relay（常规暂停由 TapEngine 直接吞弃，不重装 hidutil）；
     /// 仅在 secureInput == true 内按 suspended(.secureInputPaused) > !takeoverEnabled(.secureInputPassthrough)
@@ -636,18 +639,114 @@ final class TapEngine: @unchecked Sendable {
     /// IsSecureEventInputEnabled 是本地查询，开销可忽略。
     private var secureTimer: DispatchSourceTimer?
     static let secureInputPollMs = 250
+    /// 连续确认次数防抖：进入 Secure Input 需连续 2 次轮询命中（约 500ms），过滤浏览器自动填充瞬时闪入；
+    /// 退出 Secure Input 零延迟立即生效。
+    private static let secureEntryDebounceRequired = 2
+    private var securePositiveStreak = 0
     /// 可注入的探针（self-test 用；默认读系统全局 Secure Input 状态）。
     var secureInputProbe: () -> Bool = { TapEngine.systemSecureInputActive() }
 
-    /// 系统全局 Secure Input 是否开启：IsSecureEventInputEnabled()（全局状态），
-    /// 另读会话字典的 kCGSSessionSecureInputPID 兜底（任一为真即视为开启）。
-    static func systemSecureInputActive() -> Bool {
-        if IsSecureEventInputEnabled() { return true }
-        if let dict = CGSessionCopyCurrentDictionary() as? [String: Any],
-           let pid = dict["kCGSSessionSecureInputPID"] as? Int, pid != 0 {
+    /// Secure Input 权威判定纯函数（供运行时与自测复用）：
+    /// 1) 全局 IsSecureEventInputEnabled() 为假时恒返回 false（杜绝陈旧 kCGSSessionSecureInputPID 导致卡死）；
+    /// 2) 持有者为系统认证/锁屏守护进程时放行（loginwindow 仅在真正锁屏时放行，避免解锁后残留）；
+    /// 3) 持有者 PID 已知且存在前台 App 时，仅当持有者属于当前前台 App（自身或子/父同族进程）才判定激活，
+    ///    切换焦点或切换前台 App 到其他进程时立即退出。
+    static func evaluateSecureInput(isEnabled: Bool,
+                                    ownerPID: pid_t?,
+                                    ownerProcessName: String?,
+                                    frontmostPID: pid_t?,
+                                    ownerBelongsToFrontmost: Bool,
+                                    screenLocked: Bool) -> Bool {
+        guard isEnabled else { return false }
+        if let name = ownerProcessName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !name.isEmpty {
+            let systemAuthNames: Set<String> = [
+                "securityagent",
+                "localauthenticationuiagent",
+                "coreservicesuiagent",
+                "usernotificationcenter",
+                "screensaverengine",
+                "authorizationhost",
+            ]
+            if systemAuthNames.contains(name) { return true }
+            if name == "loginwindow" { return screenLocked }
+        }
+        if let ownerPID, ownerPID > 0, let frontmostPID, frontmostPID > 0 {
+            return ownerPID == frontmostPID || ownerBelongsToFrontmost
+        }
+        return true
+    }
+
+    private static func parentPID(of pid: pid_t) -> pid_t? {
+        guard pid > 1 else { return nil }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        let res = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
+        guard res == size else { return nil }
+        let ppid = pid_t(info.pbi_ppid)
+        return ppid > 0 && ppid != pid ? ppid : nil
+    }
+
+    private static func processName(of pid: pid_t) -> String? {
+        guard pid > 0 else { return nil }
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            if let exec = app.executableURL?.lastPathComponent, !exec.isEmpty { return exec }
+            if let loc = app.localizedName, !loc.isEmpty { return loc }
+        }
+        var buf = [CChar](repeating: 0, count: 256)
+        let len = proc_name(pid, &buf, UInt32(buf.count))
+        guard len > 0 else { return nil }
+        return String(decoding: buf.prefix(Int(len)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    private static func isProcessFamilyRelated(_ ownerPID: pid_t, frontmostPID: pid_t) -> Bool {
+        if ownerPID == frontmostPID { return true }
+        // 向上追溯 owner 的父链（如 Terminal -> zsh -> sudo、Chrome -> Helper）
+        var cur: pid_t? = ownerPID
+        for _ in 0..<10 {
+            guard let p = cur, let parent = parentPID(of: p) else { break }
+            if parent == frontmostPID { return true }
+            cur = parent
+        }
+        // 反向检查 frontmost 是否为 owner 的子进程
+        cur = frontmostPID
+        for _ in 0..<6 {
+            guard let p = cur, let parent = parentPID(of: p) else { break }
+            if parent == ownerPID { return true }
+            cur = parent
+        }
+        // 同 bundle ID 的辅助进程（如浏览器/Electron Helper）
+        if let ownerBundle = NSRunningApplication(processIdentifier: ownerPID)?.bundleIdentifier,
+           let frontBundle = NSRunningApplication(processIdentifier: frontmostPID)?.bundleIdentifier,
+           !ownerBundle.isEmpty,
+           ownerBundle == frontBundle || ownerBundle.hasPrefix(frontBundle + ".") {
             return true
         }
         return false
+    }
+
+    /// 系统全局 Secure Input 是否激活（校验全局开关、持有者 PID 与前台应用归属，防止后台泄露或误入卡死）。
+    static func systemSecureInputActive() -> Bool {
+        let enabled = IsSecureEventInputEnabled()
+        guard enabled else { return false }
+        let dict = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let rawPID = (dict?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value ?? 0
+        let ownerPID: pid_t? = rawPID > 0 ? pid_t(rawPID) : nil
+        let screenLocked = (dict?["CGSSessionScreenIsLocked"] as? Bool) ?? false
+        let ownerName = ownerPID.flatMap { processName(of: $0) }
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let related: Bool = {
+            guard let ownerPID, let frontPID else { return false }
+            return isProcessFamilyRelated(ownerPID, frontmostPID: frontPID)
+        }()
+        return evaluateSecureInput(
+            isEnabled: enabled,
+            ownerPID: ownerPID,
+            ownerProcessName: ownerName,
+            frontmostPID: frontPID,
+            ownerBelongsToFrontmost: related,
+            screenLocked: screenLocked
+        )
     }
 
     init(delegate: HIDEngineDelegate?) {
@@ -872,9 +971,35 @@ final class TapEngine: @unchecked Sendable {
         secureTimer = t
     }
 
-    /// 轮询一次 Secure Input（healthQueue 上）。变化时切换映射形态并重装。
+    /// 轮询一次 Secure Input（healthQueue 上）：
+    /// 进入需连续命中 2 次（防浏览器自动填充瞬时误入）；退出零延迟立即生效。
     private func pollSecureInput() {
-        applySecureInput(secureInputProbe())
+        let probed = secureInputProbe()
+        if probed {
+            securePositiveStreak += 1
+            let alreadySecure = stateLock.withLock { $0.secureInput }
+            if alreadySecure || securePositiveStreak >= Self.secureEntryDebounceRequired {
+                applySecureInput(true)
+            }
+        } else {
+            securePositiveStreak = 0
+            applySecureInput(false)
+        }
+    }
+
+    /// 前台 App 切换、焦点变更或解锁屏幕时即时重验 Secure Input（若已非安全输入则立即退出，并延迟复查两次兜底）。
+    func refreshSecureInputNow() {
+        let check: () -> Void = { [weak self] in
+            guard let self else { return }
+            let probed = self.secureInputProbe()
+            if !probed {
+                self.securePositiveStreak = 0
+                self.applySecureInput(false)
+            }
+        }
+        healthQueue.async(execute: check)
+        healthQueue.asyncAfter(deadline: .now() + .milliseconds(150), execute: check)
+        healthQueue.asyncAfter(deadline: .now() + .milliseconds(400), execute: check)
     }
 
     /// Secure Input 状态迁移（healthQueue 上执行，与暂停/健康检查/stop 串行）。
@@ -1033,7 +1158,18 @@ final class TapEngine: @unchecked Sendable {
         }
         let keycode = event.getIntegerValueField(.keyboardEventKeycode)
         let userData = event.getIntegerValueField(.eventSourceUserData)
-        let (suspended, activeModel) = stateLock.withLock { ($0.suspended, $0.model) }
+        let (suspended, activeModel, wasSecure) = stateLock.withLock { ($0.suspended, $0.model, $0.secureInput) }
+        // 若 CGEventTap 收到真实键盘事件（非本进程自签合成），证明系统并未屏蔽事件监听；
+        // 立刻触发一次 Secure Input 复核，及时退出粘滞的安全输入状态。
+        if wasSecure && !Self.shouldPassThrough(userData: userData) {
+            healthQueue.async { [weak self] in
+                guard let self else { return }
+                self.securePositiveStreak = 0
+                if !self.secureInputProbe() {
+                    self.applySecureInput(false)
+                }
+            }
+        }
         let key: RemoteKey
         switch Self.classifyRelayEvent(keycode: keycode, userData: userData,
                                        suspended: suspended, model: activeModel) {

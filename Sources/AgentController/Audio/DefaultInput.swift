@@ -37,36 +37,66 @@ enum DefaultInput {
         CoreAudioDevices.findInputDevice(uid: uid, fallbackNamePrefix: fallbackNamePrefix)
     }
 
+    enum EngageResult: Equatable, Sendable {
+        case alreadyTarget
+        case switched(previous: AudioDeviceID?)
+        case failed
+    }
+
     /// 语音开始：默认输入切到指定 UID/前缀设备，记住原设备。已切过则幂等。
-    static func engage(uid: String? = CoreAudioDevices.blackHole2chUID,
-                       fallbackNamePrefix: String? = nil) -> Bool {
+    /// 当外接蓝牙耳机（如 AirPods）刚接管系统输入时，CoreAudio 首次切麦偶发滞后，
+    /// 这里验证 currentDefault() == target 并在必要时短重试，同时记录真实原设备以便结束后还原。
+    static func engageDetailed(uid: String? = CoreAudioDevices.blackHole2chUID,
+                               fallbackNamePrefix: String? = nil) -> EngageResult {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard let target = findInputDevice(uid: uid, fallbackNamePrefix: fallbackNamePrefix) else { return false }
+        guard let target = findInputDevice(uid: uid, fallbackNamePrefix: fallbackNamePrefix) else { return .failed }
         let cur = currentDefault()
-        if cur == target { return true }
-        guard setDefault(target) else { return false }
-        if savedDevice == nil { savedDevice = cur }
-        return true
+        if cur == target { return .alreadyTarget }
+        var switchedOK = false
+        for attempt in 0..<3 {
+            if setDefault(target), currentDefault() == target {
+                switchedOK = true
+                break
+            }
+            if attempt < 2 { usleep(25_000) }
+        }
+        guard switchedOK else { return .failed }
+        // cur 已确认 != target（例如 AirPods 或内置麦克风），刷新 savedDevice 避免残留旧设备 ID。
+        if let cur {
+            savedDevice = cur
+        }
+        return .switched(previous: cur)
+    }
+
+    static func engage(uid: String? = CoreAudioDevices.blackHole2chUID,
+                       fallbackNamePrefix: String? = nil) -> Bool {
+        engageDetailed(uid: uid, fallbackNamePrefix: fallbackNamePrefix) != .failed
     }
 
     /// 兼容配置字符串入口：BlackHole / BlackHole 2ch 统一按精确 BlackHole2ch_UID 匹配。
-    static func engage(deviceName: String?) -> Bool {
+    static func engageDetailed(deviceName: String?) -> EngageResult {
         switch AudioOutputTarget.forConfiguredName(deviceName) {
         case .deviceUID(let uid):
-            return engage(uid: uid, fallbackNamePrefix: nil)
+            return engageDetailed(uid: uid, fallbackNamePrefix: nil)
         case .deviceNamePrefix(let prefix):
-            return engage(uid: nil, fallbackNamePrefix: prefix)
+            return engageDetailed(uid: nil, fallbackNamePrefix: prefix)
         case .systemDefault:
-            return false
+            return .failed
         }
     }
 
-    /// 语音结束：还原原默认输入。
+    static func engage(deviceName: String?) -> Bool {
+        engageDetailed(deviceName: deviceName) != .failed
+    }
+
+    /// 语音结束：还原原默认输入（先核验原设备仍在系统列表中，避免蓝牙耳机断开后无效切换）。
     static func restore() {
         stateLock.lock()
         defer { stateLock.unlock() }
-        if let dev = savedDevice { _ = setDefault(dev) }
+        if let dev = savedDevice, CoreAudioDevices.allDeviceIDs().contains(dev) {
+            _ = setDefault(dev)
+        }
         savedDevice = nil
     }
 }

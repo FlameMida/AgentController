@@ -641,22 +641,25 @@ struct VoicePage: View {
     private func voiceToolCard(_ desc: VoiceToolDescriptor) -> some View {
         let selected = activeToolID == desc.id
         let probe = model.voiceProbe(for: desc.id)
+        let installed = model.isVoiceToolInstalled(desc.id)
         let cardShortcut = selected ? activeShortcut : (probe?.shortcut ?? desc.defaultShortcut)
         let cardProbeSource = (selected && activeRule.autoProbed == false) ? "手动录制覆盖" : probe?.sourcePath
         let accent = Palette.accent(colorScheme)
 
         return Button {
+            guard installed else { return }
             model.selectVoiceTool(desc.id, for: "global")
         } label: {
             HStack(spacing: 10) {
                 VoiceBrandLogoView(toolID: desc.id, size: 30)
+                    .saturation(installed ? 1 : 0)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(desc.name)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(installed ? .primary : .secondary)
                             .lineLimit(1)
-                        if probe?.installed == true && desc.id != .custom {
+                        if installed && desc.id != .custom && probe != nil {
                             Circle()
                                 .fill(Color.green)
                                 .frame(width: 6, height: 6)
@@ -664,30 +667,43 @@ struct VoicePage: View {
                                 .accessibilityLabel("本机已安装")
                         }
                     }
-                    Text(desc.shortTag)
+                    Text(installed ? desc.shortTag : "本机未安装 · 已跳过热键探测")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                KeycapSymbolsView(
-                    shortcut: cardShortcut,
-                    probeSource: cardProbeSource,
-                    compact: true
-                )
+                if installed {
+                    KeycapSymbolsView(
+                        shortcut: cardShortcut,
+                        probeSource: cardProbeSource,
+                        compact: true
+                    )
+                } else {
+                    Text("未安装")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .noWrap()
+                }
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? accent.opacity(colorScheme == .dark ? 0.16 : 0.08)
-                                 : Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02),
+            .background(selected && installed ? accent.opacity(colorScheme == .dark ? 0.16 : 0.08)
+                                              : Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(selected ? accent : Color(nsColor: .separatorColor),
-                        lineWidth: selected ? 1.5 : 0.75))
+                .stroke(selected && installed ? accent : Color(nsColor: .separatorColor),
+                        lineWidth: selected && installed ? 1.5 : 0.75))
+            .opacity(installed ? 1.0 : 0.48)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!installed)
+        .help(installed ? "" : "未检测到本机安装「\(desc.name)」，安装后点击「重新探测」即可启用")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
@@ -717,10 +733,15 @@ struct VoicePage: View {
                     Text("语音工具").font(.callout).frame(width: 74, alignment: .leading)
                     Picker("", selection: Binding(
                         get: { profileToolID },
-                        set: { model.selectVoiceTool($0, for: selectedProfile) }
+                        set: { newTool in
+                            guard model.isVoiceToolInstalled(newTool) else { return }
+                            model.selectVoiceTool(newTool, for: selectedProfile)
+                        }
                     )) {
                         ForEach(VoiceToolRegistry.all, id: \.id) { desc in
-                            Text(desc.name).tag(desc.id)
+                            let installed = model.isVoiceToolInstalled(desc.id)
+                            Text(installed ? desc.name : "\(desc.name)（未安装）")
+                                .tag(desc.id)
                         }
                     }
                     .labelsHidden()

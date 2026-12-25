@@ -380,7 +380,7 @@ enum VoiceTrigger {
             ["global": VoiceTriggerRule(keyName: "right_option", mode: "hold", imeBundlePrefix: "com.bytedance.inputmethod")],
             bundleID: nil
         )
-        let minHoldOK = cfResolved.toolID == .chatterfly && cfResolved.minHoldMs == 300 && cfResolved.skipIMESwitch == true
+        let minHoldOK = cfResolved.toolID == .chatterfly && cfResolved.minHoldMs == 600 && cfResolved.skipIMESwitch == true
             && dbResolved.toolID == .doubao && dbResolved.minHoldMs == 1000 && dbResolved.skipIMESwitch == false
             && VoiceToolRegistry.descriptor(for: .bageshuo).defaultMinHoldMs == 250
 

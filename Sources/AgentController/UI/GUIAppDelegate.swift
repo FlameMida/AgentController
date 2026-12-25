@@ -81,7 +81,7 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             MainActor.assumeIsolated { center.open(name) }
         }
 
-        // 服务事件 → 主线程 → AppModel
+        // 服务事件 → 主线程 → AppModel（启动前可挂的通道先挂好）
         wireCallbacks(services: services, levelSink: levelSink)
 
         // 状态三件套
@@ -98,6 +98,10 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             model.applyVoiceMode()   // 语音模式偏好落到服务开关
             services.start()
+            // 必须在 services.start() 之后同步接线：此前在 start() 前用 DispatchQueue.main.async 延后挂钩，
+            // 而 start() 内 KeyRemapper.cleanResidualMapping() 调用 Process.waitUntilExit() 会泵动主 RunLoop，
+            // 导致异步闭包在 keyMapper 构建前提前执行并静默 return，造成层切换（短按 TV）与按键图示高亮全部失效。
+            wireKeyMapperCallbacks(services: services)
         }
 
         installSigtermHandler()
@@ -334,42 +338,43 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         services.onShowUI = { [weak self] in
             DispatchQueue.main.async { self?.showWindow() }
         }
-        // keys 链路的钩子要等 start() 建好 keyMapper 才能挂——start 是同步的，这里延后一拍挂。
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let km = services.keyMapper, let filter = services.hidFilter else { return }
-            self.model.noteActiveScene(km.activeScene)
-            km.onLayerChanged = { [weak self] layer in
-                DispatchQueue.main.async {
-                    self?.model.noteLayer(layer)
-                    self?.overlayCenter?.noteLayer(layer)   // 层2=App 控制模式 HUD
-                }
+    }
+
+    /// 同步挂接 KeyMapper / MappingEngine / IOHIDOnlyFilter 回调（必须在 services.start() 之后调用）。
+    private func wireKeyMapperCallbacks(services: AppServices) {
+        guard let km = services.keyMapper, let filter = services.hidFilter else { return }
+        model.noteActiveScene(km.activeScene)
+        km.onLayerChanged = { [weak self] layer in
+            DispatchQueue.main.async {
+                self?.model.noteLayer(layer)
+                self?.overlayCenter?.noteLayer(layer)   // 层2=App 控制模式 HUD
             }
-            // 全局逃生键（长按菜单 1.5s）：引擎已自清层态与捕获态，主线程回调；
-            // UI 侧同步收掉全部浮层/HUD（角标随 onLayerChanged 归零自动消失）。
-            km.engine.onEscapeHatch = { [weak self] in
-                MainActor.assumeIsolated { self?.overlayCenter?.escapeHatch() }
+        }
+        // 全局逃生键（长按菜单 1.5s）：引擎已自清层态与捕获态，主线程回调；
+        // UI 侧同步收掉全部浮层/HUD（角标随 onLayerChanged 归零自动消失）。
+        km.engine.onEscapeHatch = { [weak self] in
+            MainActor.assumeIsolated { self?.overlayCenter?.escapeHatch() }
+        }
+        // 单模态互斥：切入层或鼠标模式时同步关闭活跃浮层。
+        km.engine.onDismissOverlay = { [weak self] in
+            MainActor.assumeIsolated { self?.overlayCenter?.close() }
+        }
+        // 安全取消：蓝牙断连、系统睡眠、遥控暂停等场景立即终止进行中的高危 3.0s 确认计时。
+        km.engine.onCancelOverlayConfirm = { [weak self] in
+            MainActor.assumeIsolated { self?.overlayCenter?.cancelActiveConfirmForSafety() }
+        }
+        // 按住 OK 达阈值时弹出当前场景已绑定的 OK 组合按键提示浮层，松开即收起。
+        km.engine.onOKComboHintChanged = { [weak self] visible, triggeredKey in
+            MainActor.assumeIsolated {
+                self?.overlayCenter?.noteOKComboHint(visible: visible, triggeredKey: triggeredKey)
             }
-            // 单模态互斥：切入层或鼠标模式时同步关闭活跃浮层。
-            km.engine.onDismissOverlay = { [weak self] in
-                MainActor.assumeIsolated { self?.overlayCenter?.close() }
-            }
-            // 安全取消：蓝牙断连、系统睡眠、遥控暂停等场景立即终止进行中的高危 3.0s 确认计时。
-            km.engine.onCancelOverlayConfirm = { [weak self] in
-                MainActor.assumeIsolated { self?.overlayCenter?.cancelActiveConfirmForSafety() }
-            }
-            // model.degraded 只经 services.health.onChange（下方已接线）单一来源写入——
-            // 它汇总 tap/映射/权限/蓝牙四个健康源；km.onSeizeState 在 AppServices.start()
-            // 里已接到 health.setTapAlive，这里不再叠加一层直接覆盖 degraded 的旁路，
-            // 否则两个写者互相打架：tap 一恢复就把「映射仍缺失」的真实故障态错误地清成正常。
-            // 前台 App 切换不弹提示条（规格：提示条只在模式/浮层激活时出现，t55u）；
-            // 权威场景变化由 services.onActiveSceneChanged 统一同步至 VoiceRuleStore、AppModel 与 OverlayCenter。
-            km.onButtonEvent = { [weak self] ev in
-                DispatchQueue.main.async { self?.model.noteButton(ev) }
-            }
-            // IOHID 原始通道：全部 13 键的「按下即亮」与识别按键都靠它。
-            filter.onRawButton = { [weak self] ev in
-                DispatchQueue.main.async { self?.model.noteButton(ev) }
-            }
+        }
+        km.onButtonEvent = { [weak self] ev in
+            DispatchQueue.main.async { self?.model.noteButton(ev) }
+        }
+        // IOHID 原始通道：全部遥控键的「按下即亮」与识别按键都靠它。
+        filter.onRawButton = { [weak self] ev in
+            DispatchQueue.main.async { self?.model.noteButton(ev) }
         }
     }
 }

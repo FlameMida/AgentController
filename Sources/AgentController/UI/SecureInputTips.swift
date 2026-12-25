@@ -20,7 +20,7 @@ enum SecureInputTips {
             }
             if mouseModeActive { return "安全输入 · 鼠标模式" }
             if voiceActive { return "安全输入 · 录音中" }
-            return "安全输入 · 方向/OK原生 · 功能键与TV层可执行宏"
+            return "安全输入"
         }
         var texts: [String] = []
         if activeLayer != 0 {
@@ -45,7 +45,7 @@ enum SecureInputTips {
         if suspended { return ["已连接", "已暂停遥控"] }
         var parts = ["已连接"]
         if secureInput {
-            parts.append("安全输入（支持宏）")
+            parts.append("安全输入")
             if activeLayer != 0 {
                 parts.append(layerBadgeText(activeLayer, frontAppName: frontAppName))
             } else if mouseModeActive {

@@ -103,16 +103,22 @@ enum GeneralPermissionsModel {
     }
 }
 
-// MARK: - 通用页（硬件护照 + 外观常驻 + 4 项实时权限授权 + 安全引擎 + 高级维护 + v1.0.0 页脚）
+// MARK: - 通用页（硬件护照 + 外观常驻 + 4 项实时权限授权 + 安全引擎 + 高级维护 + 版本页脚）
 
 @MainActor
 struct GeneralPage: View {
+    nonisolated static let fallbackVersion = "1.1.0"
+    nonisolated static var displayVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? fallbackVersion
+    }
+
     nonisolated static let micExtendRowTexts: [String] = [
         "ATVV 长语音自动保活 (MIC_EXTEND)",
         "每 10 秒向遥控器续期，避免 15–30 秒断麦；单次最长 5 分钟自动停麦",
     ]
 
-    /// 供自测核验通用页核心文案清单：零废弃术语（Seize / 独占按键 / (M5)），明确 v1.0.0 身份。
+    /// 供自测核验通用页核心文案清单：零废弃术语（Seize / 独占按键 / (M5)），明确版本身份。
     nonisolated static let staticCopyManifest: [String] = [
         "硬件自动识别护照",
         "不在 Dock 栏常驻",
@@ -121,7 +127,7 @@ struct GeneralPage: View {
         micExtendRowTexts[0],
         "AI Agent Hooks 审批联动 (events.sock)",
         "高级与维护",
-        "AgentController v1.0.0",
+        "AgentController v\(fallbackVersion)",
         "com.agentcontroller.app",
     ]
 
@@ -780,7 +786,7 @@ struct GeneralPage: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text("AgentController v1.0.0")
+                    Text("AgentController v\(Self.displayVersion)")
                         .font(.system(size: 13.5, weight: .semibold))
                         .noWrap()
                     Text("com.agentcontroller.app")
@@ -900,7 +906,7 @@ enum FeelDefaults {
     }
 
     static func selfCheck(into ctx: TestContext) {
-        ctx.expect(holdMs == MappingConfig.Settings().holdMs && holdMs == 350
+        ctx.expect(holdMs == MappingConfig.Settings().holdMs && holdMs == 450
                    && doubleMs == MappingConfig.Settings().doubleMs && doubleMs == 250,
                    "FeelDefaults 默认阈值")
         var s = MappingConfig.Settings()
@@ -908,7 +914,7 @@ enum FeelDefaults {
         s.doubleMs = 100
         s.deleteAllOnHold = true
         let h = restoredHold(s)
-        ctx.expect(h.holdMs == 350 && h.doubleMs == 100 && h.deleteAllOnHold == true, "FeelDefaults 恢复长按阈值")
+        ctx.expect(h.holdMs == 450 && h.doubleMs == 100 && h.deleteAllOnHold == true, "FeelDefaults 恢复长按阈值")
         let d = restoredDouble(s)
         ctx.expect(d.doubleMs == 250 && d.holdMs == 500, "FeelDefaults 恢复双击阈值")
         var off = MappingConfig.Settings()

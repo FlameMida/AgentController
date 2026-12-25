@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - 全局设计常量（HIG 对齐：统一间距 / 圆角 / 动效，消灭散落的魔法数字）
@@ -308,16 +309,54 @@ enum GlassSurface {
     }
 }
 
+/// 实时监听 macOS 辅助功能「降低透明度」设置变化，确保无边框浮动 NSPanel 也能立即跟随系统透明度开关切换。
+@MainActor
+final class SystemTransparencyObserver: ObservableObject {
+    static let shared = SystemTransparencyObserver()
+
+    @Published private(set) var reduceTransparency: Bool
+
+    private var observer: NSObjectProtocol?
+
+    private init() {
+        self.reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        self.observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let next = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                if self.reduceTransparency != next {
+                    self.reduceTransparency = next
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+}
+
 /// 四种外观只改背景与边框，不改 padding / frame，保证信息、布局与命中区一致。
 private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     let kind: GlassKind
     let shape: S
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ObservedObject private var systemTransparency = SystemTransparencyObserver.shared
+
+    private var effectiveReduceTransparency: Bool {
+        reduceTransparency || systemTransparency.reduceTransparency
+    }
 
     func body(content: Content) -> some View {
         switch GlassSurface.appearance(kind: kind,
                                        glassAvailable: GlassSurface.glassAvailable,
-                                       reduceTransparency: reduceTransparency) {
+                                       reduceTransparency: effectiveReduceTransparency) {
         case .liquidGlass:
             if kind == .darkOverlay {
                 darkLiquidGlass(content)
@@ -328,13 +367,11 @@ private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
             if kind == .darkOverlay {
                 content
                     .background(.ultraThinMaterial, in: shape)
-                    .background(Palette.surfaceGlassDark.opacity(0.84), in: shape)
-                    .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+                    .background(Palette.surfaceGlassDark.opacity(0.62), in: shape)
+                    .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 0.75))
             } else {
                 content
                     .background(.regularMaterial, in: shape)
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
             }
         case .opaque:
             content
@@ -344,7 +381,6 @@ private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
             content
                 .background(Palette.surfaceGlassDark, in: shape)
                 .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
-                .shadow(color: .black.opacity(0.30), radius: 18, y: 8)
         }
     }
 
@@ -365,32 +401,57 @@ private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     private func darkLiquidGlass(_ content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
+            // 直接使用原生 .glassEffect(.regular.tint(...)) 渲染通透的暗色液态玻璃，
+            // 不叠高不透明底框与多余实线描边，保留原生折射高光且实时跟随系统透明度开关。
             content
-                .background(Palette.surfaceGlassDark.opacity(0.76), in: shape)
-                .glassEffect(.regular, in: shape)
-                .overlay(shape.stroke(Palette.glassDarkBorder.opacity(0.95), lineWidth: 1))
+                .glassEffect(.regular.tint(Palette.surfaceGlassDark.opacity(0.28)), in: shape)
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
-                .background(Palette.surfaceGlassDark.opacity(0.84), in: shape)
-                .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
+                .background(Palette.surfaceGlassDark.opacity(0.62), in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 0.75))
         }
         #else
         content
             .background(.ultraThinMaterial, in: shape)
-            .background(Palette.surfaceGlassDark.opacity(0.84), in: shape)
-            .overlay(shape.stroke(Palette.glassDarkBorder, lineWidth: 1))
+            .background(Palette.surfaceGlassDark.opacity(0.62), in: shape)
+            .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 0.75))
         #endif
+    }
+}
+
+/// 浮层阴影修饰器：在原生 macOS 26 液态玻璃开启时交由 .glassEffect 自身渲染物理景深，
+/// 避免叠加 SwiftUI .shadow 导致玻璃发浑或在无边框 NSPanel 上出现矩形暗色杂边；
+/// 回退材质或开启系统「降低透明度」时恢复常规投影层次。
+private struct GlassOverlayShadowModifier: ViewModifier {
+    let color: Color
+    let radius: CGFloat
+    let y: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ObservedObject private var systemTransparency = SystemTransparencyObserver.shared
+
+    func body(content: Content) -> some View {
+        let appearance = GlassSurface.appearance(
+            kind: .darkOverlay,
+            glassAvailable: GlassSurface.glassAvailable,
+            reduceTransparency: reduceTransparency || systemTransparency.reduceTransparency
+        )
+        if appearance == .liquidGlass {
+            content
+        } else {
+            content.shadow(color: color, radius: radius, y: y)
+        }
     }
 }
 
 private struct GlassSheetBackgroundModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ObservedObject private var systemTransparency = SystemTransparencyObserver.shared
 
     func body(content: Content) -> some View {
         switch GlassSurface.appearance(kind: .sheet,
                                        glassAvailable: GlassSurface.glassAvailable,
-                                       reduceTransparency: reduceTransparency) {
+                                       reduceTransparency: reduceTransparency || systemTransparency.reduceTransparency) {
         case .liquidGlass:
             // 系统 sheet 在 macOS 26 自带玻璃
             content
@@ -410,10 +471,11 @@ private struct CardBackgroundModifier<S: Shape>: ViewModifier {
     let shape: S
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ObservedObject private var systemTransparency = SystemTransparencyObserver.shared
 
     func body(content: Content) -> some View {
         let glass = GlassSurface.appearance(kind: .panel, glassAvailable: GlassSurface.glassAvailable,
-                                            reduceTransparency: reduceTransparency) == .liquidGlass
+                                            reduceTransparency: reduceTransparency || systemTransparency.reduceTransparency) == .liquidGlass
         content.background(glass
                            ? Color.white.opacity(colorScheme == .dark ? 0.05 : 0.62)
                            : Color(nsColor: .controlBackgroundColor),
@@ -430,6 +492,11 @@ extension View {
     /// 按 GlassSurface 规则给表面上玻璃 / 材质 / 不透明背景。
     func glassSurface<S: Shape>(_ kind: GlassKind, in shape: S) -> some View {
         modifier(GlassSurfaceModifier(kind: kind, shape: shape))
+    }
+
+    /// 浮层阴影：液态玻璃开启时交由原生 .glassEffect 景深阴影，回退态与降低透明度态保留显式投影。
+    func glassOverlayShadow(color: Color = .black.opacity(0.32), radius: CGFloat = 20, y: CGFloat = 8) -> some View {
+        modifier(GlassOverlayShadowModifier(color: color, radius: radius, y: y))
     }
 
     /// sheet 背景：macOS 26 交给系统玻璃，回退时用材质或不透明窗口背景。
@@ -522,10 +589,11 @@ struct StatusBanner: View {
 /// 原型 glass-on .btn：胶囊玻璃按钮。玻璃开启时用系统 .glass 样式，否则保持 .bordered（原版外观）。
 private struct GlassButtonModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ObservedObject private var systemTransparency = SystemTransparencyObserver.shared
 
     func body(content: Content) -> some View {
         let glass = GlassSurface.appearance(kind: .panel, glassAvailable: GlassSurface.glassAvailable,
-                                            reduceTransparency: reduceTransparency) == .liquidGlass
+                                            reduceTransparency: reduceTransparency || systemTransparency.reduceTransparency) == .liquidGlass
         #if compiler(>=6.2)
         if glass, #available(macOS 26, *) {
             content.buttonStyle(.glass)

@@ -263,6 +263,8 @@ enum BlackHoleManager {
 
     /// 构造 root 提权安装脚本：先将 .pkg 拷贝至 root 私有 0700 目录并复验 SHA-256 与 Apple 公证/叶证书签名，
     /// 彻底封堵非特权预验签与管理员授权弹窗等待之间的 TOCTOU 替换窗口。
+    /// 注意：pkgutil --check-signature 会在 Status:/Notarization:/叶证书行前输出缩进空格，
+    /// 必须先按行去除首尾空白再做精确全行比对，否则 grep -Fqx 必然以退出码 1 失败。
     static func buildPrivilegedInstallCommand(pkgPath: String, expectedSHA256: String? = nil) -> String {
         let quotedSrc = shellSingleQuoted(pkgPath)
         let shaHex = (expectedSHA256 ?? "").lowercased()
@@ -276,10 +278,10 @@ enum BlackHoleManager {
             + "ACTUAL_SHA=$(/usr/bin/shasum -a 256 \"$TMPD/BlackHole2ch.pkg\" | /usr/bin/awk '{print $1}') && "
             + "[ \"$ACTUAL_SHA\" = \(quotedSha) ] && "
             + "SIG_OUT=$(/usr/sbin/pkgutil --check-signature \"$TMPD/BlackHole2ch.pkg\") && "
-            + "printf '%s\\n' \"$SIG_OUT\" | /usr/bin/grep -Fqx \(quotedStatus) && "
-            + "printf '%s\\n' \"$SIG_OUT\" | /usr/bin/grep -Fqx \(quotedNotarize) && "
-            + "printf '%s\\n' \"$SIG_OUT\" | /usr/bin/grep -Eq \"^[[:space:]]*1\\. Developer ID Installer: Existential Audio Inc\\. \\(Q5C99V536K\\)[[:space:]]*$\" && "
-            + ": \(quotedLeaf) && "
+            + "SIG_NORM=$(printf '%s\\n' \"$SIG_OUT\" | /usr/bin/sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//') && "
+            + "printf '%s\\n' \"$SIG_NORM\" | /usr/bin/grep -Fqx \(quotedStatus) && "
+            + "printf '%s\\n' \"$SIG_NORM\" | /usr/bin/grep -Fqx \(quotedNotarize) && "
+            + "printf '%s\\n' \"$SIG_NORM\" | /usr/bin/grep -Fqx \(quotedLeaf) && "
             + "/usr/sbin/installer -pkg \"$TMPD/BlackHole2ch.pkg\" -target / && "
             + "(/bin/launchctl kickstart -kp system/com.apple.audio.coreaudiod >/dev/null 2>&1 "
             + "|| /usr/bin/killall -9 coreaudiod >/dev/null 2>&1 || true)"
@@ -627,11 +629,22 @@ enum BlackHoleManager {
 
         let realPkgResult = verifyBundledPackage()
         let realPkgOK: Bool
-        if case .success = realPkgResult { realPkgOK = true } else { realPkgOK = false }
+        var realShellVerifyOK = false
+        if case .success(let realURL) = realPkgResult, let realManifest = loadBundledManifest() {
+            realPkgOK = true
+            // 实跑提权命令的安装前复验段（截断在 /usr/sbin/installer 之前），真实验证对带缩进 pkgutil 输出通过。
+            let fullCmd = buildPrivilegedInstallCommand(pkgPath: realURL.path, expectedSHA256: realManifest.sha256)
+            if let cut = fullCmd.range(of: " && /usr/sbin/installer ") {
+                let verifyOnlyCmd = String(fullCmd[..<cut.lowerBound])
+                realShellVerifyOK = runProcess(executable: "/bin/sh", arguments: ["-c", verifyOnlyCmd]).ok
+            }
+        } else {
+            realPkgOK = false
+        }
 
         ctx.expect(symlinkRejected && noNotarizeRejected && evilTeamRejected && rootReverifyOK
-                   && evilURLBlocked && newlineEscapedOK && realPkgOK,
+                   && evilURLBlocked && newlineEscapedOK && realPkgOK && realShellVerifyOK,
                    "回归：BlackHole 防 TOCTOU 复验、锚定 Team ID/公证、拒符号链接、验实仓 pkg 与安全 URL",
-                   detail: "sym=\(symlinkRejected) notarize=\(noNotarizeRejected) team=\(evilTeamRejected) toctou=\(rootReverifyOK) url=\(evilURLBlocked) nl=\(newlineEscapedOK) real=\(realPkgResult)")
+                   detail: "sym=\(symlinkRejected) notarize=\(noNotarizeRejected) team=\(evilTeamRejected) toctou=\(rootReverifyOK) url=\(evilURLBlocked) nl=\(newlineEscapedOK) real=\(realPkgResult) shellVerify=\(realShellVerifyOK)")
     }
 }

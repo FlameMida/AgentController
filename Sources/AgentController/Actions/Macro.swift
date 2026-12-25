@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import Carbon.HIToolbox
 
 /// 宏步骤执行原语。生产实现 LiveMacroPrimitives 真正合成事件；
 /// 自检注入假实现记录调用序列（纯逻辑单测）。
@@ -144,6 +145,53 @@ extension MacroEngine {
         return tokens
     }
 
+    /// 按输入环境分流文本分词策略：
+    /// - 安全输入（密码框 / sudo）中 macOS 会屏蔽 keyboardSetUnicodeString 且强制英文布局，
+    ///   走 tokenizeText 将 ASCII 拆为真实 ANSI 虚拟键码；
+    /// - 常规文本输入中，直接发 ANSI 键码会进入中文输入法（如 Chatterfly 小鹤双拼）组字候选缓冲，
+    ///   快速连续输入字母+数字（如 since1996）会被输入法上屏重排错字；改走 keyboardSetUnicodeString
+    ///   绕过 IME 组字缓冲，仅保留 Return/Tab 为真实虚拟键码。
+    static func tokenizeTextForDelivery(_ text: String,
+                                        secureInput: Bool,
+                                        unicodeChunkSize: Int = 12) -> [MacroTextToken] {
+        if secureInput {
+            return tokenizeText(text, unicodeChunkSize: unicodeChunkSize)
+        }
+        var tokens: [MacroTextToken] = []
+        var buffer = ""
+        func flushBuffer() {
+            guard !buffer.isEmpty else { return }
+            for chunk in utf16Chunks(buffer, size: unicodeChunkSize) {
+                tokens.append(.unicodeChunk(chunk))
+            }
+            buffer.removeAll(keepingCapacity: true)
+        }
+
+        let scalars = Array(text.unicodeScalars)
+        var i = 0
+        while i < scalars.count {
+            let sc = scalars[i]
+            if sc.value == 0x0D, i + 1 < scalars.count, scalars[i + 1].value == 0x0A {
+                flushBuffer()
+                tokens.append(.key(code: 36, shift: false))
+                i += 2
+                continue
+            }
+            if sc.value == 0x0A || sc.value == 0x0D {
+                flushBuffer()
+                tokens.append(.key(code: 36, shift: false))
+            } else if sc.value == 0x09 {
+                flushBuffer()
+                tokens.append(.key(code: 48, shift: false))
+            } else {
+                buffer.unicodeScalars.append(sc)
+            }
+            i += 1
+        }
+        flushBuffer()
+        return tokens
+    }
+
     /// 把文本切成不超过 size 个 UTF-16 单元的分段，且绝不把代理对（emoji、CJK 扩展 B 等
     /// BMP 外字符）拆到两段：拆开后每段各含一个孤立代理单元，目标 App 收到的是乱码/替换符。
     static func utf16Chunks(_ text: String, size: Int) -> [[UInt16]] {
@@ -176,8 +224,10 @@ private struct LiveMacroPrimitives: MacroPrimitives {
     }
 
     func typeText(_ text: String) {
-        let src = CGEventSource(stateID: .combinedSessionState)
-        let tokens = MacroEngine.tokenizeText(text)
+        // 使用 .privateState 独立事件源，避免 .combinedSessionState 继承物理按住的遥控键/CapsLock 状态污染宏输出。
+        let src = CGEventSource(stateID: .privateState)
+        let secure = IsSecureEventInputEnabled()
+        let tokens = MacroEngine.tokenizeTextForDelivery(text, secureInput: secure)
         let shiftFlags = CGEventFlags(rawValue: 0x02).union(.maskShift) // left_shift 设备位 + 通用 Shift 位
         for (index, token) in tokens.enumerated() {
             switch token {
@@ -191,11 +241,14 @@ private struct LiveMacroPrimitives: MacroPrimitives {
                 SyntheticEventMarker.mark(down)
                 SyntheticEventMarker.mark(up)
                 down.post(tap: .cghidEventTap)
+                usleep(3_000) // 给密码框/终端留足按下持续时间，避免 0us 按放被丢弃或乱序
                 up.post(tap: .cghidEventTap)
-                if index < tokens.count - 1 { usleep(4_000) }
+                if index < tokens.count - 1 { usleep(12_000) }
             case .unicodeChunk(let chunk):
                 guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
                       let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return }
+                down.flags = CGEventFlags(rawValue: 0)
+                up.flags = CGEventFlags(rawValue: 0)
                 chunk.withUnsafeBufferPointer { buf in
                     down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
                     up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: buf.baseAddress)
@@ -203,8 +256,9 @@ private struct LiveMacroPrimitives: MacroPrimitives {
                 SyntheticEventMarker.mark(down)
                 SyntheticEventMarker.mark(up)
                 down.post(tap: .cghidEventTap)
+                usleep(2_000)
                 up.post(tap: .cghidEventTap)
-                if index < tokens.count - 1 { usleep(8_000) } // 分段间隙，防长文本丢字
+                if index < tokens.count - 1 { usleep(10_000) } // 分段间隙，防长文本丢字或重排
             }
         }
     }

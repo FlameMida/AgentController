@@ -12,13 +12,49 @@ enum MappingDetailResolver {
     }
 }
 
-/// 一张能完整看到短按、长按、双击、功能模式和 OK 手势的映射表。
+/// 速查浮层持久视图状态（支持遥控器方向键上下滚动高亮与左右切换范围/翻页）。
+@MainActor
+final class QuickLookUIState: ObservableObject {
+    @Published var config: MappingConfig = MappingConfig()
+    @Published var sceneProfile: String = "global"
+    @Published var sceneAppName: String? = nil
+    @Published var showGlobal: Bool = false
+    @Published var remoteModel: RemoteModel = .rc003
+    @Published var selectedIndex: Int = 0
+
+    var canToggleScope: Bool { sceneProfile != "global" }
+    var effectiveProfile: String { showGlobal ? "global" : sceneProfile }
+    var effectiveAppName: String? { showGlobal ? "全局默认" : sceneAppName }
+    var keys: [RemoteKey] { MappingDetailView.displayKeys(for: remoteModel) }
+
+    func stepSelection(_ delta: Int) {
+        let count = keys.count
+        guard count > 0 else { return }
+        selectedIndex = (selectedIndex + delta + count) % count
+    }
+
+    func handleHorizontal(_ delta: Int) {
+        let count = keys.count
+        guard count > 0 else { return }
+        if canToggleScope {
+            showGlobal.toggle()
+            selectedIndex = min(selectedIndex, count - 1)
+        } else {
+            selectedIndex = min(max(0, selectedIndex + delta * 4), count - 1)
+        }
+    }
+}
+
+/// 一张能完整看到短按、长按、双击、功能模式和 OK 组合的映射表。
 struct MappingDetailView: View {
     let config: MappingConfig
     let profile: String
     var appName: String? = nil
     var isQuickLook = false
     var model: RemoteModel = .rc003
+    var selectedIndex: Int? = nil
+    var canToggleScope: Bool = false
+    var showingGlobalScope: Bool = false
     var onEdit: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
 
@@ -30,8 +66,9 @@ struct MappingDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let footnote = "长按主页键可随时打开这张表；浮层打开期间遥控键不会触发原动作。"
+    private static let footnote = "长按主页键可随时打开这张表；使用方向键浏览按键映射，浮层打开期间遥控键不会触发原动作。"
 
     private var titleText: String {
         appName ?? (profile == "global" ? "全局默认" : profileDisplayName(profile))
@@ -64,19 +101,32 @@ struct MappingDetailView: View {
         }
     }
 
-    /// 映射速查浮层：保留原布局，背景换成统一浮层外观。
+    /// 映射速查浮层：统一恒暗液态玻璃外观，支持方向键上下滚动与左右切范围/翻页。
     private var quickLookBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 appIcon
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(titleText)
-                        .font(.title.bold())
+                    HStack(spacing: 8) {
+                        Text(titleText)
+                            .font(.title.bold())
+                        if canToggleScope {
+                            Text(showingGlobalScope ? "全局视图" : "当前场景")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Palette.primary(.dark))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Palette.primary(.dark).opacity(0.18), in: Capsule())
+                                .noWrap()
+                        }
+                    }
                     Text(subtitleText)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("再按主页 / 返回键或 Esc 关闭")
+                Text(canToggleScope
+                     ? "↑↓ 浏览 · ←→ 切场景/全局 · 主页/返回/OK 关闭"
+                     : "↑↓ 浏览 · ←→ 翻页 · 主页/返回/OK 关闭")
                     .font(.caption).foregroundStyle(.secondary)
                 if let onEdit {
                     Button("编辑映射", action: onEdit).buttonStyle(.borderedProminent)
@@ -94,10 +144,11 @@ struct MappingDetailView: View {
         }
         .padding(Spacing.sheetPadding)
         .frame(minWidth: 760, minHeight: 500)
-        .glassSurface(.overlay, in: RoundedRectangle(cornerRadius: Radius.overlay))
+        .glassSurface(.darkOverlay, in: RoundedRectangle(cornerRadius: Radius.overlay, style: .continuous))
+        .preferredColorScheme(.dark)
     }
 
-    /// 表头说明 + 表头行 + 13 行映射表（sheet 与速查共用）。
+    /// 表头说明 + 表头行 + 13/15 行映射表（sheet 与速查共用，支持选中行高亮与自动滚动）。
     private var table: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(BaseTapNote.detailHeader)
@@ -114,17 +165,35 @@ struct MappingDetailView: View {
             }
             .padding(.horizontal, 10)
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(keys.enumerated()), id: \.element) { index, key in
-                        if index > 0 { Divider() }
-                        mappingRow(key)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(keys.enumerated()), id: \.element) { index, key in
+                            if index > 0 { Divider() }
+                            mappingRow(key, isSelected: selectedIndex == index)
+                                .id(index)
+                        }
+                    }
+                }
+                .onAppear {
+                    if let idx = selectedIndex {
+                        proxy.scrollTo(idx, anchor: .center)
+                    }
+                }
+                .onChange(of: selectedIndex) { _, idx in
+                    guard let idx else { return }
+                    if reduceMotion {
+                        proxy.scrollTo(idx, anchor: .center)
+                    } else {
+                        withAnimation(.snappy(duration: 0.20)) {
+                            proxy.scrollTo(idx, anchor: .center)
+                        }
                     }
                 }
             }
-            .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card))
-            .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-            .overlay(RoundedRectangle(cornerRadius: Radius.card)
+            .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .stroke(Color(nsColor: .separatorColor), lineWidth: 1))
         }
     }
@@ -135,17 +204,18 @@ struct MappingDetailView: View {
             .frame(width: width, alignment: .leading)
     }
 
-    private func mappingRow(_ key: RemoteKey) -> some View {
+    private func mappingRow(_ key: RemoteKey, isSelected: Bool) -> some View {
         let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key)
         let overlay = profile == "global" ? nil : config.profiles[profile]?[key.rawValue]
         return HStack(alignment: .top, spacing: 0) {
             HStack(spacing: 7) {
                 Text(KeyDisplay.badge(key)).font(.caption2.weight(.bold))
                     .frame(width: 27, height: 24)
-                    .background(Color.primary.opacity(0.08))
+                    .background(isSelected ? Palette.primary(colorScheme) : Color.primary.opacity(0.08))
+                    .foregroundStyle(isSelected ? .white : .primary)
                     .clipShape(RoundedRectangle(cornerRadius: Radius.small))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(KeyDisplay.name(key)).font(.caption)
+                    Text(KeyDisplay.name(key)).font(.caption.weight(isSelected ? .semibold : .regular))
                     if profile != "global" {
                         HStack(spacing: 4) {
                             if overlay != nil {
@@ -178,6 +248,14 @@ struct MappingDetailView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+        .background(isSelected ? Palette.primary(colorScheme).opacity(0.16) : Color.clear)
+        .overlay(alignment: .leading) {
+            if isSelected {
+                Rectangle()
+                    .fill(Palette.primary(colorScheme))
+                    .frame(width: 3)
+            }
+        }
     }
 
     private func actionText(_ action: Action?, width: CGFloat, source: SlotSource) -> some View {
@@ -195,16 +273,8 @@ struct MappingDetailView: View {
         var parts: [String] = []
         if let layers = binding?.layers {
             for (number, action) in layers.sorted(by: { $0.key < $1.key }) {
-                let name = Int(number).map(modeDisplayName) ?? "模式 \(number)"
+                let name = (number == "1") ? "按住 OK 组合" : (Int(number).map(modeDisplayName) ?? "模式 \(number)")
                 parts.append("\(name)：\(ActionSummary.describe(action))")
-            }
-        }
-        if let gestures = binding?.gesture {
-            let names = ["up": "↑", "down": "↓", "left": "←", "right": "→"]
-            for direction in ["up", "down", "left", "right"] {
-                if let action = gestures[direction] {
-                    parts.append("按住 OK+\(names[direction]!)：\(ActionSummary.describe(action))")
-                }
             }
         }
         return parts.isEmpty ? "—" : parts.joined(separator: "\n")
@@ -215,11 +285,37 @@ struct MappingDetailView: View {
     }
 }
 
-/// 不抢焦点、跨桌面显示的当前 App 映射速查窗。
+private struct QuickLookHostView: View {
+    @ObservedObject var state: QuickLookUIState
+
+    var body: some View {
+        MappingDetailView(
+            config: state.config,
+            profile: state.effectiveProfile,
+            appName: state.effectiveAppName,
+            isQuickLook: true,
+            model: state.remoteModel,
+            selectedIndex: state.selectedIndex,
+            canToggleScope: state.canToggleScope,
+            showingGlobalScope: state.showGlobal,
+            onClose: nil
+        )
+        .glassOverlayShadow(color: .black.opacity(0.32), radius: 20, y: 8)
+        // 四周预留足量透明缓冲（大于 2*radius + y），杜绝阴影被 NSPanel 边界裁出深色矩形杂边。
+        .padding(.horizontal, 44)
+        .padding(.top, 36)
+        .padding(.bottom, 52)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// 不抢焦点、跨桌面显示的当前 App 映射速查窗（持久宿主，支持方向键滚动与范围切换）。
 @MainActor
 final class MappingQuickLookController {
     private weak var model: AppModel?
     private var panel: NSPanel?
+    private var host: NSHostingView<QuickLookHostView>?
+    let uiState = QuickLookUIState()
     private(set) var isVisible = false
 
     init(model: AppModel) { self.model = model }
@@ -228,38 +324,55 @@ final class MappingQuickLookController {
         visible ? show(bundleID: bundleID, appName: appName, frontAppPid: frontAppPid) : hide()
     }
 
-    private func show(bundleID: String?, appName: String?, frontAppPid: pid_t?) {
-        guard let model else { return }
-        let profile = bundleID ?? "global"
-        let root = MappingDetailView(config: model.config, profile: profile,
-                                     appName: appName, isQuickLook: true,
-                                     model: model.displayRemoteModel,
-                                     onClose: nil)
-        // 与其余浮层同款 HUD：无边框透明面板 + 材质圆角大卡（视觉体系统一）
-        let host = NSHostingView(rootView: root
-            .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
-            .padding(28))
-        let p = panel ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
-                                 styleMask: [.borderless, .nonactivatingPanel],
-                                 backing: .buffered, defer: true)
+    func stepSelection(_ delta: Int) {
+        uiState.stepSelection(delta)
+    }
+
+    func handleHorizontal(_ delta: Int) {
+        uiState.handleHorizontal(delta)
+    }
+
+    private func ensurePanel() -> NSPanel {
+        if let panel { return panel }
+        let h = NSHostingView(rootView: QuickLookHostView(state: uiState))
+        h.appearance = NSAppearance(named: .darkAqua)
+        h.wantsLayer = true
+        h.layer?.backgroundColor = NSColor.clear.cgColor
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
         p.level = .floating
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = host
-        // 高度尽量容纳全部 13 行（约 880pt 含外边距），超出活跃屏 90% 时回退为内部滚动
+        p.contentView = h
+        self.panel = p
+        self.host = h
+        return p
+    }
+
+    private func show(bundleID: String?, appName: String?, frontAppPid: pid_t?) {
+        guard let model else { return }
+        uiState.config = model.config
+        uiState.sceneProfile = bundleID ?? "global"
+        uiState.sceneAppName = appName
+        uiState.showGlobal = false
+        uiState.remoteModel = model.displayRemoteModel
+        uiState.selectedIndex = 0
+
+        let p = ensurePanel()
+        // 高度尽量容纳全部按键行，超出活跃屏 90% 时回退为内部滚动
         let screen = ActiveScreen.current(frontAppPid: frontAppPid, mode: model.hudDisplayMode)
         let maxHeight = (screen?.visibleFrame.height ?? 900) * 0.9
-        let size = NSSize(width: 960, height: min(880, maxHeight))
+        let size = NSSize(width: 1000, height: min(880, maxHeight))
         p.setContentSize(size)
         if let f = screen?.visibleFrame {
             p.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.midY - size.height / 2))
         } else {
             p.center()
         }
-        panel = p
         isVisible = true
         p.orderFrontRegardless()
     }

@@ -588,12 +588,23 @@ final class AppModel: ObservableObject {
         voiceProbes[toolID]
     }
 
+    /// 判断语音工具在本机是否可用：.custom 恒可用；尚未执行探针时默认放行以兼容离线预览/单测。
+    func isVoiceToolInstalled(_ toolID: VoiceToolID) -> Bool {
+        if toolID == .custom { return true }
+        guard let probe = voiceProbes[toolID] else { return true }
+        return probe.installed
+    }
+
     /// 切换指定场景的语音工具：写入工具 ID、输入法前缀、防短按阈值并自动填入探测热键。
     func selectVoiceTool(_ toolID: VoiceToolID, for profile: String = "global") {
         let desc = VoiceToolRegistry.descriptor(for: toolID)
         let probed = voiceProbes[toolID]
-        let shortcut = probed?.shortcut ?? desc.defaultShortcut
-        let mode = probed?.mode ?? desc.defaultMode
+        let shortcut = (probed?.status == .probed || probed?.status == .systemDictation)
+            ? (probed?.shortcut ?? desc.defaultShortcut)
+            : desc.defaultShortcut
+        let mode = (probed?.status == .probed || probed?.status == .systemDictation)
+            ? (probed?.mode ?? desc.defaultMode)
+            : desc.defaultMode
         updateVoiceRule(for: profile) { rule in
             rule.toolID = toolID.rawValue
             rule.keyName = shortcut.keyName
@@ -628,7 +639,8 @@ final class AppModel: ObservableObject {
             for (profile, var rule) in rules where rule.autoProbed == true {
                 let id = rule.toolID.flatMap(VoiceToolID.init(rawValue:))
                     ?? VoiceToolRegistry.inferToolID(fromIMEBundlePrefix: rule.imeBundlePrefix)
-                if let probed = probes[id], probed.status != .defaultFallback {
+                if let probed = probes[id], probed.installed,
+                   probed.status != .defaultFallback, probed.status != .notInstalled {
                     let nextMods = probed.shortcut.modifiers.isEmpty ? nil : probed.shortcut.modifiers
                     if rule.keyName != probed.shortcut.keyName || rule.modifiers != nextMods || rule.mode != probed.mode {
                         rule.keyName = probed.shortcut.keyName
@@ -938,13 +950,25 @@ final class AppModel: ObservableObject {
         levelBars = bars
     }
 
-    /// 「按下即亮」：记录最近按键并 0.3s 后熄灭。
+    /// 「按下即亮」：按下立即点亮对应键，松开或短暂超时后熄灭，保证短按与长按均清晰可见。
     func noteButton(_ event: ButtonEvent) {
-        guard event.isDown else { return }
-        lastPressedKey = event.key
-        flashWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.lastPressedKey = nil }
-        flashWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        if event.isDown {
+            lastPressedKey = event.key
+            flashWork?.cancel()
+            let key = event.key
+            let work = DispatchWorkItem { [weak self] in
+                if self?.lastPressedKey == key { self?.lastPressedKey = nil }
+            }
+            flashWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        } else if lastPressedKey == event.key {
+            flashWork?.cancel()
+            let key = event.key
+            let work = DispatchWorkItem { [weak self] in
+                if self?.lastPressedKey == key { self?.lastPressedKey = nil }
+            }
+            flashWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        }
     }
 }

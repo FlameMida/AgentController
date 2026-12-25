@@ -280,6 +280,8 @@ final class AudioBridge: PCMSink, @unchecked Sendable {
             engine.detach(node)
             sourceNode = nil
         }
+        // 重置 AVAudioEngine 释放底层 CoreAudio HAL IOUnit，避免虚拟声卡持续处于占用态。
+        engine.reset()
         boundDeviceID = nil
     }
 
