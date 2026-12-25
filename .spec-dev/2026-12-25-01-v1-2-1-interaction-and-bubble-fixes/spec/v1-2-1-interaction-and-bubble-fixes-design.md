@@ -127,14 +127,26 @@
   - **严格有序的 `onVoiceActive` 派发（杜绝 `true`/`false` 倒序）**：所有 `onVoiceActive(Bool)` 通知均在 **`sessionQueue` 内按状态变更发生的确切顺序**向单一串行通知通道（`voiceActiveNotifyDispatch`，生产默认 `DispatchQueue.main.async`，单测可注入有序收集器）异步入队，绝不在退出 `sessionQueue` 后无序补发 `true`。
   - **`VoiceBridgeApp` 完整阻断生命周期（`sessionQueue` 内原子执行）**：
     - `secureInputBlocked = true` 或 `suspended = true` 时：
-      1. 立刻中止尚未激活的 `pendingHoldGate`（清预卷帧、作废令牌、释放继承还麦、清 `pendingGateSnapshot`、按需停 ATVV）；若 `physicalVoiceDown == true` 同步置 `physicalPressInvalidated = true`（记录 `lastInvalidatedPressAtNs`）；
+      1. 立刻中止尚未激活的 `pendingHoldGate`（清预卷帧、作废令牌、释放继承还麦、清 `pendingGateSnapshot`、按需停 ATVV）；若 `physicalVoiceDown == true` 同步清 `physicalPressSnapshot = nil`、置 `physicalPressInvalidated = true` 并立即发出 `onRequestStopATVV`（清除 `ATVVBridge.micOpenPending`；持续按住期间均拒绝启动，松手时置 `physicalPressInvalidated = false` 并以松手时刻更新 `lastInvalidatedPressAtNs` 开启 `600ms` 尾窗）；
       2. 若 `sessionActive && !sessionEngaged`（`AUDIO_START` 或空预卷到期已调 `beginImmediateSessionLocked()`，但首帧尚未执行 `engageMicAndTriggerIfPendingLocked()`）：
          - 清空 `pendingMicSwitch = false`、`pendingTrigger = false`、`sessionSnapshot = nil`；
          - **若 `sessionForwardAudio == true`，立刻配对调用一次 `sink.streamStopped()`**；
          - 若 `sessionSwitchedMic == true`（继承自待还麦窗口），立即调用 `micRestoreHandler()`；
          - 清零全部会话锁存（`sessionActive = false`、`sessionIgnored = true`、`sessionForwardAudio = false`、`sessionSwitchedMic = false`、`sessionTrigger = false`、`triggered = false`、`sessionEngaged = false`），在 `sessionQueue` 内按序入队 `onVoiceActive(false)` 并通知 `onRequestStopATVV`；此后迟到 `atvvAudioFrame` 丢弃不写入 `sink`，迟到 `atvvVoiceStopped` 不重复调用 `sink.streamStopped()`；
-      3. 仅对已经 `sessionEngaged == true` 的正式录音保留松手停流（`sink.streamStopped()`）、还麦与 `triggered == true` 时的 `triggerEndHandler()` 配对。
-    - `shouldAcceptATVVSession`、`atvvVoiceStarted()`、`completeHoldGateIfStillPending(token:)`、`engageMicAndTriggerIfPendingLocked()`（最终防线：命中阻断时执行与上述第 2 条一致的完整中止与停流清理）及 `handlePhysicalVoiceKey` 短按分支全部校验 `!_suspended && !_secureInputBlocked && !_keyLearnActive`。
+      3. 仅对已经 `sessionEngaged == true` 的正式录音保留松手停流（`sink.streamStopped()`）、还麦、清空 `sessionEngaged = false` / `sessionSnapshot = nil` 与 `triggered == true` 时的 `triggerEndHandler()` 配对。
+    - `shouldAcceptATVVSession`、`atvvVoiceStarted()`、`completeHoldGateIfStillPending(token:)` 与 `handlePhysicalVoiceKey` 短按分支全部校验 `!_suspended && !_secureInputBlocked && !_keyLearnActive`。
+    - **首帧激活门控严禁误伤已激活录音的后续音频帧**：`atvvAudioFrame()` 中的阻断检查与 `engageMicAndTriggerIfPendingLocked()` 仅在 `!sessionEngaged` 时执行——
+      ```swift
+      if !sessionEngaged {
+          guard sessionActive else { return }
+          guard !_suspended && !_secureInputBlocked && !_keyLearnActive else {
+              abortUnengagedSessionLocked()
+              return
+          }
+          engageMicAndTriggerIfPendingLocked() // 内部置 sessionEngaged = true
+      }
+      ```
+      已进入 `sessionEngaged == true` 的录音在收到后续帧时绝不进入 `abortUnengagedSessionLocked()`，确保 `triggered` 不被清零、松手时 `triggerEndHandler()` 严格配对执行一次。
 - **写前代际校验 + 支持 `forceReinstall` 的三分支收敛式协调器 + 设备所有权保护**：
   - 沿用 `TapEngine` 250ms 轮询 × 连续 2 次命中进入防抖（进入约 250–500ms 检测窗口，退出 0ms + 前台/焦点切换即时复检）；确认进入 `.secureInputBase` 时同步退出非基础态（`lockedLayer = 0`、`momentaryLayer = nil`、关闭活动浮层与 `MouseMode`）。
   - **严格锁序**：延续并严守 `modeTransitionLock → stateLock → hidutilLock`，**绝对禁止**持有 `hidutilLock` 后反向获取 `stateLock`。
@@ -188,7 +200,10 @@
       - 当 `applyRoutingSnapshot(next)` 写入新快照 `_routingSnapshot = next` 时：
         1. **已在途且尚未正式激活的 `pendingHoldGate`**，只要 `next != pendingGateSnapshot`：立刻中止预卷（`cancelHoldGateLocked()`、`sessionIgnored = true`、`pendingGateSnapshot = nil`、按需 `onRequestStopATVV`）；
         2. **已在途且尚未首帧激活的会话（`sessionActive && !sessionEngaged`，含空预卷到期等待首帧）**，只要 `next != sessionSnapshot`：立刻执行与 §4 相同的完整首帧前配对清理（`sink.streamStopped()`、`micRestoreHandler()`、清全部会话锁存、在 `sessionQueue` 内按序入队 `onVoiceActive(false)`、`sessionSnapshot = nil`、按需 `onRequestStopATVV`）；
-        3. **按住中且尚未收到 `AUDIO_START` 的实体语音按压（`physicalVoiceDown == true`）**，只要 `next != physicalPressSnapshot`：清除 `physicalPressSnapshot = nil` 并置 **`physicalPressInvalidated = true`**（记录 `lastInvalidatedPressAtNs = nowNs`，松手时保留 600ms 迟到流保护窗直至下一次全新实体按压）；在 `physicalPressInvalidated == true` 或 600ms 迟到流保护窗内，`shouldAcceptATVVSession` 返回 `false`、`atvvVoiceStarted()` 拒绝该次按压关联的迟到 `AUDIO_START`（置 `sessionIgnored = true` 并请求 `onRequestStopATVV` 关麦，零切麦/零触发），松手也不再派发旧短按动作——同时**完全保留**无实体 HID 按压事件时的独立 ATVV 启动路径（此时 `physicalVoiceDown == false && !physicalPressInvalidated` 且不在 600ms 作废尾窗内）；
+        3. **按住中且尚未收到 `AUDIO_START` 的实体语音按压（`physicalVoiceDown == true`）**，只要 `next != physicalPressSnapshot`（或进入保护/暂停态）：
+           - 清除 `physicalPressSnapshot = nil`，置 **`physicalPressInvalidated = true`**（整个持续按住期间均拒绝启动，即使持续按住超过 `600ms`），并**立即发出 `onRequestStopATVV`**（经 `ATVVBridge.stopStreamOnQueue()` 清除可能已暂存的 `micOpenPending`）；同时 `ATVVBridge` 在能力协商完成（`capsReady`）补发 `sendMicOpen()` 前 MUST 再次校验 `shouldAcceptMicRequest`，不通过即清空 `micOpenPending` 且零 `MIC_OPEN`；
+           - 该作废按压**松手时（`isDown == false, nowNs:`）**：清除 `physicalPressInvalidated = false`，并将 **`lastInvalidatedPressAtNs` 更新为松手时刻 `nowNs`**，自松手时刻起开启 `600ms` 迟到流尾窗（松手后不派发旧短按动作）；
+           - 处于 `physicalPressInvalidated == true` 或松手后 `< 600ms` 尾窗内时，`shouldAcceptATVVSession` 返回 `false`、`atvvVoiceStarted()` 拒绝迟到 `AUDIO_START`（置 `sessionIgnored = true` 并请求 `onRequestStopATVV` 关麦）；松手满 `600ms` 后自动恢复无 HID 按压的独立 ATVV 启动资格（全新有效实体按下 `isDown == true` 可提前重置 `physicalPressInvalidated = false` 与 `lastInvalidatedPressAtNs = 0`）；
         4. **已正式激活（`sessionEngaged == true`）的录音会话**：保留其已锁存的 `sessionSnapshot` 完成正常松手停流、还麦与 `triggered == true` 时的 `triggerEndHandler()` 配对结束。
 - **首轮定型原子状态机（`sceneLock` 内维护）**：
   - `enum ActivationProbePhase { case settled, awaitingFirstProbe(host: SceneProbeSnapshot), fallbackApplied(host: SceneProbeSnapshot) }` + `lastSnapshotGeneration: UInt64` + `consecutiveProbeFailures: Int` + `sawClaudeProcessInHost: Set<String>`（按宿主 Bundle ID 跨切窗保留）。
@@ -289,8 +304,8 @@
 
 #### Scenario: 语音全链路门控（预卷 / 空预卷到期等首帧 / 首帧前配对停流与有序 UI 通知 / 主线程短按 / 无 Tap 启动 / 已激活录音收尾）与映射所有权完整
 - **GIVEN** 语音键配置短按宏 `macro("hi")` 与长按语音，接入 `RecordingSink` 与串行 `voiceActive` 记录器，测试小米 RC003 与 Google G9N9N/GY3LE（各 4 个逻辑直读键）
-- **WHEN** 案例 A：进入 `pendingHoldGate` 后满阈值前进入保护态；案例 B：① `AUDIO_START`（`forwardAudio == true`）首帧未到前进入保护态，② `AUDIO_START` 进长按预卷且 `preRollFrames` 为空时满 `holdMs` 到期后、首帧未到前进入保护态，随后均到达迟到 `atvvAudioFrame` 与 `atvvVoiceStopped`；案例 C：短按动作已入主线程队列后切入保护/暂停态；案例 D：`makeTap()` 失败情况下系统进入 Secure Input；案例 E：`sessionEngaged == true`（含仅转发音频与含语音工具触发两种已首帧激活录音）期间进入保护态随后松手；案例 F：校验 `mappingSatisfied` / `oursSrcs` / `cleanupResidual`
-- **THEN** 案例 A 预卷取消、不切麦不触发；案例 B ①/② 均零切麦、零热键触发（绝不遗留未释放热键），立刻配对停流使 `RecordingSink` 严格满足 `starts == 1 && stops == 1`、迟到帧零写入、迟到停止不重复停流且串行通知序列最终 `voiceActive == false`；案例 C 主线程复检拦截不执行 `macro("hi")`；案例 D 独立轮询仍激活 `VoiceBridgeApp._secureInputBlocked`（且 `publishedSecureTip` 保持 `false`）；案例 E 松手正常配对停流、还麦与 `triggerEndHandler()`；案例 F 方向/OK/音量±（及 Google 静音）原生、其余中转与语音键映 `F21`、源键全属 `oursSrcs`、`allowedKeys == []` 且退出零残留
+- **WHEN** 案例 A：进入 `pendingHoldGate` 后满阈值前进入保护态；案例 B：① `AUDIO_START`（`forwardAudio == true`）首帧未到前进入保护态，② `AUDIO_START` 进长按预卷且 `preRollFrames` 为空时满 `holdMs` 到期后、首帧未到前进入保护态，随后均到达迟到 `atvvAudioFrame` 与 `atvvVoiceStopped`；案例 C：短按动作已入主线程队列后切入保护/暂停态；案例 D：`makeTap()` 失败情况下系统进入 Secure Input；案例 E：`sessionEngaged == true`（含仅转发音频与含语音工具触发 `triggered == true` 两种已首帧激活录音）期间进入保护态，**随后继续到达多帧音频**，最后松手触发 `atvvVoiceStopped`；案例 F：校验 `mappingSatisfied` / `oursSrcs` / `cleanupResidual`
+- **THEN** 案例 A 预卷取消、不切麦不触发；案例 B ①/② 均零切麦、零热键触发（绝不遗留未释放热键），立刻配对停流使 `RecordingSink` 严格满足 `starts == 1 && stops == 1`、迟到帧零写入、迟到停止不重复停流且串行通知序列最终 `voiceActive == false`；案例 C 主线程复检拦截不执行 `macro("hi")`；案例 D 独立轮询仍激活 `VoiceBridgeApp._secureInputBlocked`（且 `publishedSecureTip` 保持 `false`）；案例 E 后续帧不触发未首帧清理，松手正常配对停流、还麦且 `triggerEndHandler()` 恰好执行一次（零粘键）；案例 F 方向/OK/音量±（及 Google 静音）原生、其余中转与语音键映 `F21`、源键全属 `oursSrcs`、`allowedKeys == []` 且退出零残留
 
 #### Scenario: 写前代际零写入拦截、`forceReinstall` 真实丢失修复、恢复失败防自旋、设备所有权保护与被迫卸载全清零
 - **GIVEN** 案例 A：层 2 且 `showHintBar == true` 进入 `.secureInputBase`，并在通用页开关 `showHintBar`；案例 B：① 首次安装失败后经 `healthCheck()` / `reinstallMapping` 成功，② 内部缓存 `mappingInstalled == true` 但系统唤醒导致实际 `UserKeyMapping` 丢失（`mappingPresent() == false`），随后分别触发有效与过期的 `reinstallMapping(forceReinstall: true)`；案例 C：设备 A 已安装并保存 `F_A`，① 反向执行顺序——旧任务捕获 A（`epoch = 10`）被抢占，B（`epoch = 11`）先完成提交，随后 `epoch = 10` 执行，② 普通重装以最新目标 B（`F_B`）抢先执行，③ A 写入中途目标切为 B，④ 目标切 B 但 A 已断连导致恢复持续失败（`installedOK = false, actualDevice = A`）；案例 D：已发布安全提示后，`healthCheck()`、`recoverDisabledTap()` 被迫卸载或 `stop()` 执行
@@ -319,9 +334,9 @@
 切入支持复合子场景的宿主应用（终端 / 浏览器 / WebApp）时，系统 SHALL 通过 `onInputRoutingSceneChanged` 在 `0ms` 同步切换引擎输入归属（递增 `activationEpoch` 并无条件取消旧 App 定时器与逃生定时）并将包含策略、短按动作、工具配置与 `activationEpoch` 的完整不可变 `VoiceRoutingSnapshot` 在 `voiceRoutingLock` 下一次原子发布至 `VoiceBridgeApp.sessionQueue`（`sessionQueue` 仅读本地锁存快照严禁反向取锁；快照实质变化时立刻作废正在按住但尚未 `AUDIO_START` 的按压启动资格并中止尚未正式启动的 `pendingHoldGate`、空预卷待首帧与未首帧会话且配对清理，已 `sessionEngaged` 会话保持原锁存快照配对收尾，独立无 HID 按压 ATVV 路径不受影响），同时通过单次激活定型状态机延迟 UI 通道 `onActiveSceneChanged` 至首轮探测（`< 250ms`）一次发布并在独立非阻塞 `fallbackQueue` 上提供 `250ms` 兜底（迟到首轮结果无论命中子场景、宿主或失败一律迁至 `.settled`）；非新鲜重算（`noteAgentHookEvent` / `updateConfig`）SHALL 在单次 `sceneLock` 临界区内读取并解析最新快照、绝不回写外部快照也不递增失败计数；`runProcessCapture` 管道读取超时 SHALL 返回 `nil`（探测失败）；轮询 1–2 次失败防抖、第 3 次连续失败覆写干净宿主快照回退；按宿主维护 `sawClaudeProcessInHost` 清理跨切窗已退出 Claude Hook；普通桌面应用维持零延迟同步切换。
 
 #### Scenario: 切入运行 agy 的 cmux 或 YouTube Music 的 Chrome 仅发一次气泡，且语音全阶段跨快照替换零混用（含按下至 AUDIO_START 与空预卷边界）
-- **GIVEN** 案例 A：Ghostty 配置了专属语音工具 A、语音短按宏与方向键长按宏 A，切入运行 `agy` 的 `cmux`（语音工具 B）；在 `20ms` 并发交错执行 `updateConfig`、首轮探测 `cmux → scene:agy_cli` 与语音首帧触发；随后从设置窗切回同一 `cmux`；案例 B：切入播放 YouTube Music 的 Chrome，`80ms` 返回标题；案例 C：在 `pendingHoldGate`（`hold 450ms`, 工具 A）第 `100ms` 分别将快照替换为 ① `.disabled`、② `.immediate`（工具 B），于 `150ms` 松键并推进过 `450ms`；案例 D：① `AUDIO_START`（`forwardAudio == true`, 工具 A）后首帧前将快照替换为工具 B（或 `.disabled`），② 空预卷满 `holdMs` 到期后首帧前将快照替换为工具 B，随后到达首帧与 `atvvVoiceStopped`；案例 E：`physicalDown`（`hold 450ms`, 工具 A）→ `MIC_REQUEST` → 第 `50ms` 分别发生同代际替换为 `.immediate`（工具 B）或跨代际切场景 → 第 `80ms` 到达 `AUDIO_START` → 首帧；另测无 HID 按压事件的独立 ATVV 启动
+- **GIVEN** 案例 A：Ghostty 配置了专属语音工具 A、语音短按宏与方向键长按宏 A，切入运行 `agy` 的 `cmux`（语音工具 B）；在 `20ms` 并发交错执行 `updateConfig`、首轮探测 `cmux → scene:agy_cli` 与语音首帧触发；随后从设置窗切回同一 `cmux`；案例 B：切入播放 YouTube Music 的 Chrome，`80ms` 返回标题；案例 C：在 `pendingHoldGate`（`hold 450ms`, 工具 A）第 `100ms` 分别将快照替换为 ① `.disabled`、② `.immediate`（工具 B），于 `150ms` 松键并推进过 `450ms`；案例 D：① `AUDIO_START`（`forwardAudio == true`, 工具 A）后首帧前将快照替换为工具 B（或 `.disabled`），② 空预卷满 `holdMs` 到期后首帧前将快照替换为工具 B，随后到达首帧与 `atvvVoiceStopped`；案例 E：① `physicalDown`（`hold 450ms`, 工具 A）→ `MIC_REQUEST`（含 `capsReady == false` 暂存 `micOpenPending = true`）→ 第 `50ms` 同代际替换为 `.immediate`（工具 B）或跨代际切场景 → CAPS 返回与第 `80ms` `AUDIO_START` → 首帧；② 作废后继续按住超过 `600ms`（如 `700ms`）再松手，分别在松手后 `599ms` 与 `601ms` 测试无 HID 按压的独立 ATVV 启动
 - **WHEN** 推进事件时间轴与并发交错
-- **THEN** 案例 A `0ms` 即同步取消 Ghostty 定时器并提交完整 `cmux` 语音快照（`20ms` 绝不触发 Ghostty 宏或跨版本混合策略），结束后 `activeSceneProfileSnapshot`、`voiceRuleStore` 与 `VoiceBridgeApp._routingSnapshot` 严格一致指向 `(最新配置, scene:agy_cli)` 且仅触发 1 次 `onActiveSceneChanged` 气泡，从设置窗切回触发 0 次多余气泡；案例 B 仅触发 1 次 `scene:yt_music`；案例 C ①/② 均立即中止旧 `pendingHoldGate` 且松键与 `450ms` 到期零触发、零旧短按误发；案例 D ①/② 均零切麦、零热键触发、立刻配对停流（`starts == stops == 1`、`voiceActive == false`）且迟到首帧零写入；案例 E 作废该按压后续启动资格、拒绝迟到 `AUDIO_START` 并请求关麦，零工具 B 误触发，而无 HID 按压的独立 ATVV 仍正常启动
+- **THEN** 案例 A `0ms` 即同步取消 Ghostty 定时器并提交完整 `cmux` 语音快照（`20ms` 绝不触发 Ghostty 宏或跨版本混合策略），结束后 `activeSceneProfileSnapshot`、`voiceRuleStore` 与 `VoiceBridgeApp._routingSnapshot` 严格一致指向 `(最新配置, scene:agy_cli)` 且仅触发 1 次 `onActiveSceneChanged` 气泡，从设置窗切回触发 0 次多余气泡；案例 B 仅触发 1 次 `scene:yt_music`；案例 C ①/② 均立即中止旧 `pendingHoldGate` 且松键与 `450ms` 到期零触发、零旧短按误发；案例 D ①/② 均零切麦、零热键触发、立刻配对停流（`starts == stops == 1`、`voiceActive == false`）且迟到首帧零写入；案例 E ① 作废时立即取消 `micOpenPending` 且 CAPS 返回复检失败（零 `MIC_OPEN`、零切麦、零工具 B 误触发），② 持续按住 `700ms` 期间及松手后 `599ms` 均拒绝启动，松手后 `601ms` 独立 ATVV 正常恢复启动
 
 #### Scenario: 250ms 兜底、迟到结果（子场景/普通宿主/失败）统一落 `.settled` 及等待期 Hook/配置无竞态
 - **GIVEN** 案例 A：切入 `cmux` 首轮探测 `300ms` 返回 `agy`；案例 B：切入 Chrome（或 WebApp）`250ms` 兜底后 `300ms` 返回普通网页标题（或探测失败）；案例 C：切入 `cmux` `100ms` 快切至 `Lark`；案例 D：从 Ghostty 切至 `cmux` `100ms` 分别收到 Claude Hook 与 `updateConfig`
