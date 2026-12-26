@@ -123,7 +123,7 @@ struct GeneralPage: View {
         "硬件自动识别护照",
         "不在 Dock 栏常驻",
         "系统权限与授权",
-        "Secure Input 混合安全接管与非抢焦提示",
+        "Secure Input 安全防误触保护与提示",
         micExtendRowTexts[0],
         "AI Agent Hooks 审批联动 (events.sock)",
         "高级与维护",
@@ -527,7 +527,7 @@ struct GeneralPage: View {
             generalRow(
                 icon: "lock.shield",
                 colors: [Color(red: 0.04, green: 0.40, blue: 0.84), Color(red: 0.02, green: 0.27, blue: 0.68)],
-                title: "Secure Input 混合安全接管与非抢焦提示",
+                title: "Secure Input 安全防误触保护与提示",
                 badge: nil,
                 badgeTint: .secondary,
                 subtitle: "密码框与终端 sudo 下保留方向、确认与音量系统原生并暂停其余功能键和语音触发；关闭时仅静默语音键其余直通"

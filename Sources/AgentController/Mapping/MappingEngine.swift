@@ -65,7 +65,7 @@ final class MappingEngine: @unchecked Sendable {
         case idle           // 空闲
         case down           // 物理按下中，hold 定时器在途
         case waitingDouble  // 已松开一次，等 doubleMs 窗口确认是否双击
-        case consumed       // 本次按压已决断（双击/被手势吞），等物理松开，松开时不产出
+        case consumed       // 本次按压已决断（双击/跨激活取消），等物理松开，松开时不产出
     }
 
     private struct KeyState {
@@ -133,8 +133,6 @@ final class MappingEngine: @unchecked Sendable {
     var onDismissOverlay: (() -> Void)?
     /// 外部打断（蓝牙断连、系统睡眠、遥控暂停、Secure Input 切换）需立即终止高危 3.0s 确认计时时主线程回调。
     var onCancelOverlayConfirm: (() -> Void)?
-    /// TapRoute 快照发生变化时回调（供 Secure Input 监听）。
-    var onTapRouteChanged: ((TapRoute) -> Void)?
 
     // MARK: - 暂停遥控（suspend）
 
@@ -194,13 +192,8 @@ final class MappingEngine: @unchecked Sendable {
                              nativeDirections: native,
                              uiCapture: overlayHandler != nil || keyLearnHandler != nil,
                              mouseCapture: isMouseActive())
-        let changed = tapRouteLock.withLock { current -> Bool in
-            guard current != route else { return false }
+        tapRouteLock.withLock { current in
             current = route
-            return true
-        }
-        if changed {
-            onTapRouteChanged?(route)
         }
     }
 
@@ -377,7 +370,7 @@ final class MappingEngine: @unchecked Sendable {
         } else {
             tapAct = effectiveAction(b?.tap)
         }
-        let layerAct = layer != 0 ? effectiveAction(b?.layers?["\(layer)"]) : nil
+        let layerAct = layer != 0 ? effectiveAction(b?.layers?["\(layer)"] ?? b?.tap) : nil
         return EffectiveKeySnapshot(
             layer: layer,
             tap: tapAct,
@@ -691,7 +684,7 @@ final class MappingEngine: @unchecked Sendable {
             return
 
         case .consumed:
-            // 双击第二次按压 / 跨应用取消 / 被手势吞：松开只复位；若仍持有瞬时层则确保回落。
+            // 双击第二次按压 / 跨应用取消 / 同应用绑定变更：松开只复位；若仍持有瞬时层则确保回落。
             if momentaryOwner == key {
                 clearMomentary()
             }
@@ -755,7 +748,7 @@ final class MappingEngine: @unchecked Sendable {
             // 无论是否启用长按删除全部，短按都必须是普通 Delete。
             action = .keyStroke(key: "delete", mods: [])
         } else if layer == 0, let arrow = Self.nativeArrowName[key] {
-            // 通常由 TapEngine 原生直通；OK 手势未命中等回退路径仍保持光标语义。
+            // 通常由 TapEngine 原生直通；绑定了长按或双击的方向键短按时仍保持原生光标语义。
             action = .keyStroke(key: arrow, mods: [])
         } else {
             action = b?.tap
@@ -937,10 +930,6 @@ final class MappingEngine: @unchecked Sendable {
         guard let action = effectiveAction(binding(for: key)?.double) else { return nil }
         guard effectiveLayer == 0 else { return action }
         return key == .back ? nil : action
-    }
-
-    private func isDirection(_ k: RemoteKey) -> Bool {
-        k == .up || k == .down || k == .left || k == .right
     }
 
     private func log(_ msg: String) {
@@ -1210,6 +1199,34 @@ extension MappingEngine {
             down(engine, .ok); clock.advance(100); down(engine, .up)
             up(engine, .up); clock.advance(100); up(engine, .ok)
             expect(runner.actions == [.system("mission_control")], "G profile slot overlay inherits momentary layer 3")
+        }
+
+        // 审查回归 3：层 2 中将 layers["2"] 在 Action.none 与 nil（回退 tap）之间热切换时，在途 .down 按压必须作废置 .consumed。
+        do {
+            var cfg = MappingConfig()
+            cfg.settings.holdMs = 100
+            cfg.settings.doubleMs = 0
+            cfg.profiles["global"] = [
+                "tv": KeyBinding(tap: .layerToggle(2)),
+                "home": KeyBinding(tap: .layerToggle(2), layers: ["2": .none]),
+            ]
+            let clock = ManualClock()
+            let runner = RecordingRunner()
+            let engine = MappingEngine(config: cfg, runner: runner, delegate: nil,
+                                       dispatch: { $0() },
+                                       scheduleAfter: { ms, work in clock.schedule(ms, work) })
+            // 进入锁定层 2
+            down(engine, .tv); up(engine, .tv)
+            let enteredL2 = engine.tapRoute.effectiveLayer == 2
+            // 层 2 内按住 home（当前 layers["2"] == Action.none，不回退 tap）
+            down(engine, .home)
+            // 按住期间热更新配置移除 layers["2"]（改为 nil，将回退到 tap = .layerToggle(2)）
+            cfg.profiles["global"]?["home"] = KeyBinding(tap: .layerToggle(2), layers: nil)
+            engine.setConfig(cfg)
+            // 松开 home：在途按压已因层内实际动作变化被置 .consumed，绝不得触发回退 .layerToggle(2) 退出层 2
+            up(engine, .home)
+            expect(enteredL2 && engine.tapRoute.effectiveLayer == 2,
+                   "H layer 2 Action.none <-> nil hot reload cancels in-flight down press")
         }
     }
 

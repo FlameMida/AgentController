@@ -16,7 +16,7 @@ struct SlotResolution: Equatable {
 }
 
 /// 槽位来源解析与「恢复继承」（spec「App 场景槽位显示来源并可恢复继承」）。
-/// 合并语义与 `MappingDetailResolver.binding` 一致：逐槽位覆盖，手势 / 模式字典逐键合并。
+/// 合并语义与 `MappingDetailResolver.binding` 一致：逐槽位覆盖，模式字典逐键合并。
 enum SlotResolver {
 
     static func value(of binding: KeyBinding?, slot: MappingSlot) -> Action? {

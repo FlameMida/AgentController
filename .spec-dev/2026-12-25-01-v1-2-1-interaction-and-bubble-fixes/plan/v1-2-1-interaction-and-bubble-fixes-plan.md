@@ -496,6 +496,20 @@
 - 偏差记录：
   - 小偏差（环境）：本机仅安装 CommandLineTools（Swift 6.4.4，无完整 Xcode.app，缺 `SwiftUIMacros` 插件），经用户明确确认沿用项目 `#1`–`#5` 验证流程：本地执行 `swiftc -parse` / 过滤 `SwiftUIMacros` 的 `-typecheck`，并推送特性分支至 GitHub Actions `macos-26` CI 执行真实 `./build.sh` 与 `--self-test`。
   - 小偏差（T01 范围补齐）：除 T01 列表外一并清理了同目录下含旧 OK 手势条目的 `2026-10-29-01-settings-ui-redesign/{open-questions.md,plan/tasks/T09.md,acceptance/acceptance-report.md}`，使全仓（除本特性目录与 CHANGELOG）零陈旧契约残留。
-- 任务外发现：[执行时填写]
-- Requirement 对账：[执行时填写]
-- 实际交付方式：[执行时填写]
+- 任务外发现：
+  - `Sources/AgentController/App/AppServices.swift` 当前已达 4,400+ 行（含内联 `VoiceBridgeApp`/`KeyMapperApp` `selfCheck`），后续可考虑将内联自测拆分至独立文件以改善可读性（超出本计划范围，未改动）。
+  - `Sources/AgentController/Audio/AudioBridge.swift:337, 351` 在 macOS 27 SDK 下存在既有 `AVAudioEngine.connect` / `audioUnit` 废弃告警（非本次引入，未改动）。
+- Requirement 对账：
+  - REMOVED「按住 OK 组合键与层 1 快捷控制入口」→ T01 / T02（已交付）
+  - ADDED「配置前向迁移（v14→v15）彻底清理层 1 数据、引用与空字典键」→ T02（已交付）
+  - MODIFIED 1「单键检查器主槽位与生效场景继承槽位编辑」→ T02 / T03（已交付）
+  - MODIFIED 2「遥控器舞台标签、HUD/详情过滤与结构化 `LayerState` 统一退出提示」→ T02 / T03（已交付）
+  - MODIFIED 3「基础态方向键的长按/双击触发与跨激活同步取消」→ T04 / T07 / T08（已交付）
+  - MODIFIED 4「安全输入模式防误触收口、语音全链路门控与三分支收敛式设备协调」→ T05 / T07（已交付）
+  - MODIFIED 5「菜单栏气泡与屏底 HintBar 精准首帧定位与同步整体退场」→ T06（已交付）
+  - MODIFIED 6「复合宿主场景双通道分离、不可变语音路由快照、首轮定型状态机与单锁容错」→ T07 / T08（已交付）
+- 独立只读审查处置（2 位只读审查子代理：`5714622...af3be89`）：
+  - 高危 1 项（CLI 无 `--keys` 纯语音模式误用默认空快照覆写 `VoiceTrigger.config`）：先写复现红灯测试后修复转绿。
+  - 中危 5 项（`KeyMapperApp.deliverScene` 外部激活切代并发竞态、`MappingEngine.effectiveKeySnapshot` 层 2 `Action.none`/`nil` 折叠、`TapEngine` 进入 `.secureInputBase` 双重 `exitNonBaseModes`、`FloatingBadgeController.panelFrameHistory` 生产无界增长、`GeneralPage` 残留「混合安全接管」旧标题）：全部核实成立并先补测试后修复转绿。
+  - 低危 3 项（`applyRoutingSnapshot` 空闲分支 `fx.stopATVV == nil` 守卫、无用字段/死代码及过时 OK 组合注释清理、`resolveVoiceShortTapAction` 统一 `effectiveAction`）：一并清理。
+- 实际交付方式：[待用户在收尾询问门确认]

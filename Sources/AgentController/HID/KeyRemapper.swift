@@ -567,8 +567,6 @@ final class TapEngine: @unchecked Sendable {
     var onSecureInputChanged: ((Bool) -> Void)?
     /// Secure Input 对语音全链路的独立门控回调（即使 makeTap() 失败仍独立探测推送）。
     var onVoiceSecureBlockChanged: ((Bool) -> Void)?
-    /// 进入 .secureInputBase 时退出非基础态回调。
-    var onEnterSecureInputBase: (() -> Void)?
     /// 可注入 hidutil 执行器（生产默认系统 hidutil，单测可注入模拟表）。
     var hidutilRunner: KeyRemapper.HidutilRunner = KeyRemapper.defaultHidutilRunner
     /// 可注入 tap 构造器（nil 走真实 makeTap；单测返回 nil 模拟无辅助功能权限）。
@@ -681,7 +679,6 @@ final class TapEngine: @unchecked Sendable {
         }
         if snap.enteredSecureBase {
             router?.exitNonBaseModes(reason: "进入安全输入保护态")
-            onEnterSecureInputBase?()
         }
         return snap
     }

@@ -501,8 +501,7 @@ func defaultConfig(voiceProbes: [VoiceToolID: VoiceProbeResult]? = nil) -> Mappi
     //   系统导航：Home 单击=调度中心（左右切桌面）、长按=映射教程浮层；
     //             菜单单击=窗口选择器浮层、长按=系统功能菜单浮层。
     //   App 专用：TV 单击=进/出 App 控制模式（层2+HUD）、长按=App 轮盘浮层（停留式）。
-    //   零同按组合：单手拇指操作，「按住 A 再按 B」（OK+方向手势、OK 长按瞬时层）
-    //   不进默认配置；引擎能力保留，供高级用户自配。层1 数据保留但默认无入口。
+    //   零同按组合：单手拇指操作，已彻底移除实机不支持的按住 OK 组合键与层 1。
     var cfg = MappingConfig()
     let probes = voiceProbes ?? VoiceHotkeyProber.probeAll()
     cfg.voiceProfiles = ["global": defaultVoiceRule(probes: probes)]
@@ -830,7 +829,7 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
                 if fx.stopATVV == nil && !pendingHoldGate && !sessionActive {
                     fx.cancelMicOpenToken = invalidateMicEligibilityLocked()
                 }
-            } else if !physicalVoiceDown && !pendingHoldGate && !sessionActive && next != oldSnapshot {
+            } else if fx.stopATVV == nil && !physicalVoiceDown && !pendingHoldGate && !sessionActive && next != oldSnapshot {
                 fx.cancelMicOpenToken = invalidateMicEligibilityLocked()
             }
             // 4) sessionEngaged == true 的录音会话保留原 sessionSnapshot 正常松手收尾。
@@ -900,8 +899,8 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
     }
 
     static func resolveVoiceShortTapAction(config: MappingConfig, profile: String) -> Action? {
-        guard let tap = SlotResolver.binding(in: config, profile: profile, key: .voice)?.tap,
-              tap != .voice, tap != .none else { return nil }
+        guard let tap = effectiveAction(SlotResolver.binding(in: config, profile: profile, key: .voice)?.tap),
+              tap != .voice else { return nil }
         return tap
     }
 
@@ -1525,7 +1524,7 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
         if doTrig {
             let cfg: VoiceTriggerConfig? = hasAppliedRoutingSnapshot
                 ? (sessionSnapshot?.triggerConfig ?? _routingSnapshot.triggerConfig)
-                : (resolveTriggerConfig?() ?? sessionSnapshot?.triggerConfig)
+                : resolveTriggerConfig?()
             triggerBeginHandler(cfg)
         }
     }
@@ -2385,6 +2384,31 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
                        "开麦令牌承接、无会话空闲短按与防跨阻断复活（案例 E ①(a)(b)(c)(d) 与 ②）",
                        detail: "e1=\(e1OK) a=\(e1aOK) b=\(e1bOK) c=\(e1cOK) d=\(e1dOK) e2=\(e2OK)")
         }
+
+        // ============================================================
+        // 审查回归 1：CLI 纯语音模式（未调用 applyRoutingSnapshot 且 resolveTriggerConfig == nil）不覆写 VoiceTrigger.config
+        // ============================================================
+        do {
+            var receivedCfg: VoiceTriggerConfig? = VoiceTriggerConfig(keyName: "sentinel")
+            var trigCount = 0
+            let cliApp = VoiceBridgeApp(
+                outputName: nil, wavPath: nil, gainDB: 0, verbose: false,
+                forwardAudio: true, triggerVoiceTool: true, primarySink: RecordingSink(),
+                micEngageDetailed: { .switched(previous: 1) }, micSwitchSettleMs: 0, micRestore: {},
+                onTriggerBegin: { cfg in
+                    trigCount += 1
+                    receivedCfg = cfg
+                },
+                onTriggerEnd: {}
+            )
+            cliApp.voiceActiveNotifyDispatch = { $0() }
+            cliApp.atvvVoiceStarted(streamGeneration: 101)
+            cliApp.atvvAudioFrame(sampleFrame, sync: nil)
+            cliApp.atvvVoiceStopped()
+            ctx.expect(trigCount == 1 && receivedCfg == nil,
+                       "CLI 纯语音模式不传默认快照覆写 VoiceTrigger.config",
+                       detail: "trigCount=\(trigCount) received=\(String(describing: receivedCfg))")
+        }
     }
 
     // MARK: - V1.2.1 T07 多设备不可变锁存、按设备异常断连、双层流代际隔离与学习模式边界（hid 套件）
@@ -2672,18 +2696,25 @@ final class VoiceBridgeApp: ATVVBridgeDelegate {
                     app2.handlePhysicalVoiceKey(isDown: true, deviceID: 1, nowNs: 1_610_000_000)
                     app2.resetPhysicalVoicePress(deviceID: 1, reason: "A2 disc", nowNs: 1_620_000_000)
                 case 4:
-                    // B 在 hold 策略下按下 → 换快照 → B 松手（与 A 尾音先结束变体）
+                    // B 在 hold 策略下按下 → 换快照 → B 松手（覆盖 A 尾音先结束与 A 尾音未结束两种变体）
                     app2.applyRoutingSnapshot(VoiceRoutingSnapshot(policy: .hold(thresholdMs: 450), shortTapAction: macroA, triggerConfig: toolA, activationEpoch: 1))
                     app2.handlePhysicalVoiceKey(isDown: true, deviceID: 2, nowNs: 1_550_000_000)
                     app2.applyRoutingSnapshot(VoiceRoutingSnapshot(policy: .hold(thresholdMs: 450), shortTapAction: nil, triggerConfig: toolB, activationEpoch: 2))
-                    app2.atvvVoiceStopped() // A 尾音先结束
+                    app2.atvvVoiceStopped() // 变体 1：A 尾音先结束再 B 松手
                     app2.handlePhysicalVoiceKey(isDown: false, deviceID: 2, nowNs: 1_600_000_000)
                     return tails.count == 1 && tails[0].0 == 180 && tails[0].1 == 80 && stops == 0 && shorts.isEmpty
+                case 5:
+                    // 变体 2：A 尾音仍在进行中，B 按下 → 换快照 → B 先松手，A 原尾音零干扰且零旧短按
+                    app2.applyRoutingSnapshot(VoiceRoutingSnapshot(policy: .hold(thresholdMs: 450), shortTapAction: macroA, triggerConfig: toolA, activationEpoch: 1))
+                    app2.handlePhysicalVoiceKey(isDown: true, deviceID: 2, nowNs: 1_550_000_000)
+                    app2.applyRoutingSnapshot(VoiceRoutingSnapshot(policy: .hold(thresholdMs: 450), shortTapAction: nil, triggerConfig: toolB, activationEpoch: 2))
+                    app2.handlePhysicalVoiceKey(isDown: false, deviceID: 2, nowNs: 1_600_000_000)
+                    return tails.count == 1 && tails[0].0 == 180 && tails[0].1 == 80 && stops == 0 && sink.stops == 0 && shorts.isEmpty
                 default: break
                 }
                 return tails.count == 1 && tails[0].0 == 180 && tails[0].1 == 80 && stops == 0 && sink.stops == 0 && shorts.isEmpty
             }
-            let c4d14OK = runCase4dSub(1) && runCase4dSub(2) && runCase4dSub(3) && runCase4dSub(4)
+            let c4d14OK = runCase4dSub(1) && runCase4dSub(2) && runCase4dSub(3) && runCase4dSub(4) && runCase4dSub(5)
 
             // ④(d) ⑤ BLE 流内重入 0x04 AUDIO_START 保留原尾音定时器 & ⑥ 迟到 s1 请求在 s2 启动后被丢弃
             var tx4d: [[UInt8]] = []
@@ -2867,7 +2898,6 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     let verbose: Bool
 
     /// GUI 状态反馈钩子。
-    var onLayerChanged: ((Int) -> Void)?
     var onSeizeState: ((Bool) -> Void)?
     /// 引擎路径上的每个按键事件（GUI「按下即亮」）。回调线程=事件来源线程。
     var onButtonEvent: ((ButtonEvent) -> Void)?
@@ -2912,12 +2942,12 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     /// 按终端宿主 Bundle ID 跨切窗记录“是否在本地 ps 见过前台 claude”，用于跨切窗退出后立刻清理旧 Hook。
     private var sawClaudeProcessInHost: Set<String> = []
     private var lastSnapshot: SceneProbeSnapshot?
-    private var lastSnapshotGeneration: UInt64 = 0
     private var consecutiveProbeFailures: Int = 0
     private var probePhase: ActivationProbePhase = .settled
     private var activationGeneration: UInt64 = 0
     private var stateSequence: UInt64 = 0
     private var lastDeliveredInputSequence: UInt64 = 0
+    private var lastDeliveredExternalGeneration: UInt64 = 0
     private var lastDeliveredUISequence: UInt64 = 0
     private var lastPublishedUIScene: ResolvedScene?
     private let probeQueue = DispatchQueue(label: "com.agentcontroller.scene.probe", qos: .utility)
@@ -3029,20 +3059,41 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
         }
     }
 
-    private func scheduleFirstProbeFallbackLocked(generation: UInt64, now: Date) {
-        fallbackCancel?()
-        fallbackCancel = nil
+    /// 在释放 sceneLock 之后调度首轮 250ms 宿主兜底，确保即便注入同步调度器也绝不重入 sceneLock 或早于 0ms 切代。
+    private func scheduleFirstProbeFallbackIfAwaiting(generation: UInt64, now: Date) {
         let ms = max(0, firstProbeFallbackMs)
+        let shouldSchedule: Bool = sceneLock.withLock {
+            guard !isInvalidated, generation == activationGeneration else { return false }
+            guard case .awaitingFirstProbe = probePhase else { return false }
+            return true
+        }
+        guard shouldSchedule else { return }
+
         if let scheduler = fallbackScheduler {
-            fallbackCancel = scheduler(ms) { [weak self] in
+            let cancel = scheduler(ms) { [weak self] in
                 self?.handleFirstProbeFallback(generation: generation, now: now.addingTimeInterval(Double(ms) / 1000.0))
+            }
+            sceneLock.withLock {
+                if !isInvalidated && activationGeneration == generation,
+                   case .awaitingFirstProbe = probePhase {
+                    fallbackCancel = cancel
+                } else {
+                    cancel()
+                }
             }
         } else {
             let work = DispatchWorkItem { [weak self] in
                 self?.handleFirstProbeFallback(generation: generation, now: Date())
             }
-            fallbackCancel = { work.cancel() }
-            fallbackQueue.asyncAfter(deadline: .now() + .milliseconds(ms), execute: work)
+            let registered: Bool = sceneLock.withLock {
+                guard !isInvalidated, generation == activationGeneration,
+                      case .awaitingFirstProbe = probePhase else { return false }
+                fallbackCancel = { work.cancel() }
+                return true
+            }
+            if registered {
+                fallbackQueue.asyncAfter(deadline: .now() + .milliseconds(ms), execute: work)
+            }
         }
     }
 
@@ -3052,7 +3103,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     private func activateExternalAppCore(bundleID: String?, appName: String?, now: Date = Date()) -> UInt64 {
         let quick = SceneProbeSnapshot(bundleID: bundleID, appName: appName)
         let isComposite = SceneMatcher.needsAsyncProbe(bundleID: bundleID)
-        let plan: (gen: UInt64, scene: ResolvedScene, seq: UInt64, emitUI: Bool)? = sceneLock.withLock {
+        let plan: (gen: UInt64, scene: ResolvedScene, seq: UInt64, emitUI: Bool, needsFallback: Bool)? = sceneLock.withLock {
             guard !isInvalidated else { return nil }
             fallbackCancel?()
             fallbackCancel = nil
@@ -3073,15 +3124,12 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
 
             if isComposite {
                 lastSnapshot = nil
-                lastSnapshotGeneration = gen
                 probePhase = .awaitingFirstProbe(host: quick)
-                scheduleFirstProbeFallbackLocked(generation: gen, now: now)
-                return (gen, hostScene, seq, false)
+                return (gen, hostScene, seq, false, true)
             } else {
                 lastSnapshot = quick
-                lastSnapshotGeneration = gen
                 probePhase = .settled
-                return (gen, hostScene, seq, true)
+                return (gen, hostScene, seq, true, false)
             }
         }
         guard let plan else { return currentActivationGeneration }
@@ -3089,7 +3137,10 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                      sequence: plan.seq,
                      emitInput: true,
                      emitUI: plan.emitUI,
-                     externalActivation: true)
+                     externalGeneration: plan.gen)
+        if plan.needsFallback {
+            scheduleFirstProbeFallbackIfAwaiting(generation: plan.gen, now: now)
+        }
         return plan.gen
     }
 
@@ -3100,7 +3151,6 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
             fallbackCancel = nil
             probePhase = .fallbackApplied(host: host)
             lastSnapshot = host
-            lastSnapshotGeneration = generation
             let hostScene = SceneMatcher.resolve(
                 snapshot: host,
                 configuredProfiles: configuredProfileIDs,
@@ -3113,7 +3163,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
             return (hostScene, stateSequence)
         }
         if let o = outcome {
-            deliverScene(o.scene, sequence: o.seq, emitInput: true, emitUI: true, externalActivation: false)
+            deliverScene(o.scene, sequence: o.seq, emitInput: true, emitUI: true, externalGeneration: nil)
         }
     }
 
@@ -3177,7 +3227,6 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                 fallbackCancel?()
                 fallbackCancel = nil
                 probePhase = .settled
-                lastSnapshotGeneration = activationGeneration
                 let effectiveSnap: SceneProbeSnapshot
                 if failed {
                     consecutiveProbeFailures = 1
@@ -3202,7 +3251,6 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
             case .fallbackApplied(let host):
                 // 250ms 兜底后首轮迟到返回：无论命中子场景、普通宿主还是失败，一律迁至 .settled。
                 probePhase = .settled
-                lastSnapshotGeneration = activationGeneration
                 let effectiveSnap: SceneProbeSnapshot
                 if failed {
                     consecutiveProbeFailures = 1
@@ -3236,7 +3284,6 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                     // 第 3 次连续失败：原子覆写 lastSnapshot 为干净宿主快照并清该宿主旧 Hook，防止后续 Hook/updateConfig 回弹。
                     let clean = Self.cleanHostSnapshot(from: snapshot)
                     lastSnapshot = clean
-                    lastSnapshotGeneration = activationGeneration
                     if let bid = snapshot.bundleID,
                        recentClaudeHookBundleID == nil || recentClaudeHookBundleID == bid {
                         recentClaudeHookAt = nil
@@ -3261,7 +3308,6 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                     updateClaudeProcessTrackingLocked(snapshot: snapshot)
                 }
                 lastSnapshot = snapshot
-                lastSnapshotGeneration = activationGeneration
                 let next = SceneMatcher.resolve(
                     snapshot: snapshot,
                     configuredProfiles: configuredProfileIDs,
@@ -3281,7 +3327,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                          sequence: outcome.seq,
                          emitInput: outcome.emitInput,
                          emitUI: outcome.emitUI,
-                         externalActivation: false)
+                         externalGeneration: nil)
         }
         return outcome.scene
     }
@@ -3290,22 +3336,28 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                               sequence: UInt64,
                               emitInput: Bool,
                               emitUI: Bool,
-                              externalActivation: Bool) {
+                              externalGeneration: UInt64?) {
         deliveryLock.lock()
         defer { deliveryLock.unlock() }
         let invalidated = sceneLock.withLock { isInvalidated }
         guard !invalidated else { return }
 
-        let profileArg = scene.profileID == "global" ? nil : scene.profileID
-        if emitInput && sequence > lastDeliveredInputSequence {
-            lastDeliveredInputSequence = sequence
-            let epoch: UInt64
-            if externalActivation {
-                epoch = engine.switchActiveProfileForExternalActivation(profileArg)
-            } else {
-                engine.setActiveProfile(profileArg)
-                epoch = engine.currentActivationEpoch()
+        if let extGen = externalGeneration, extGen > lastDeliveredExternalGeneration {
+            // 外部应用切换独立按 externalGeneration 保底：即便并发 updateConfig 抢先推进 stateSequence，
+            // 仍必须同步执行 switchActiveProfileForExternalActivation 递增 activationEpoch 并作废旧 App 全部定时器。
+            lastDeliveredExternalGeneration = extGen
+            if sequence > lastDeliveredInputSequence {
+                lastDeliveredInputSequence = sequence
             }
+            let latestScene = sceneLock.withLock { _activeScene }
+            let latestProfile = latestScene.profileID == "global" ? nil : latestScene.profileID
+            let epoch = engine.switchActiveProfileForExternalActivation(latestProfile)
+            onInputRoutingSceneChanged?(latestScene, epoch)
+        } else if emitInput && sequence > lastDeliveredInputSequence {
+            lastDeliveredInputSequence = sequence
+            let profileArg = scene.profileID == "global" ? nil : scene.profileID
+            engine.setActiveProfile(profileArg)
+            let epoch = engine.currentActivationEpoch()
             onInputRoutingSceneChanged?(scene, epoch)
         }
         if emitUI && sequence > lastDeliveredUISequence {
@@ -3352,7 +3404,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
             }
         }
         if let o = outcome {
-            deliverScene(o.scene, sequence: o.seq, emitInput: o.emitInput, emitUI: o.emitUI, externalActivation: false)
+            deliverScene(o.scene, sequence: o.seq, emitInput: o.emitInput, emitUI: o.emitUI, externalGeneration: nil)
         }
     }
 
@@ -3399,7 +3451,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
             return (next, true, true, stateSequence)
         }
         if let o = outcome {
-            deliverScene(o.scene, sequence: o.seq, emitInput: o.emitInput, emitUI: o.emitUI, externalActivation: false)
+            deliverScene(o.scene, sequence: o.seq, emitInput: o.emitInput, emitUI: o.emitUI, externalGeneration: nil)
         }
     }
 
@@ -3482,7 +3534,6 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     func mappingLog(_ message: String) { if verbose { log("MAP \(message)") } }
     func layerChanged(_ layer: Int) {
         log("层 → \(layer)")
-        onLayerChanged?(layer)
     }
 
     // MARK: - V1.2.1 T08 复合宿主双通道切换、首轮定型状态机与单锁防倒灌容错自测
@@ -3716,9 +3767,16 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
             let caseDOK = noPrematureUIAfterHook && noPrematureUIAfterCfg
                 && uiScenes.map(\.profileID) == [SceneCatalog.claudeCodeID]
 
-            ctx.expect(caseAOK && b1OK && b2OK && caseCOK && caseDOK,
+            // 审查回归 2：即便同步立即触发 fallbackScheduler，也不死锁 sceneLock 且 0ms 外部激活必先递增 activationEpoch
+            let epochBeforeSyncFB = km.engine.currentActivationEpoch()
+            km.fallbackScheduler = { _, fire in fire(); return {} }
+            _ = km.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0.addingTimeInterval(6))
+            let syncFallbackSafeOK = km.engine.currentActivationEpoch() > epochBeforeSyncFB
+                && km.currentProbePhase == .fallbackApplied(host: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux"))
+
+            ctx.expect(caseAOK && b1OK && b2OK && caseCOK && caseDOK && syncFallbackSafeOK,
                        "250ms 兜底、迟到结果统一落 .settled 及等待期 Hook/配置无竞态",
-                       detail: "A=\(caseAOK) B1=\(b1OK) B2=\(b2OK) C=\(caseCOK) D=\(caseDOK)")
+                       detail: "A=\(caseAOK) B1=\(b1OK) B2=\(b2OK) C=\(caseCOK) D=\(caseDOK) syncFB=\(syncFallbackSafeOK)")
         }
 
         // ============================================================
@@ -4105,10 +4163,7 @@ final class AppServices {
             let hid = HIDEngine(delegate: filter)
             hid.setActiveModel(RemoteIdentity.activeModel)
             hid.setUsageOverrides(config.settings.remoteUsageOverrides)
-            // Secure Input 四态与全链路语音门控接线
-            tap.onEnterSecureInputBase = { [weak km] in
-                km?.engine.exitNonBaseModes(reason: "进入安全输入保护态")
-            }
+            // Secure Input 四态与全链路语音门控接线（进入保护态退出非基础态已由 tap.router 统一触发，避免重复派发）
             tap.onMappingModeChanged = { [weak filter] mode, suspended, model in
                 filter?.updateRouting(mode: mode, suspended: suspended, model: model)
             }

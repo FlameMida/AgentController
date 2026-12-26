@@ -1211,6 +1211,8 @@ final class FloatingBadgeController {
     // T06 4 态机检查与注入接口
     private(set) var visibilityPhase: VisibilityPhase = .hidden
     private(set) var animationGeneration: UInt64 = 0
+    /// 仅单测按需开启帧提交记录，生产期默认关闭以防长期运行无界增长。
+    var recordFrameHistoryForTest = false
     private(set) var panelFrameHistory: [CGRect] = []
     var currentPanelAlpha: CGFloat { panel?.alphaValue ?? 0 }
     var isPanelOrderedIn: Bool { panel?.isVisible ?? false }
@@ -1475,7 +1477,9 @@ final class FloatingBadgeController {
             CATransaction.setDisableActions(true)
             panel.setFrame(targetFrame, display: true)
             CATransaction.commit()
-            panelFrameHistory.append(targetFrame)
+            if recordFrameHistoryForTest {
+                panelFrameHistory.append(targetFrame)
+            }
         }
         lastRenderSnapshot = snapshot
 

@@ -334,7 +334,7 @@ struct KeyInspectorView: View {
         .overlay(shape.stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1))
     }
 
-    // MARK: - 底部默认折叠：更多触发（双击 / 导航层 / OK 手势）
+    // MARK: - 底部默认折叠：更多触发（双击 / 导航层）
 
     private var advancedTriggersCard: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)

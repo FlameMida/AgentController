@@ -45,7 +45,7 @@ final class QuickLookUIState: ObservableObject {
     }
 }
 
-/// 一张能完整看到短按、长按、双击、功能模式和 OK 组合的映射表。
+/// 一张能完整看到短按、长按、双击与功能模式的映射表。
 struct MappingDetailView: View {
     let config: MappingConfig
     let profile: String

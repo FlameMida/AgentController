@@ -5087,6 +5087,7 @@ enum SelfTest {
             let manifestJoined = GeneralPage.staticCopyManifest.joined(separator: " | ")
             let manifestOK = !manifestJoined.localizedCaseInsensitiveContains("Seize")
                 && !manifestJoined.contains("独占按键")
+                && !manifestJoined.contains("混合安全接管")
                 && !manifestJoined.contains("(M5)")
                 && manifestJoined.contains("AgentController v\(GeneralPage.fallbackVersion)")
                 && manifestJoined.contains("com.agentcontroller.app")
@@ -5569,6 +5570,7 @@ enum SelfTest {
 
                 // Scenario 1: 冷启动、切文案与右边缘夹紧首帧精准定位（真实 NSHostingView 离屏测宽）
                 let badge = FloatingBadgeController(model: am)
+                badge.recordFrameHistoryForTest = true
                 var currentAnchor = midAnchor
                 badge.anchorOverride = { (currentAnchor, visibleFrame) }
                 badge.reduceMotionOverride = false
@@ -5653,6 +5655,7 @@ enum SelfTest {
                 let bubbleCaseA = abs(showDurNormal - 0.16) < 0.001 && abs(hideDurNormal - 0.18) < 0.001
                     && abs(showDurRM - 0.08) < 0.001 && abs(hideDurRM - 0.08) < 0.001
                     && hidingAlpha0 && hiddenAfterNormal && b2.visibilityPhase == .hidden
+                    && b2.panelFrameHistory.isEmpty
 
                 // 案例 B: .showing 未完成时收到相同快照 show() → 去重先于代际递增，原完成回调正常迁至 .visible
                 b2.reduceMotionOverride = false

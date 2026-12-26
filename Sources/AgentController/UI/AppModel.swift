@@ -380,7 +380,7 @@ final class AppModel: ObservableObject {
     @Published var hudDisplayMode: HUDDisplayMode { didSet { prefsChanged() } }
     @Published var screenRecordingPromptDismissed: Bool { didSet { prefsChanged() } }
 
-    /// Secure Input 混合安全接管与非抢焦提示开关（持久化于 MappingConfig.Settings，缺省为 true）。
+    /// Secure Input 安全防误触保护与提示开关（持久化于 MappingConfig.Settings，缺省为 true）。
     var secureInputTakeoverEnabled: Bool {
         get { config.settings.secureInputTakeoverEnabled ?? true }
         set {
