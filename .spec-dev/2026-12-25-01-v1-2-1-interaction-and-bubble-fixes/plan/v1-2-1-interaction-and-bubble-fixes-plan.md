@@ -459,34 +459,34 @@
   - `KeyMapperApp.ActivationProbePhase`（`.settled` / `.awaitingFirstProbe(host:)` / `.fallbackApplied(host:)`）
   - `LiveSceneProber.runProcessCapture(executable:arguments:timeoutSeconds:) -> Data?`（读超时返回 `nil`）
 
-- [ ] **步骤 1：写失败测试（直译 Spec 3 个 Scenario）**
+- [x] **步骤 1：写失败测试（直译 Spec 3 个 Scenario）**
 
   在 `SelfTest.swift`（`mapping` 与 `health` 套件）新增以下 3 组场景测试：
   1. 「切入运行 agy 的 cmux 或 YouTube Music 的 Chrome 仅发一次气泡，且 0ms 同步切换引擎与完整语音快照」（对应 Spec Requirement 6 Scenario 1 案例 A/B）：案例 A Ghostty 配专属语音工具 A、短按宏与方向长按宏 A，切入运行 `agy` 的 `cmux`（工具 B），`20ms` 并发交错执行 `updateConfig`、首轮探测 `cmux → scene:agy_cli` 与语音首帧触发，再从设置窗切回同一 `cmux` → 断言 `0ms` 即同步取消 Ghostty 定时器并提交 `cmux` 语音快照（`20ms` 绝不触发 Ghostty 宏或跨版本混合策略），结束后 `activeSceneProfileSnapshot`/`voiceRuleStore`/`VoiceBridgeApp._routingSnapshot` 严格一致指向 `(最新配置, scene:agy_cli)` 且仅触发 1 次 `onActiveSceneChanged`，切回触发 0 次多余气泡；案例 B 切入播 YouTube Music 的 Chrome，`80ms` 返回标题 → 仅触发 1 次 `scene:yt_music`；同时验证普通桌面 App（如 Lark）维持 `0ms` 同步切换。
   2. 「250ms 兜底、迟到结果（子场景/普通宿主/失败）统一落 `.settled` 及等待期 Hook/配置无竞态」（对应 Spec Requirement 6 Scenario 2）：案例 A 切入 `cmux` 首轮 `300ms` 返回 `agy` → `250ms` 先发 `cmux`，`300ms` 迁 `.settled` 升级输入/`VoiceRoutingSnapshot`/UI 至 `scene:agy_cli`；案例 B 切入 Chrome（及 WebApp）`250ms` 兜底后 `300ms` 返回普通网页标题及探测失败 → 均迁 `.settled` 更新 `lastSnapshot` 且场景未变零重复气泡；案例 C 切入 `cmux` `100ms` 快切至 `Lark` → 旧探测与旧兜底均按代际丢弃；案例 D 从 Ghostty 切至 `cmux` `100ms` 分别收到 Claude Hook 与 `updateConfig` → Hook 绑 `cmux` 不抢发宿主 UI，`updateConfig` 刷新等待期宿主路由且不重放旧 Ghostty 快照。
   3. 「单临界区防同代际 Hook 倒灌、`ps` 读管道超时判失败与跨切窗 Claude 退出清理」（对应 Spec Requirement 6 Scenario 3）：案例 A `cmux + agy`（及 Chrome + YouTube Music）稳定态并发交错 Hook 重算与第 3 次连续失败回退，紧接 `updateConfig`，再第 4 次新鲜成功恢复 → 第 1–2 次失败防抖保子场景，第 3 次原子覆写 `lastSnapshot` 为干净宿主快照，Hook 与 `updateConfig` 绝不回写旧 `agy` 或递增失败计数，第 4 次恢复并清零计数；案例 B 模拟进程退出码 `0` 但管道读取超过 `150ms` 超时 → `runProcessCapture` 严格返回 `nil`（计失败防抖而非误作 `[]` 清 Hook）；案例 C `cmux + claude` 记录 Hook → 切 Chrome → 后台 Claude 退出 → 切回 `cmux` 首轮 `ps` 返回 `[]` → 凭 `sawClaudeProcessInHost` 立即清过期 Hook 停在 `cmux`（同时保留从未在 `ps` 见 `claude` 时的远程/包装器 Hook 兜底回归）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test mapping health`
   预期：编译通过，上述 3 组测试在切入复合宿主立即发 2 次 `onActiveSceneChanged`、缺少独立 `fallbackQueue` 250ms 兜底与 `.settled` 状态迁移、`runProcessCapture` 管道超时返回空 `Data` 及跨切窗 Claude Hook 残留处失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `SceneMatcher.swift` 修复 `LiveSceneProber.runProcessCapture`：显式检查 `readDone.wait(timeout: .now() + 0.15) == .success`，超时返回 `nil`。
   2. 在 `AppServices.swift` 的 `KeyMapperApp` 拆分 `onInputRoutingSceneChanged` 与 `onActiveSceneChanged`，落地 `ActivationProbePhase`、独立 `fallbackQueue`（`250ms` 兜底）、单临界区 `sceneLock` 非新鲜重算（`noteAgentHookEvent`/`updateConfig`）、3 次连续失败覆写干净宿主快照与按宿主 `sawClaudeProcessInHost` 跨切窗清理。
   3. 在 `AppServices` 落地单向 `voiceRoutingLock → sessionQueue.sync` 不可变 `VoiceRoutingSnapshot` 原子发布器，接入 `onInputRoutingSceneChanged`、`updateConfig` 与语音短按 `bindingEpoch` 复检，并同步 `AppModel`/`GUIAppDelegate` 仅订阅 `onActiveSceneChanged` 驱动气泡与 UI。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test mapping health`
   预期：全部通过（`SELF-TEST PASS`）。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T08): 落地复合宿主双通道场景切换、首轮定型状态机与单锁防倒灌容错"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：复合宿主 0ms 双通道/单气泡/普通桌面同步 + 250ms 兜底与迟到统一落 `.settled` 及等待期 Hook/配置无竞态 + 单临界区防倒灌/`ps` 读管道超时判失败/跨切窗 Claude 退出清理 | 本地原生运行 `t08_check`（直跑生产 `KeyMapperApp.t08CompositeSceneSelfCheck`）红（Scenario 1 `sync0=false race=false ret0=false chrome=false`，Scenario 2 未调度兜底定时器） | `feat(T08)`（本地原生 `t08_check` 8/8 全绿含真实子进程 `>150ms` 管道读超时验证 + 全仓非宏 `typecheck` 0 错误 + 零 Emoji + 零删除测试行）
 
 ---
 

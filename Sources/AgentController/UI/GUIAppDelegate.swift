@@ -346,7 +346,10 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 同步挂接 KeyMapper / MappingEngine / IOHIDOnlyFilter 回调（必须在 services.start() 之后调用）。
     private func wireKeyMapperCallbacks(services: AppServices) {
         guard let km = services.keyMapper, let filter = services.hidFilter else { return }
-        model.noteActiveScene(km.activeScene)
+        // 若启动首刻前台为复合宿主且仍在等待首轮探测定型，交由 onActiveSceneChanged 定型后一次性推送，避免抢发宿主气泡。
+        if km.currentProbePhase == .settled {
+            model.noteActiveScene(km.activeScene)
+        }
         km.engine.onLayerStateChanged = { [weak self] state in
             DispatchQueue.main.async {
                 self?.model.noteLayerState(state)

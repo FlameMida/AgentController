@@ -20,16 +20,21 @@ struct SceneProbeSnapshot: Equatable, Sendable {
     let bundleID: String?
     let appName: String?
     let windowTitle: String?
-    let terminalProcesses: [TerminalProcessInfo]
+    /// nil 表示终端 ps 探测失败（超时或退出码非 0）；[] 表示 ps 明确成功且无后代进程。
+    let terminalProcesses: [TerminalProcessInfo]?
+    /// 浏览器/WebApp AX 窗口标题探测是否成功（false 计入轮询失败防抖）。
+    let windowTitleProbeSucceeded: Bool
 
     init(bundleID: String?,
          appName: String? = nil,
          windowTitle: String? = nil,
-         terminalProcesses: [TerminalProcessInfo] = []) {
+         terminalProcesses: [TerminalProcessInfo]? = [],
+         windowTitleProbeSucceeded: Bool = true) {
         self.bundleID = bundleID
         self.appName = appName
         self.windowTitle = windowTitle
         self.terminalProcesses = terminalProcesses
+        self.windowTitleProbeSucceeded = windowTitleProbeSucceeded
     }
 }
 
@@ -136,7 +141,7 @@ enum SceneMatcher {
 
         // 1) 终端宿主：识别 4 款 CLI Agent
         if FocusInput.isTerminalApp(bundleID) {
-            let fgMatches = detectAgentsFromProcesses(snapshot.terminalProcesses.filter(\.isForegroundProcessGroup))
+            let fgMatches = detectAgentsFromProcesses((snapshot.terminalProcesses ?? []).filter(\.isForegroundProcessGroup))
             let titleMatch = detectAgentFromWindowTitle(lowerTitle)
 
             if let titleMatch, fgMatches.contains(titleMatch) {
@@ -546,31 +551,40 @@ enum LiveSceneProber {
         let bid = app.bundleIdentifier
         let name = app.localizedName
         let pid = app.processIdentifier
-        let title = SceneMatcher.needsAsyncProbe(bundleID: bid) ? focusedWindowTitle(pid: pid) : nil
-        let procs = FocusInput.isTerminalApp(bid) ? terminalDescendants(rootPID: pid) : []
-        return SceneProbeSnapshot(bundleID: bid, appName: name, windowTitle: title, terminalProcesses: procs)
+        let (title, titleOK): (String?, Bool) = SceneMatcher.needsAsyncProbe(bundleID: bid)
+            ? focusedWindowTitle(pid: pid)
+            : (nil, true)
+        let procs: [TerminalProcessInfo]? = FocusInput.isTerminalApp(bid)
+            ? terminalDescendants(rootPID: pid)
+            : []
+        return SceneProbeSnapshot(bundleID: bid,
+                                  appName: name,
+                                  windowTitle: title,
+                                  terminalProcesses: procs,
+                                  windowTitleProbeSucceeded: titleOK)
     }
 
-    private static func focusedWindowTitle(pid: pid_t) -> String? {
+    private static func focusedWindowTitle(pid: pid_t) -> (title: String?, succeeded: Bool) {
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.2)
         var winRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
               let winRef,
               CFGetTypeID(winRef) == AXUIElementGetTypeID() else {
-            return nil
+            return (nil, false)
         }
         let winEl = unsafeBitCast(winRef, to: AXUIElement.self)
         AXUIElementSetMessagingTimeout(winEl, 0.2)
         var titleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(winEl, kAXTitleAttribute as CFString, &titleRef) == .success,
               let title = titleRef as? String else {
-            return nil
+            return (nil, false)
         }
-        return title
+        return (title, true)
     }
 
     /// 有界超时抓取子进程 stdout：异步消费管道防死锁，超时先 SIGTERM 再 SIGKILL，绝不挂死 probeQueue。
+    /// 管道读取超过 150ms 超时或进程非 0 退出一律返回 nil（探测失败），仅退出码为 0 且读完 EOF 才返回 Data。
     static func runProcessCapture(executable: String, arguments: [String], timeoutSeconds: TimeInterval) -> Data? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executable)
@@ -608,16 +622,16 @@ enum LiveSceneProber {
             }
             return nil
         }
-        _ = readDone.wait(timeout: .now() + 0.15)
+        guard readDone.wait(timeout: .now() + 0.15) == .success else { return nil }
         guard p.terminationStatus == 0 else { return nil }
         return readLock.withLock { captured }
     }
 
-    private static func terminalDescendants(rootPID: Int32) -> [TerminalProcessInfo] {
+    private static func terminalDescendants(rootPID: Int32) -> [TerminalProcessInfo]? {
         guard let data = runProcessCapture(executable: "/bin/ps",
                                            arguments: ["-axo", "pid=,ppid=,stat=,command="],
                                            timeoutSeconds: 0.4) else {
-            return []
+            return nil
         }
         // 整机进程命令行可能含非 UTF-8 字节：有损解码保证目标终端进程树仍可正常解析。
         let text = String(decoding: data, as: UTF8.self)

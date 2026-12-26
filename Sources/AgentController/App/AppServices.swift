@@ -2871,13 +2871,37 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     var onSeizeState: ((Bool) -> Void)?
     /// 引擎路径上的每个按键事件（GUI「按下即亮」）。回调线程=事件来源线程。
     var onButtonEvent: ((ButtonEvent) -> Void)?
-    /// 权威生效场景变化钩子（按状态序号严格保序回调，消费方如需改 UI 自行切主线程）。
+    /// 权威生效场景变化钩子（UI 通道：复合宿主等待首轮定型或 250ms 兜底一次发布，普通桌面 App 0ms 同步）。
     var onActiveSceneChanged: ((ResolvedScene) -> Void)?
+    /// 输入与语音路由通道（0ms 同步提交，携带本次同步激活/升级后的 activationEpoch）。
+    var onInputRoutingSceneChanged: ((ResolvedScene, UInt64) -> Void)?
+
+    /// 复合宿主首轮探测定型状态机。
+    enum ActivationProbePhase: Equatable, Sendable {
+        case settled
+        case awaitingFirstProbe(host: SceneProbeSnapshot)
+        case fallbackApplied(host: SceneProbeSnapshot)
+    }
+
+    var firstProbeFallbackMs: Int = 250
+    var fallbackScheduler: ((Int, @escaping () -> Void) -> (() -> Void))?
+
+    var currentProbePhase: ActivationProbePhase { sceneLock.withLock { probePhase } }
+    var currentConsecutiveProbeFailures: Int { sceneLock.withLock { consecutiveProbeFailures } }
+    var currentLastSnapshot: SceneProbeSnapshot? { sceneLock.withLock { lastSnapshot } }
+
+    /// 离线自测驱动外部应用切换（与生产 handleActivatedExternalApp 共用 0ms 同步引擎切代、双通道与首轮定型状态机）。
+    @discardableResult
+    func activateExternalAppForTest(bundleID: String?,
+                                    appName: String?,
+                                    now: Date = Date()) -> UInt64 {
+        activateExternalAppCore(bundleID: bundleID, appName: appName, now: now)
+    }
 
     /// 最近一个「非本进程」的前台应用（防止本 App 自己的设置窗口污染 per-app profile）。
     private(set) var lastExternalApplication: NSRunningApplication?
 
-    /// 权威生效场景状态锁（NSWorkspace 主线程、终端/浏览器后台探测队列与 Hook 线程共享）。
+    /// 权威生效场景状态锁（NSWorkspace 主线程、终端/浏览器后台探测队列、兜底队列与 Hook 线程共享）。
     private let sceneLock = NSLock()
     /// 回调串行锁（仅包覆下发，与 sceneLock 解耦避免重入死锁，并保证并发切场景不乱序倒挂）。
     private let deliveryLock = NSRecursiveLock()
@@ -2885,12 +2909,21 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     private var configuredProfileIDs: Set<String>
     private var recentClaudeHookAt: Date?
     private var recentClaudeHookBundleID: String?
-    private var lastSawClaudeProcess = false
+    /// 按终端宿主 Bundle ID 跨切窗记录“是否在本地 ps 见过前台 claude”，用于跨切窗退出后立刻清理旧 Hook。
+    private var sawClaudeProcessInHost: Set<String> = []
     private var lastSnapshot: SceneProbeSnapshot?
+    private var lastSnapshotGeneration: UInt64 = 0
+    private var consecutiveProbeFailures: Int = 0
+    private var probePhase: ActivationProbePhase = .settled
     private var activationGeneration: UInt64 = 0
     private var stateSequence: UInt64 = 0
-    private var lastDeliveredSequence: UInt64 = 0
+    private var lastDeliveredInputSequence: UInt64 = 0
+    private var lastDeliveredUISequence: UInt64 = 0
+    private var lastPublishedUIScene: ResolvedScene?
     private let probeQueue = DispatchQueue(label: "com.agentcontroller.scene.probe", qos: .utility)
+    /// 独立非阻塞兜底队列：绝不被 probeQueue 上慢 ps / AX 查询阻塞，确保 250ms 宿主兜底准时执行。
+    private let fallbackQueue = DispatchQueue(label: "com.agentcontroller.scene.fallback", qos: .userInitiated)
+    private var fallbackCancel: (() -> Void)?
     private var pollTimer: DispatchSourceTimer?
     private var isInvalidated = false
 
@@ -2984,10 +3017,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     private func handleActivatedExternalApp(_ app: NSRunningApplication) {
         lastExternalApplication = app
         pushMRU(app)
-        let gen = bumpActivationGeneration()
-        // 先用轻量 Bundle ID / 名称立即切换，消除桌面 App 切换延迟；终端/浏览器/WebApp 再异步做内容探测。
-        let quick = SceneProbeSnapshot(bundleID: app.bundleIdentifier, appName: app.localizedName)
-        _ = resolveAndApply(snapshot: quick, expectedGeneration: gen)
+        let gen = activateExternalAppCore(bundleID: app.bundleIdentifier, appName: app.localizedName)
         if SceneMatcher.needsLivePolling(bundleID: app.bundleIdentifier) {
             scheduleAsyncProbe(for: app, generation: gen)
             startLivePolling(for: app, generation: gen)
@@ -2999,69 +3029,363 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
         }
     }
 
-    /// 纯逻辑解析并应用权威场景（可供自测直接驱动快照、代际防倒灌与配置热更新）。
+    private func scheduleFirstProbeFallbackLocked(generation: UInt64, now: Date) {
+        fallbackCancel?()
+        fallbackCancel = nil
+        let ms = max(0, firstProbeFallbackMs)
+        if let scheduler = fallbackScheduler {
+            fallbackCancel = scheduler(ms) { [weak self] in
+                self?.handleFirstProbeFallback(generation: generation, now: now.addingTimeInterval(Double(ms) / 1000.0))
+            }
+        } else {
+            let work = DispatchWorkItem { [weak self] in
+                self?.handleFirstProbeFallback(generation: generation, now: Date())
+            }
+            fallbackCancel = { work.cancel() }
+            fallbackQueue.asyncAfter(deadline: .now() + .milliseconds(ms), execute: work)
+        }
+    }
+
+    /// 外部应用激活核心：普通桌面 App 0ms 同步双通道发布；复合宿主（终端/浏览器/WebApp）0ms 同步切引擎并提交
+    /// 宿主输入与语音快照，UI 通道进入 .awaitingFirstProbe 等待首轮定型或在独立 fallbackQueue 上 250ms 兜底。
+    @discardableResult
+    private func activateExternalAppCore(bundleID: String?, appName: String?, now: Date = Date()) -> UInt64 {
+        let quick = SceneProbeSnapshot(bundleID: bundleID, appName: appName)
+        let isComposite = SceneMatcher.needsAsyncProbe(bundleID: bundleID)
+        let plan: (gen: UInt64, scene: ResolvedScene, seq: UInt64, emitUI: Bool)? = sceneLock.withLock {
+            guard !isInvalidated else { return nil }
+            fallbackCancel?()
+            fallbackCancel = nil
+            activationGeneration &+= 1
+            let gen = activationGeneration
+            consecutiveProbeFailures = 0
+
+            let hostScene = SceneMatcher.resolve(
+                snapshot: quick,
+                configuredProfiles: configuredProfileIDs,
+                recentClaudeHookAt: nil,
+                recentClaudeHookBundleID: nil,
+                now: now
+            )
+            _activeScene = hostScene
+            stateSequence &+= 1
+            let seq = stateSequence
+
+            if isComposite {
+                lastSnapshot = nil
+                lastSnapshotGeneration = gen
+                probePhase = .awaitingFirstProbe(host: quick)
+                scheduleFirstProbeFallbackLocked(generation: gen, now: now)
+                return (gen, hostScene, seq, false)
+            } else {
+                lastSnapshot = quick
+                lastSnapshotGeneration = gen
+                probePhase = .settled
+                return (gen, hostScene, seq, true)
+            }
+        }
+        guard let plan else { return currentActivationGeneration }
+        deliverScene(plan.scene,
+                     sequence: plan.seq,
+                     emitInput: true,
+                     emitUI: plan.emitUI,
+                     externalActivation: true)
+        return plan.gen
+    }
+
+    private func handleFirstProbeFallback(generation: UInt64, now: Date) {
+        let outcome: (scene: ResolvedScene, seq: UInt64)? = sceneLock.withLock {
+            guard !isInvalidated, generation == activationGeneration else { return nil }
+            guard case .awaitingFirstProbe(let host) = probePhase else { return nil }
+            fallbackCancel = nil
+            probePhase = .fallbackApplied(host: host)
+            lastSnapshot = host
+            lastSnapshotGeneration = generation
+            let hostScene = SceneMatcher.resolve(
+                snapshot: host,
+                configuredProfiles: configuredProfileIDs,
+                recentClaudeHookAt: nil,
+                recentClaudeHookBundleID: nil,
+                now: now
+            )
+            _activeScene = hostScene
+            stateSequence &+= 1
+            return (hostScene, stateSequence)
+        }
+        if let o = outcome {
+            deliverScene(o.scene, sequence: o.seq, emitInput: true, emitUI: true, externalActivation: false)
+        }
+    }
+
+    private static func isProbeFailure(_ snapshot: SceneProbeSnapshot) -> Bool {
+        if FocusInput.isTerminalApp(snapshot.bundleID) {
+            return snapshot.terminalProcesses == nil
+        }
+        if SceneMatcher.isBrowserApp(snapshot.bundleID) || SceneMatcher.isWebAppBundle(snapshot.bundleID) {
+            return !snapshot.windowTitleProbeSucceeded
+        }
+        return false
+    }
+
+    private static func cleanHostSnapshot(from snapshot: SceneProbeSnapshot) -> SceneProbeSnapshot {
+        SceneProbeSnapshot(
+            bundleID: snapshot.bundleID,
+            appName: snapshot.appName,
+            windowTitle: nil,
+            terminalProcesses: [],
+            windowTitleProbeSucceeded: true
+        )
+    }
+
+    private func updateClaudeProcessTrackingLocked(snapshot: SceneProbeSnapshot) {
+        guard FocusInput.isTerminalApp(snapshot.bundleID),
+              let bid = snapshot.bundleID,
+              let procs = snapshot.terminalProcesses else {
+            return
+        }
+        let hasClaude = procs.contains {
+            $0.isForegroundProcessGroup && SceneMatcher.matchAgentCommand($0.command) == SceneCatalog.claudeCodeID
+        }
+        if hasClaude {
+            sawClaudeProcessInHost.insert(bid)
+        } else if sawClaudeProcessInHost.contains(bid) {
+            // 跨切窗或当前窗口检测到前台 claude 已退出（含 [] 与 [-zsh]）：立刻移除并清零该宿主旧 Hook。
+            sawClaudeProcessInHost.remove(bid)
+            if recentClaudeHookBundleID == nil || recentClaudeHookBundleID == bid {
+                recentClaudeHookAt = nil
+                recentClaudeHookBundleID = nil
+            }
+        }
+    }
+
+    /// 纯逻辑解析并应用权威场景（可供自测直接驱动快照、代际防倒灌、3 次失败防抖回退与首轮定型）。
     @discardableResult
     func resolveAndApply(snapshot: SceneProbeSnapshot,
                          expectedGeneration: UInt64? = nil,
+                         isFreshProbe: Bool = true,
                          now: Date = Date()) -> ResolvedScene {
-        let outcome: (scene: ResolvedScene, changed: Bool, seq: UInt64) = sceneLock.withLock {
-            guard !isInvalidated else { return (_activeScene, false, 0) }
+        let outcome: (scene: ResolvedScene, emitInput: Bool, emitUI: Bool, seq: UInt64) = sceneLock.withLock {
+            guard !isInvalidated else { return (_activeScene, false, false, 0) }
             if let expectedGeneration, expectedGeneration != activationGeneration {
-                return (_activeScene, false, 0)
+                return (_activeScene, false, false, 0)
             }
-            // 若终端进程树从包含 claude 变为不含 claude（用户已退出 CLI），立即清零旧 Hook 窗口防粘滞。
-            if FocusInput.isTerminalApp(snapshot.bundleID) {
-                if !snapshot.terminalProcesses.isEmpty {
-                    let hasClaude = snapshot.terminalProcesses.contains {
-                        $0.isForegroundProcessGroup && SceneMatcher.matchAgentCommand($0.command) == SceneCatalog.claudeCodeID
+            let failed = isFreshProbe && Self.isProbeFailure(snapshot)
+
+            switch probePhase {
+            case .awaitingFirstProbe(let host):
+                // 首轮探测 < 250ms 返回：无论命中子场景、仅宿主或失败，一律取消兜底并迁至 .settled。
+                fallbackCancel?()
+                fallbackCancel = nil
+                probePhase = .settled
+                lastSnapshotGeneration = activationGeneration
+                let effectiveSnap: SceneProbeSnapshot
+                if failed {
+                    consecutiveProbeFailures = 1
+                    effectiveSnap = Self.cleanHostSnapshot(from: host)
+                } else {
+                    consecutiveProbeFailures = 0
+                    if isFreshProbe { updateClaudeProcessTrackingLocked(snapshot: snapshot) }
+                    effectiveSnap = snapshot
+                }
+                lastSnapshot = effectiveSnap
+                let next = SceneMatcher.resolve(
+                    snapshot: effectiveSnap,
+                    configuredProfiles: configuredProfileIDs,
+                    recentClaudeHookAt: recentClaudeHookAt,
+                    recentClaudeHookBundleID: recentClaudeHookBundleID,
+                    now: now
+                )
+                _activeScene = next
+                stateSequence &+= 1
+                return (next, true, true, stateSequence)
+
+            case .fallbackApplied(let host):
+                // 250ms 兜底后首轮迟到返回：无论命中子场景、普通宿主还是失败，一律迁至 .settled。
+                probePhase = .settled
+                lastSnapshotGeneration = activationGeneration
+                let effectiveSnap: SceneProbeSnapshot
+                if failed {
+                    consecutiveProbeFailures = 1
+                    effectiveSnap = Self.cleanHostSnapshot(from: host)
+                } else {
+                    consecutiveProbeFailures = 0
+                    if isFreshProbe { updateClaudeProcessTrackingLocked(snapshot: snapshot) }
+                    effectiveSnap = snapshot
+                }
+                lastSnapshot = effectiveSnap
+                let next = SceneMatcher.resolve(
+                    snapshot: effectiveSnap,
+                    configuredProfiles: configuredProfileIDs,
+                    recentClaudeHookAt: recentClaudeHookAt,
+                    recentClaudeHookBundleID: recentClaudeHookBundleID,
+                    now: now
+                )
+                let changed = next != _activeScene
+                _activeScene = next
+                guard changed else { return (next, false, false, 0) }
+                stateSequence &+= 1
+                return (next, true, true, stateSequence)
+
+            case .settled:
+                if failed {
+                    consecutiveProbeFailures += 1
+                    if consecutiveProbeFailures < 3 {
+                        // 第 1–2 次轮询探测失败防抖：保留当前子场景与 lastSnapshot。
+                        return (_activeScene, false, false, 0)
                     }
-                    if lastSawClaudeProcess && !hasClaude {
+                    // 第 3 次连续失败：原子覆写 lastSnapshot 为干净宿主快照并清该宿主旧 Hook，防止后续 Hook/updateConfig 回弹。
+                    let clean = Self.cleanHostSnapshot(from: snapshot)
+                    lastSnapshot = clean
+                    lastSnapshotGeneration = activationGeneration
+                    if let bid = snapshot.bundleID,
+                       recentClaudeHookBundleID == nil || recentClaudeHookBundleID == bid {
                         recentClaudeHookAt = nil
                         recentClaudeHookBundleID = nil
                     }
-                    lastSawClaudeProcess = hasClaude
+                    let next = SceneMatcher.resolve(
+                        snapshot: clean,
+                        configuredProfiles: configuredProfileIDs,
+                        recentClaudeHookAt: recentClaudeHookAt,
+                        recentClaudeHookBundleID: recentClaudeHookBundleID,
+                        now: now
+                    )
+                    let changed = next != _activeScene
+                    _activeScene = next
+                    guard changed else { return (next, false, false, 0) }
+                    stateSequence &+= 1
+                    return (next, true, true, stateSequence)
                 }
-            } else {
-                lastSawClaudeProcess = false
-            }
 
-            lastSnapshot = snapshot
-            let next = SceneMatcher.resolve(
-                snapshot: snapshot,
-                configuredProfiles: configuredProfileIDs,
-                recentClaudeHookAt: recentClaudeHookAt,
-                recentClaudeHookBundleID: recentClaudeHookBundleID,
-                now: now
-            )
-            let diff = next != _activeScene
-            _activeScene = next
-            guard diff else { return (next, false, 0) }
-            stateSequence &+= 1
-            return (next, true, stateSequence)
+                if isFreshProbe {
+                    consecutiveProbeFailures = 0
+                    updateClaudeProcessTrackingLocked(snapshot: snapshot)
+                }
+                lastSnapshot = snapshot
+                lastSnapshotGeneration = activationGeneration
+                let next = SceneMatcher.resolve(
+                    snapshot: snapshot,
+                    configuredProfiles: configuredProfileIDs,
+                    recentClaudeHookAt: recentClaudeHookAt,
+                    recentClaudeHookBundleID: recentClaudeHookBundleID,
+                    now: now
+                )
+                let changed = next != _activeScene
+                _activeScene = next
+                guard changed else { return (next, false, false, 0) }
+                stateSequence &+= 1
+                return (next, true, true, stateSequence)
+            }
         }
-        if outcome.changed {
-            deliverResolvedScene(outcome.scene, sequence: outcome.seq)
+        if outcome.emitInput || outcome.emitUI {
+            deliverScene(outcome.scene,
+                         sequence: outcome.seq,
+                         emitInput: outcome.emitInput,
+                         emitUI: outcome.emitUI,
+                         externalActivation: false)
         }
         return outcome.scene
     }
 
-    private func deliverResolvedScene(_ scene: ResolvedScene, sequence: UInt64) {
+    private func deliverScene(_ scene: ResolvedScene,
+                              sequence: UInt64,
+                              emitInput: Bool,
+                              emitUI: Bool,
+                              externalActivation: Bool) {
         deliveryLock.lock()
         defer { deliveryLock.unlock() }
-        guard sequence > lastDeliveredSequence else { return }
         let invalidated = sceneLock.withLock { isInvalidated }
         guard !invalidated else { return }
-        lastDeliveredSequence = sequence
-        engine.setActiveProfile(scene.profileID == "global" ? nil : scene.profileID)
-        onActiveSceneChanged?(scene)
+
+        let profileArg = scene.profileID == "global" ? nil : scene.profileID
+        if emitInput && sequence > lastDeliveredInputSequence {
+            lastDeliveredInputSequence = sequence
+            let epoch: UInt64
+            if externalActivation {
+                epoch = engine.switchActiveProfileForExternalActivation(profileArg)
+            } else {
+                engine.setActiveProfile(profileArg)
+                epoch = engine.currentActivationEpoch()
+            }
+            onInputRoutingSceneChanged?(scene, epoch)
+        }
+        if emitUI && sequence > lastDeliveredUISequence {
+            lastDeliveredUISequence = sequence
+            if lastPublishedUIScene != scene {
+                lastPublishedUIScene = scene
+                onActiveSceneChanged?(scene)
+            }
+        }
     }
 
-    /// 配置热更新：同步引擎与可用场景集合，立即按最近快照重算当前权威场景（如删除官方场景后即时降级）。
+    /// 配置热更新：单次 sceneLock 临界区内重算，绝不回写外部快照、绝不递增失败计数；
+    /// 等待期内刷新宿主输入与语音快照、不重放旧应用快照也不提前发气泡。
     func updateConfig(_ config: MappingConfig, now: Date = Date()) {
         engine.setConfig(config)
-        let outcome: (scene: ResolvedScene?, seq: UInt64) = sceneLock.withLock {
+        let outcome: (scene: ResolvedScene, emitInput: Bool, emitUI: Bool, seq: UInt64)? = sceneLock.withLock {
             configuredProfileIDs = Set(config.profiles.keys)
-            guard !isInvalidated, let snap = lastSnapshot else { return (nil, 0) }
+            guard !isInvalidated else { return nil }
+            switch probePhase {
+            case .awaitingFirstProbe(let host):
+                let hostScene = SceneMatcher.resolve(
+                    snapshot: host,
+                    configuredProfiles: configuredProfileIDs,
+                    recentClaudeHookAt: nil,
+                    recentClaudeHookBundleID: nil,
+                    now: now
+                )
+                _activeScene = hostScene
+                stateSequence &+= 1
+                return (hostScene, true, false, stateSequence)
+            case .settled, .fallbackApplied:
+                guard let snap = lastSnapshot else { return nil }
+                let next = SceneMatcher.resolve(
+                    snapshot: snap,
+                    configuredProfiles: configuredProfileIDs,
+                    recentClaudeHookAt: recentClaudeHookAt,
+                    recentClaudeHookBundleID: recentClaudeHookBundleID,
+                    now: now
+                )
+                guard next != _activeScene else { return nil }
+                _activeScene = next
+                stateSequence &+= 1
+                return (next, true, true, stateSequence)
+            }
+        }
+        if let o = outcome {
+            deliverScene(o.scene, sequence: o.seq, emitInput: o.emitInput, emitUI: o.emitUI, externalActivation: false)
+        }
+    }
+
+    /// 接收外部 Agent Hook 事件（如 Claude Code events.sock）：单次 sceneLock 临界区内读取最新快照原地重算，
+    /// 绝不解锁后携带旧快照倒灌回写，也绝不递增 consecutiveProbeFailures。
+    func noteAgentHookEvent(_ event: AgentEvent, now: Date = Date()) {
+        guard event.kind != .showUI else { return }
+        guard event.source.lowercased().contains("claude") else { return }
+        let outcome: (scene: ResolvedScene, emitInput: Bool, emitUI: Bool, seq: UInt64)? = sceneLock.withLock {
+            guard !isInvalidated else { return nil }
+            if event.kind == .agentDone {
+                recentClaudeHookAt = nil
+                recentClaudeHookBundleID = nil
+            } else {
+                recentClaudeHookAt = now
+                switch probePhase {
+                case .awaitingFirstProbe(let host):
+                    recentClaudeHookBundleID = FocusInput.isTerminalApp(host.bundleID) ? host.bundleID : nil
+                    return nil
+                case .settled, .fallbackApplied:
+                    if let snap = lastSnapshot, FocusInput.isTerminalApp(snap.bundleID) {
+                        recentClaudeHookBundleID = snap.bundleID
+                    } else {
+                        recentClaudeHookBundleID = nil
+                    }
+                }
+            }
+            if case .awaitingFirstProbe = probePhase {
+                return nil
+            }
+            guard let snap = lastSnapshot, FocusInput.isTerminalApp(snap.bundleID) else {
+                return nil
+            }
             let next = SceneMatcher.resolve(
                 snapshot: snap,
                 configuredProfiles: configuredProfileIDs,
@@ -3069,37 +3393,13 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                 recentClaudeHookBundleID: recentClaudeHookBundleID,
                 now: now
             )
-            guard next != _activeScene else { return (nil, 0) }
+            guard next != _activeScene else { return nil }
             _activeScene = next
             stateSequence &+= 1
-            return (next, stateSequence)
+            return (next, true, true, stateSequence)
         }
-        if let scene = outcome.scene {
-            deliverResolvedScene(scene, sequence: outcome.seq)
-        }
-    }
-
-    /// 接收外部 Agent Hook 事件（如 Claude Code events.sock）：活跃态刷新加权窗口，agentDone 清零防粘滞。
-    func noteAgentHookEvent(_ event: AgentEvent, now: Date = Date()) {
-        guard event.kind != .showUI else { return }
-        guard event.source.lowercased().contains("claude") else { return }
-        let recheck: (snap: SceneProbeSnapshot?, gen: UInt64) = sceneLock.withLock {
-            guard !isInvalidated else { return (nil, 0) }
-            if event.kind == .agentDone {
-                recentClaudeHookAt = nil
-                recentClaudeHookBundleID = nil
-            } else {
-                recentClaudeHookAt = now
-                if let snap = lastSnapshot, FocusInput.isTerminalApp(snap.bundleID) {
-                    recentClaudeHookBundleID = snap.bundleID
-                } else {
-                    recentClaudeHookBundleID = nil
-                }
-            }
-            return (lastSnapshot, activationGeneration)
-        }
-        if let snap = recheck.snap, FocusInput.isTerminalApp(snap.bundleID) {
-            _ = resolveAndApply(snapshot: snap, expectedGeneration: recheck.gen, now: now)
+        if let o = outcome {
+            deliverScene(o.scene, sequence: o.seq, emitInput: o.emitInput, emitUI: o.emitUI, externalActivation: false)
         }
     }
 
@@ -3109,7 +3409,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
             let valid = self.sceneLock.withLock { !self.isInvalidated && self.activationGeneration == generation }
             guard valid, !app.isTerminated else { return }
             let snap = LiveSceneProber.probe(app: app)
-            _ = self.resolveAndApply(snapshot: snap, expectedGeneration: generation)
+            _ = self.resolveAndApply(snapshot: snap, expectedGeneration: generation, isFreshProbe: true)
         }
     }
 
@@ -3134,7 +3434,7 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
                     return
                 }
                 let snap = LiveSceneProber.probe(app: app)
-                _ = self.resolveAndApply(snapshot: snap, expectedGeneration: generation)
+                _ = self.resolveAndApply(snapshot: snap, expectedGeneration: generation, isFreshProbe: true)
             }
             pollTimer = timer
             timer.resume()
@@ -3153,6 +3453,8 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
         sceneLock.withLock {
             isInvalidated = true
             activationGeneration &+= 1
+            fallbackCancel?()
+            fallbackCancel = nil
             pollTimer?.cancel()
             pollTimer = nil
         }
@@ -3181,6 +3483,327 @@ final class KeyMapperApp: HIDEngineDelegate, MappingEngineDelegate, @unchecked S
     func layerChanged(_ layer: Int) {
         log("层 → \(layer)")
         onLayerChanged?(layer)
+    }
+
+    // MARK: - V1.2.1 T08 复合宿主双通道切换、首轮定型状态机与单锁防倒灌容错自测
+
+    static func t08CompositeSceneSelfCheck(into ctx: TestContext) {
+        let agyProc = TerminalProcessInfo(pid: 601, ppid: 100, stat: "S+", command: "/Users/me/.local/bin/agy")
+        let claudeProc = TerminalProcessInfo(pid: 602, ppid: 100, stat: "S+", command: "/usr/local/bin/claude")
+        let zshProc = TerminalProcessInfo(pid: 603, ppid: 100, stat: "S+", command: "-zsh")
+        let t0 = Date(timeIntervalSince1970: 3_000_000)
+
+        // ============================================================
+        // Scenario 1: 切入运行 agy 的 cmux / YouTube Music 的 Chrome 仅发一次气泡，0ms 同步切引擎与完整语音快照，普通桌面 App 0ms 同步
+        // ============================================================
+        do {
+            var cfg = defaultConfig()
+            let macroGhostty = Action.macro(steps: [.text("ghostty-hold")])
+            let shortGhostty = Action.macro(steps: [.text("ghostty-short")])
+            cfg.settings.holdMs = 100
+            cfg.profiles[SceneCatalog.ghosttyID]?["up"] = KeyBinding(hold: macroGhostty)
+            cfg.profiles[SceneCatalog.ghosttyID]?["voice"] = KeyBinding(tap: shortGhostty, hold: .voice)
+            cfg.profiles[SceneCatalog.cmuxID]?["voice"] = KeyBinding(hold: .voice)
+            cfg.profiles[SceneCatalog.antigravityCLIID]?["voice"] = KeyBinding(hold: .voice)
+            var vp = cfg.voiceProfiles ?? [:]
+            vp[SceneCatalog.ghosttyID] = VoiceTriggerRule(toolID: "chatterfly", keyName: "f18", mode: "hold")
+            vp[SceneCatalog.cmuxID] = VoiceTriggerRule(toolID: "doubao", keyName: "f19", mode: "hold")
+            vp[SceneCatalog.antigravityCLIID] = VoiceTriggerRule(toolID: "bageshuo", keyName: "f20", mode: "hold")
+            cfg.voiceProfiles = vp
+
+            let km = KeyMapperApp(config: cfg, verbose: false, observeWorkspace: false)
+            final class RecRunner: ActionRunning {
+                var actions: [Action] = []
+                func run(_ action: Action) { actions.append(action) }
+            }
+            let runner = RecRunner()
+            var scheduledEngine: [(Int, () -> Void)] = []
+            var queuedMain: [() -> Void] = []
+            km.engine = MappingEngine(
+                config: cfg,
+                runner: runner,
+                delegate: km,
+                dispatch: { $0() },
+                scheduleAfter: { ms, work in scheduledEngine.append((ms, work)) },
+                mainDispatch: { queuedMain.append($0) }
+            )
+
+            var uiScenes: [ResolvedScene] = []
+            var inputEvents: [(ResolvedScene, UInt64)] = []
+            var fallbacks: [() -> Void] = []
+            km.fallbackScheduler = { _, fire in fallbacks.append(fire); return {} }
+
+            var servicesOpts = AppServices.Options()
+            servicesOpts.perAppVoiceRouting = true
+            let services = AppServices(options: servicesOpts)
+            services.publishVoiceRouting(config: cfg, scene: .global, probes: [:], activationEpoch: km.engine.currentActivationEpoch())
+            km.onInputRoutingSceneChanged = { scene, epoch in
+                inputEvents.append((scene, epoch))
+                services.publishVoiceRouting(config: nil, scene: scene, probes: nil, activationEpoch: epoch)
+            }
+            km.onActiveSceneChanged = { uiScenes.append($0) }
+
+            // 先进入 Ghostty 并按住方向键 .up（启动 hold 定时）
+            let gGhostty = km.activateExternalAppForTest(bundleID: SceneCatalog.ghosttyID, appName: "Ghostty", now: t0)
+            _ = km.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.ghosttyID, appName: "Ghostty", terminalProcesses: [zshProc]),
+                                   expectedGeneration: gGhostty, isFreshProbe: true, now: t0)
+            uiScenes.removeAll(); inputEvents.removeAll(); fallbacks.removeAll(); scheduledEngine.removeAll()
+
+            km.engine.handle(ButtonEvent(key: .up, isDown: true, timeNs: 1_000_000))
+            let epochBeforeSwitch = km.engine.currentActivationEpoch()
+
+            // 切入 cmux（0ms 同步）：必须立即取消 Ghostty hold 定时、递增 epoch、提交 cmux 语音快照，但暂不发 UI 气泡
+            let gCmux = km.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0.addingTimeInterval(1))
+            let epochAt0ms = km.engine.currentActivationEpoch()
+            // 推进 Ghostty 旧 hold 定时器与主线程队列 → 绝不触发 macroGhostty
+            scheduledEngine.forEach { $0.1() }
+            queuedMain.forEach { $0() }
+            let syncCancelledAt0ms = epochAt0ms > epochBeforeSwitch
+                && runner.actions.isEmpty
+                && uiScenes.isEmpty
+                && inputEvents.last?.0.profileID == SceneCatalog.cmuxID
+                && inputEvents.last?.1 == epochAt0ms
+                && services.voiceApp.currentRoutingSnapshot.triggerConfig.keyName == "f19"
+                && services.voiceApp.currentRoutingSnapshot.activationEpoch == epochAt0ms
+                && km.currentProbePhase == .awaitingFirstProbe(host: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux"))
+
+            // 20ms 并发交错执行 updateConfig（改 agy 工具为 f17）、首轮探测 cmux → scene:agy_cli 与语音首帧读取
+            var cfgLatest = cfg
+            cfgLatest.voiceProfiles?[SceneCatalog.antigravityCLIID] = VoiceTriggerRule(toolID: "custom", keyName: "f17", mode: "hold")
+            let group = DispatchGroup()
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                services.publishVoiceRouting(config: cfgLatest)
+                km.updateConfig(cfgLatest, now: t0.addingTimeInterval(1.02))
+                group.leave()
+            }
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = km.resolveAndApply(
+                    snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [agyProc]),
+                    expectedGeneration: gCmux,
+                    isFreshProbe: true,
+                    now: t0.addingTimeInterval(1.02)
+                )
+                group.leave()
+            }
+            group.wait()
+            // 兜底定时器迟到触发（已 .settled）→ 必须静默丢弃
+            fallbacks.forEach { $0() }
+
+            let stateAfterRace = services.voiceRoutingStateSnapshotForTest()
+            let raceConsistentOK = km.currentProbePhase == .settled
+                && km.activeScene.profileID == SceneCatalog.antigravityCLIID
+                && uiScenes.map(\.profileID) == [SceneCatalog.antigravityCLIID]
+                && stateAfterRace.profileID == SceneCatalog.antigravityCLIID
+                && stateAfterRace.storeTriggerKey == "f17"
+                && stateAfterRace.voiceSnapshot.triggerConfig.keyName == "f17"
+
+            // 从设置窗切回同一 cmux（重复激活 cmux + 首轮探测仍为 agy）→ 0 次多余 UI 气泡
+            let gCmuxBack = km.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0.addingTimeInterval(2))
+            _ = km.resolveAndApply(
+                snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [agyProc]),
+                expectedGeneration: gCmuxBack,
+                isFreshProbe: true,
+                now: t0.addingTimeInterval(2.05)
+            )
+            let zeroExtraBubbleOnReturn = uiScenes.count == 1
+
+            // 案例 B: 切入播 YouTube Music 的 Chrome（80ms 返回标题）→ 仅触发 1 次 scene:yt_music
+            uiScenes.removeAll(); fallbacks.removeAll()
+            let gChrome = km.activateExternalAppForTest(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", now: t0.addingTimeInterval(3))
+            let chromeSilentAt0ms = uiScenes.isEmpty
+            _ = km.resolveAndApply(
+                snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", windowTitle: "Song - YouTube Music - Google Chrome", windowTitleProbeSucceeded: true),
+                expectedGeneration: gChrome,
+                isFreshProbe: true,
+                now: t0.addingTimeInterval(3.08)
+            )
+            let chromeOnceOK = chromeSilentAt0ms && uiScenes.map(\.profileID) == [SceneCatalog.youtubeMusicID]
+
+            // 普通桌面 App（Lark）维持 0ms 同步切换（直接 settled + 立刻发布 UI）
+            uiScenes.removeAll(); fallbacks.removeAll()
+            _ = km.activateExternalAppForTest(bundleID: "com.electron.lark", appName: "Lark", now: t0.addingTimeInterval(4))
+            let desktopSyncOK = km.currentProbePhase == .settled && fallbacks.isEmpty
+                && uiScenes.count == 1 && uiScenes.first?.bundleID == "com.electron.lark"
+
+            ctx.expect(syncCancelledAt0ms && raceConsistentOK && zeroExtraBubbleOnReturn && chromeOnceOK && desktopSyncOK,
+                       "复合宿主 0ms 同步切引擎与完整语音快照、首轮定型仅发一次气泡及普通桌面 App 同步切换",
+                       detail: "sync0=\(syncCancelledAt0ms) race=\(raceConsistentOK)(ui=\(uiScenes.count),key=\(stateAfterRace.voiceSnapshot.triggerConfig.keyName)) ret0=\(zeroExtraBubbleOnReturn) chrome=\(chromeOnceOK) desk=\(desktopSyncOK)")
+        }
+
+        // ============================================================
+        // Scenario 2: 250ms 兜底、迟到结果（子场景/普通宿主/失败）统一落 .settled 及等待期 Hook/配置无竞态
+        // ============================================================
+        do {
+            let cfg = defaultConfig()
+            let km = KeyMapperApp(config: cfg, verbose: false, observeWorkspace: false)
+            var uiScenes: [ResolvedScene] = []
+            var inputScenes: [ResolvedScene] = []
+            var fallbacks: [() -> Void] = []
+            km.fallbackScheduler = { _, fire in fallbacks.append(fire); return {} }
+            km.onActiveSceneChanged = { uiScenes.append($0) }
+            km.onInputRoutingSceneChanged = { s, _ in inputScenes.append(s) }
+
+            // 案例 A: cmux 首轮 300ms 返回 agy → 250ms 先发 cmux (.fallbackApplied)，300ms 迁 .settled 升级至 agy
+            let gA = km.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0)
+            let waitA = km.currentProbePhase == .awaitingFirstProbe(host: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux")) && uiScenes.isEmpty
+            if !fallbacks.isEmpty { fallbacks.removeFirst()() } // 250ms 兜底
+            let fbAppliedA = km.currentProbePhase == .fallbackApplied(host: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux"))
+                && uiScenes.map(\.profileID) == [SceneCatalog.cmuxID]
+            _ = km.resolveAndApply(
+                snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [agyProc]),
+                expectedGeneration: gA, isFreshProbe: true, now: t0.addingTimeInterval(0.3)
+            )
+            let caseAOK = waitA && fbAppliedA && km.currentProbePhase == .settled
+                && uiScenes.map(\.profileID) == [SceneCatalog.cmuxID, SceneCatalog.antigravityCLIID]
+                && inputScenes.last?.profileID == SceneCatalog.antigravityCLIID
+
+            // 案例 B: Chrome 250ms 兜底后 300ms 返回普通标题 → 迁 .settled 且零重复气泡；另测探测失败同样迁 .settled 且零重复气泡
+            uiScenes.removeAll(); fallbacks.removeAll()
+            let gB1 = km.activateExternalAppForTest(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", now: t0.addingTimeInterval(1))
+            if !fallbacks.isEmpty { fallbacks.removeFirst()() }
+            _ = km.resolveAndApply(
+                snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", windowTitle: "Docs - Google Chrome", windowTitleProbeSucceeded: true),
+                expectedGeneration: gB1, isFreshProbe: true, now: t0.addingTimeInterval(1.3)
+            )
+            let b1OK = km.currentProbePhase == .settled && uiScenes.map(\.profileID) == [SceneCatalog.chromeID]
+
+            uiScenes.removeAll(); fallbacks.removeAll()
+            let gB2 = km.activateExternalAppForTest(bundleID: "com.google.Chrome.app.testwebapp", appName: "WebApp", now: t0.addingTimeInterval(2))
+            if !fallbacks.isEmpty { fallbacks.removeFirst()() }
+            let uiCountAfterFallbackB2 = uiScenes.count
+            _ = km.resolveAndApply(
+                snapshot: SceneProbeSnapshot(bundleID: "com.google.Chrome.app.testwebapp", appName: "WebApp", windowTitle: nil, windowTitleProbeSucceeded: false),
+                expectedGeneration: gB2, isFreshProbe: true, now: t0.addingTimeInterval(2.3)
+            )
+            let b2OK = km.currentProbePhase == .settled && uiScenes.count == uiCountAfterFallbackB2
+
+            // 案例 C: 切入 cmux 100ms 快切至 Lark → 旧探测与旧兜底均按代际丢弃
+            uiScenes.removeAll(); fallbacks.removeAll()
+            let gC = km.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0.addingTimeInterval(3))
+            let staleFallback = fallbacks.isEmpty ? {} : fallbacks.removeFirst()
+            _ = km.activateExternalAppForTest(bundleID: "com.electron.lark", appName: "Lark", now: t0.addingTimeInterval(3.1))
+            staleFallback()
+            _ = km.resolveAndApply(
+                snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [agyProc]),
+                expectedGeneration: gC, isFreshProbe: true, now: t0.addingTimeInterval(3.2)
+            )
+            let caseCOK = km.activeScene.bundleID == "com.electron.lark" && uiScenes.count == 1
+
+            // 案例 D: Ghostty → cmux 等待期 100ms 收到 Claude Hook 与 updateConfig（删 cmux 配置）
+            // Hook 绑到 cmux 不抢发宿主 UI；updateConfig 刷新等待期宿主输入路由且不重放 Ghostty 旧快照
+            let gGh = km.activateExternalAppForTest(bundleID: SceneCatalog.ghosttyID, appName: "Ghostty", now: t0.addingTimeInterval(4))
+            _ = km.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.ghosttyID, appName: "Ghostty", terminalProcesses: [agyProc]),
+                                   expectedGeneration: gGh, isFreshProbe: true, now: t0.addingTimeInterval(4.05))
+            uiScenes.removeAll(); inputScenes.removeAll(); fallbacks.removeAll()
+            let gD = km.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0.addingTimeInterval(5))
+            km.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s1", cwd: "/tmp", message: "ok"), now: t0.addingTimeInterval(5.1))
+            let noPrematureUIAfterHook = uiScenes.isEmpty
+            var cfgNoCmux = cfg
+            cfgNoCmux.profiles.removeValue(forKey: SceneCatalog.cmuxID)
+            km.updateConfig(cfgNoCmux, now: t0.addingTimeInterval(5.1))
+            let noPrematureUIAfterCfg = uiScenes.isEmpty
+                && km.activeScene.profileID == "global"
+                && km.activeScene.bundleID == SceneCatalog.cmuxID
+                && inputScenes.last?.bundleID == SceneCatalog.cmuxID
+                && inputScenes.last?.profileID == "global"
+            // 首轮探测返回空闲 shell → 命中等待期绑定的 cmux Claude Hook，一次性发布 scene:claude_code
+            _ = km.resolveAndApply(
+                snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [zshProc]),
+                expectedGeneration: gD, isFreshProbe: true, now: t0.addingTimeInterval(5.15)
+            )
+            let caseDOK = noPrematureUIAfterHook && noPrematureUIAfterCfg
+                && uiScenes.map(\.profileID) == [SceneCatalog.claudeCodeID]
+
+            ctx.expect(caseAOK && b1OK && b2OK && caseCOK && caseDOK,
+                       "250ms 兜底、迟到结果统一落 .settled 及等待期 Hook/配置无竞态",
+                       detail: "A=\(caseAOK) B1=\(b1OK) B2=\(b2OK) C=\(caseCOK) D=\(caseDOK)")
+        }
+
+        // ============================================================
+        // Scenario 3: 单临界区防同代际 Hook 倒灌、ps 读管道超时判失败与跨切窗 Claude 退出清理
+        // ============================================================
+        do {
+            let cfg = defaultConfig()
+            let km = KeyMapperApp(config: cfg, verbose: false, observeWorkspace: false)
+            var fallbacks: [() -> Void] = []
+            km.fallbackScheduler = { _, fire in fallbacks.append(fire); return {} }
+
+            // 案例 A: cmux + agy 稳定态：第 1–2 次失败防抖保子场景，第 3 次覆写干净宿主快照回退，
+            // 紧随同代际 Hook 重算与 updateConfig 绝不回写旧 agy 或增加失败计数，第 4 次成功恢复并清零计数
+            let g1 = km.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0)
+            _ = km.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [agyProc]),
+                                   expectedGeneration: g1, isFreshProbe: true, now: t0.addingTimeInterval(0.05))
+            let failedTermSnap = SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", windowTitle: nil, terminalProcesses: nil, windowTitleProbeSucceeded: false)
+            _ = km.resolveAndApply(snapshot: failedTermSnap, expectedGeneration: g1, isFreshProbe: true, now: t0.addingTimeInterval(1))
+            let f1Keep = km.activeScene.profileID == SceneCatalog.antigravityCLIID && km.currentConsecutiveProbeFailures == 1
+            _ = km.resolveAndApply(snapshot: failedTermSnap, expectedGeneration: g1, isFreshProbe: true, now: t0.addingTimeInterval(2))
+            let f2Keep = km.activeScene.profileID == SceneCatalog.antigravityCLIID && km.currentConsecutiveProbeFailures == 2
+            _ = km.resolveAndApply(snapshot: failedTermSnap, expectedGeneration: g1, isFreshProbe: true, now: t0.addingTimeInterval(3))
+            let f3Fallback = km.activeScene.profileID == SceneCatalog.cmuxID
+                && km.currentConsecutiveProbeFailures == 3
+                && km.currentLastSnapshot?.terminalProcesses == []
+            // 紧随同代际 agentDone Hook 与 updateConfig：绝不回弹旧 agy，也不增加 consecutiveProbeFailures
+            km.noteAgentHookEvent(AgentEvent(kind: .agentDone, source: "claude-code", session: "s1", cwd: "/tmp", message: "done"), now: t0.addingTimeInterval(3.1))
+            km.updateConfig(cfg, now: t0.addingTimeInterval(3.2))
+            let noBackfillOrCountBump = km.activeScene.profileID == SceneCatalog.cmuxID
+                && km.currentConsecutiveProbeFailures == 3
+            // 第 4 次新鲜成功恢复并清零失败计数
+            _ = km.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [agyProc]),
+                                   expectedGeneration: g1, isFreshProbe: true, now: t0.addingTimeInterval(4))
+            let f4Recovered = km.activeScene.profileID == SceneCatalog.antigravityCLIID
+                && km.currentConsecutiveProbeFailures == 0
+
+            // 另测 Chrome + YouTube Music 3 次 !windowTitleProbeSucceeded 防抖回退与恢复
+            let gCh = km.activateExternalAppForTest(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", now: t0.addingTimeInterval(5))
+            _ = km.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", windowTitle: "YouTube Music", windowTitleProbeSucceeded: true),
+                                   expectedGeneration: gCh, isFreshProbe: true, now: t0.addingTimeInterval(5.05))
+            let failedChrome = SceneProbeSnapshot(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", windowTitle: nil, windowTitleProbeSucceeded: false)
+            _ = km.resolveAndApply(snapshot: failedChrome, expectedGeneration: gCh, isFreshProbe: true, now: t0.addingTimeInterval(6))
+            _ = km.resolveAndApply(snapshot: failedChrome, expectedGeneration: gCh, isFreshProbe: true, now: t0.addingTimeInterval(7))
+            let chromeKeptAt2 = km.activeScene.profileID == SceneCatalog.youtubeMusicID
+            _ = km.resolveAndApply(snapshot: failedChrome, expectedGeneration: gCh, isFreshProbe: true, now: t0.addingTimeInterval(8))
+            km.updateConfig(cfg, now: t0.addingTimeInterval(8.1))
+            let chromeDroppedAt3 = km.activeScene.profileID == SceneCatalog.chromeID && km.currentConsecutiveProbeFailures == 3
+            let caseAOK = f1Keep && f2Keep && f3Fallback && noBackfillOrCountBump && f4Recovered && chromeKeptAt2 && chromeDroppedAt3
+
+            // 案例 B: 子进程退出码为 0 但后代进程占用 stdout 导致管道读取超 150ms 超时 → runProcessCapture 严格返回 nil
+            let pipeTimeoutResult = LiveSceneProber.runProcessCapture(
+                executable: "/bin/sh",
+                arguments: ["-c", "(sleep 0.45) & exit 0"],
+                timeoutSeconds: 0.5
+            )
+            let caseBOK = pipeTimeoutResult == nil
+
+            // 案例 C: cmux + claude 记录 Hook → 切 Chrome → 后台 Claude 退出 → 切回 cmux 首轮 ps 返回 [] → 立刻清过期 Hook 停在 cmux
+            let kmC = KeyMapperApp(config: cfg, verbose: false, observeWorkspace: false)
+            kmC.fallbackScheduler = { _, _ in {} }
+            let gCm1 = kmC.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0)
+            _ = kmC.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: [claudeProc]),
+                                    expectedGeneration: gCm1, isFreshProbe: true, now: t0.addingTimeInterval(0.1))
+            kmC.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "s2", cwd: "/tmp", message: "wait"), now: t0.addingTimeInterval(0.2))
+            // 切至 Chrome
+            let gChr = kmC.activateExternalAppForTest(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", now: t0.addingTimeInterval(1))
+            _ = kmC.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.chromeID, appName: "Google Chrome", windowTitle: "GitHub", windowTitleProbeSucceeded: true),
+                                    expectedGeneration: gChr, isFreshProbe: true, now: t0.addingTimeInterval(1.1))
+            // 切回 cmux 且首轮 ps 完整成功返回 []（Claude 已在后台退出）
+            let gCm2 = kmC.activateExternalAppForTest(bundleID: SceneCatalog.cmuxID, appName: "cmux", now: t0.addingTimeInterval(2))
+            let backCmux = kmC.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.cmuxID, appName: "cmux", terminalProcesses: []),
+                                               expectedGeneration: gCm2, isFreshProbe: true, now: t0.addingTimeInterval(2.1))
+            // 保留回归：从未在 ps 见 claude 的终端（Ghostty）收到 Hook 后，ps 返回 [-zsh] 仍命中 Hook 兜底
+            let gGhHook = kmC.activateExternalAppForTest(bundleID: SceneCatalog.ghosttyID, appName: "Ghostty", now: t0.addingTimeInterval(3))
+            _ = kmC.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.ghosttyID, appName: "Ghostty", terminalProcesses: [zshProc]),
+                                    expectedGeneration: gGhHook, isFreshProbe: true, now: t0.addingTimeInterval(3.1))
+            kmC.noteAgentHookEvent(AgentEvent(kind: .waitingApproval, source: "claude-code", session: "remote", cwd: "/tmp", message: "ssh"), now: t0.addingTimeInterval(3.2))
+            let remoteHookKept = kmC.resolveAndApply(snapshot: SceneProbeSnapshot(bundleID: SceneCatalog.ghosttyID, appName: "Ghostty", terminalProcesses: [zshProc]),
+                                                     expectedGeneration: gGhHook, isFreshProbe: true, now: t0.addingTimeInterval(3.3))
+            let caseCOK = backCmux.profileID == SceneCatalog.cmuxID && remoteHookKept.profileID == SceneCatalog.claudeCodeID
+
+            ctx.expect(caseAOK && caseBOK && caseCOK,
+                       "单临界区防同代际 Hook 倒灌、ps 读管道超时判失败与跨切窗 Claude 退出清理",
+                       detail: "A=\(caseAOK)(f1=\(f1Keep),f2=\(f2Keep),f3=\(f3Fallback),noBF=\(noBackfillOrCountBump),f4=\(f4Recovered),ch2=\(chromeKeptAt2),ch3=\(chromeDroppedAt3)) B=\(caseBOK) C=\(caseCOK)(back=\(backCmux.profileID),rem=\(remoteHookKept.profileID))")
+        }
     }
 }
 
@@ -3313,10 +3936,12 @@ final class AppServices {
     private(set) var hidEngine: HIDEngine?
     private(set) var started = false
     private let voiceRuleStore = VoiceRuleStore()
-    /// 当前运行时 MappingConfig 缓存（用于在场景切换时重算语音键短按/长按策略）。
-    private let activeConfigLock = NSLock()
+    /// 单向语音路由发布锁：严格遵守 voiceRoutingLock → voiceApp.sessionQueue.sync（绝不在持 sceneLock 时获取，
+    /// 绝不从 sessionQueue 内反向回调），保证 activeConfig/activeScene/voiceRuleStore/VoiceRoutingSnapshot 原子一致。
+    private let voiceRoutingLock = NSLock()
     private var activeConfigSnapshot: MappingConfig?
     private var activeSceneProfileSnapshot: String = "global"
+    private var lastVoiceActivationEpoch: UInt64 = 0
     /// 睡眠/唤醒/设备事件的 observer tokens：stop 时逐个移除（否则旧服务无法释放、
     /// 重新 start 会叠加回调；闭包内一律弱捕获 tap/km 作为第二道防线）。
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -3444,27 +4069,26 @@ final class AppServices {
         if options.keys {
             let config = loadOrCreateConfig(at: options.configPath)
             isAgentHooksEnabled = config.settings.agentHooksEnabled ?? true
-            voiceRuleStore.update(config: config)
-            voiceRuleStore.update(probes: VoiceHotkeyProber.probeAll())
+            let probes = VoiceHotkeyProber.probeAll()
             let km = KeyMapperApp(config: config, verbose: options.verbose, observeWorkspace: false)
-            km.onActiveSceneChanged = { [weak self, weak voiceRuleStore] scene in
-                voiceRuleStore?.update(scene: scene)
-                self?.syncVoiceKeyPolicy(config: nil, sceneProfileID: scene.profileID)
+            // 先播种初始配置与探测结果至 voiceRoutingLock，随后挂双通道并启动前台监听：
+            // 输入路由通道（0ms 同步）原子发布完整 VoiceRoutingSnapshot；UI 通知通道仅驱动 AppModel 与气泡。
+            publishVoiceRouting(config: config,
+                                scene: km.activeScene,
+                                probes: probes,
+                                activationEpoch: km.engine.currentActivationEpoch())
+            km.onInputRoutingSceneChanged = { [weak self] scene, epoch in
+                self?.publishVoiceRouting(config: nil, scene: scene, probes: nil, activationEpoch: epoch)
+            }
+            km.onActiveSceneChanged = { [weak self] scene in
                 self?.onActiveSceneChanged?(scene)
             }
             km.startWorkspaceObservation()
-            voiceRuleStore.update(scene: km.activeScene)
-            syncVoiceKeyPolicy(config: config, sceneProfileID: km.activeScene.profileID)
             voiceApp.onVoiceShortTapActionWithEpoch = { [weak km, weak voiceApp] action, bindingEpoch in
                 DispatchQueue.main.async {
                     guard let voiceApp, !voiceApp.isActionExecutionBlocked else { return }
                     guard let km, km.engine.currentActivationEpoch() == bindingEpoch else { return }
                     km.runner.run(action)
-                }
-            }
-            if options.perAppVoiceRouting {
-                voiceApp.resolveTriggerConfig = { [weak voiceRuleStore] in
-                    voiceRuleStore?.resolve() ?? VoiceTriggerConfig()
                 }
             }
             // app_mru_back 动作出口：切到 MRU 栈里的上一个外部 App（P6 核心侧）。
@@ -3690,9 +4314,9 @@ final class AppServices {
         }
     }
 
-    /// 同步本机语音热键探测结果至运行时路由（例如 Chatterfly 全局热键状态实时生效）。
+    /// 同步本机语音热键探测结果至运行时路由（单向 voiceRoutingLock 原子发布不可变 VoiceRoutingSnapshot）。
     func updateVoiceProbes(_ probes: [VoiceToolID: VoiceProbeResult]) {
-        voiceRuleStore.update(probes: probes)
+        publishVoiceRouting(probes: probes)
     }
 
     /// 热加载映射配置（UI 写回 config.json 后调用）。
@@ -3703,24 +4327,52 @@ final class AppServices {
         bridge.micExtendEnabled = config.settings.micExtendKeepAlive ?? true
         isAgentHooksEnabled = config.settings.agentHooksEnabled ?? true
         tapEngine?.setSecureInputTakeoverEnabled(config.settings.secureInputTakeoverEnabled ?? true)
-        voiceRuleStore.update(config: config)
-        syncVoiceKeyPolicy(config: config, sceneProfileID: nil)
+        publishVoiceRouting(config: config)
         keyMapper?.updateConfig(config)
     }
 
-    private func syncVoiceKeyPolicy(config: MappingConfig?, sceneProfileID: String?) {
-        let pair: (MappingConfig, String)? = activeConfigLock.withLock {
-            if let config { activeConfigSnapshot = config }
-            if let sceneProfileID { activeSceneProfileSnapshot = sceneProfileID }
+    /// 单一 voiceRoutingLock 下原子更新配置/场景/探测结果并一次提交不可变 VoiceRoutingSnapshot 至 VoiceBridgeApp.sessionQueue。
+    @discardableResult
+    func publishVoiceRouting(config: MappingConfig? = nil,
+                             scene: ResolvedScene? = nil,
+                             probes: [VoiceToolID: VoiceProbeResult]? = nil,
+                             activationEpoch: UInt64? = nil) -> VoiceRoutingSnapshot? {
+        voiceRoutingLock.withLock {
+            if let config {
+                activeConfigSnapshot = config
+                voiceRuleStore.update(config: config)
+            }
+            if let scene {
+                activeSceneProfileSnapshot = scene.profileID
+                voiceRuleStore.update(scene: scene)
+            }
+            if let probes {
+                voiceRuleStore.update(probes: probes)
+            }
+            if let activationEpoch {
+                lastVoiceActivationEpoch = activationEpoch
+            }
             guard let cfg = activeConfigSnapshot else { return nil }
-            return (cfg, activeSceneProfileSnapshot)
+            let policy = VoiceBridgeApp.resolveVoiceKeyPolicy(config: cfg, profile: activeSceneProfileSnapshot)
+            let shortTap = VoiceBridgeApp.resolveVoiceShortTapAction(config: cfg, profile: activeSceneProfileSnapshot)
+            let triggerConfig = options.perAppVoiceRouting
+                ? voiceRuleStore.resolve()
+                : VoiceTrigger.config
+            let snapshot = VoiceRoutingSnapshot(
+                policy: policy,
+                shortTapAction: shortTap,
+                triggerConfig: triggerConfig,
+                activationEpoch: lastVoiceActivationEpoch
+            )
+            voiceApp.applyRoutingSnapshot(snapshot)
+            return snapshot
         }
-        guard let (cfg, profile) = pair else { return }
-        let policy = VoiceBridgeApp.resolveVoiceKeyPolicy(config: cfg, profile: profile)
-        let shortTap = VoiceBridgeApp.resolveVoiceShortTapAction(config: cfg, profile: profile)
-        voiceApp.setVoiceKeyBinding(policy: policy,
-                                    shortTapAction: shortTap,
-                                    activationEpoch: keyMapper?.engine.currentActivationEpoch())
+    }
+
+    func voiceRoutingStateSnapshotForTest() -> (profileID: String, storeTriggerKey: String, voiceSnapshot: VoiceRoutingSnapshot) {
+        voiceRoutingLock.withLock {
+            (activeSceneProfileSnapshot, voiceRuleStore.resolve().keyName, voiceApp.currentRoutingSnapshot)
+        }
     }
 
     /// 权威生效场景变化通知（终端/浏览器/前台 App 切换后回调，接线方自行切主线程）。

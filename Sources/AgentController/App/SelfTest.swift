@@ -1610,6 +1610,7 @@ enum SelfTest {
         MappingEngine.selfCheck(into: ctx)
         MappingEngine.tapRouteSelfCheck(into: ctx)
         SceneMatcher.selfCheck(into: ctx)
+        KeyMapperApp.t08CompositeSceneSelfCheck(into: ctx)
 
         // T05: KeyMapperApp 复合场景切换、Hooks 回灌与配置热更新降级
         do {
