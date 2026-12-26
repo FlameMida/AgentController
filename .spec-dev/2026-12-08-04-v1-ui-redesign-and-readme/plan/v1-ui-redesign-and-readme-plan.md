@@ -16,7 +16,7 @@
   - 严格零 Emoji（全代码、界面、通知、快照与四语 README）；四空格缩进；中文注释只写「为什么」。
   - 统一配色原则：系统蓝 `#0066D6`/`#3D8BFF` 仅限当前选中键、焦点环与主操作按钮；暖琥珀 `6px` 点 `#B45309`/`#F59E0B` 仅限场景专属覆盖；已映射动作文本统一使用主文字色；未设置使用 `#6E6E73`。
   - 恒暗黑曜石玻璃（`GlassKind.darkOverlay`）：4 套浮层、菜单栏 `StatusGlassPanel` 与全屏 3D 幕布在「降低透明度」或回退态下必须退化为不透明 `#161923` + 高对比 `#272D3F` 细边（绝不退化为浅灰白底）。
-  - 窗口与断点：宽窗默认 `1160×744`（侧栏 `224px`），`< 960px` 独立窄窗目标 `800×816`（侧栏 `184px`、左 `172px` 底座 + 2 列全 13–15 键零滚动矩阵、零横向溢出）；检查器固定 4 槽 + 固定 `60px` 上下文槽（`0.0px` 零跳动）。
+  - 窗口与断点：宽窗默认 `1160×744`（侧栏 `224px`），`< 960px` 独立窄窗目标 `800×816`（侧栏 `184px`、左 `172px` 底座 + 2 列全 13–15 键零滚动矩阵、零横向溢出）；检查器固定 3 槽 + 固定 `60px` 上下文槽（`0.0px` 零跳动，V1.2.1 已移除第 4 槽与层 1）。
   - 防孤儿与防误触：`hideDockIcon == true` 时锁住 `showStatusItem == true` 且 `statusItem.behavior = []`；关闭 `agentHooksEnabled` 绝不停止 `events.sock`；`!secureInput` 恒返 `.relay`，`secureInput == true` 下 `.secureInputPaused` 始终高于 `.secureInputPassthrough`；系统菜单 `3.0s` 高危确认在断连/休眠/暂停/松手时立即取消。
   - 编译与验真环境：本机无完整 Xcode（CommandLineTools 缺 `SwiftUIMacros`），本地以 `swiftc -parse`、脚本检查与静态扫描快检，完整编译、`--self-test`、`package-lint` 与 `--snapshot` 视觉验证统一在 GitHub Actions `xcode-27` 执行。
 
@@ -159,7 +159,7 @@
 
 ### 任务 3：零跳动检查器、两行场景卡、窄窗矩阵、等高舞台与全页配色统一
 
-**交付与验证**：新增独立可复用的 `KeyInspectorView`（固定 4 槽 `日常直按`/`长按动作`/`TV 专属模式`/`按住 OK+方向` + 固定 `60px` `BaseTapNote.inspectorGuidance` 槽 + 本场景语音策略 + 默认折叠「更多触发」）；升级 `MappingPage` 为两行 `SceneModeBanner`（自动跟随前台且 `global` 去重）与 `< 960px` 独立窄窗布局（左 `172px` 底座 + 右 2 列全 13–15 键无滚动 `NarrowRemoteKeyMatrix` + 下方满宽检查器）；参数化 `RemoteStageView` / `RemoteAnnotationStage`，统一 3D/2D 舞台高度与 2D 卡片标注边框，分离 `Remote3DSceneView` `isFullscreen`/`darkAppearance` 使全屏标注宽 `178px`，升级 `Fullscreen3DPreviewView` 恒暗毛玻璃幕布、顶栏场景 Logo 与 `< 4pt` 空白背景点击关闭；并统一修正 `SourceTag`、`RemoteAnnotations`、`RemoteDiagram`、`MappingDetailView`、`VoicePage`、`OnboardingWizard`、`HealthCheckSheet` 的配色与旧文案违例。对应 Requirement「统一设计令牌…」S2、「两行场景横幅与 0.0px 零跳动单键检查器」全部 Scenario 与「3D 与静态平面舞台等高无跳动…」全部 Scenario。
+**交付与验证**：新增独立可复用的 `KeyInspectorView`（固定 3 槽 `日常直按`/`长按动作`/`TV 专属模式` + 固定 `60px` `BaseTapNote.inspectorGuidance` 槽 + 本场景语音策略 + 默认折叠「更多触发（双击 / 导航层）」，V1.2.1 移除第 4 槽与层 1）；升级 `MappingPage` 为两行 `SceneModeBanner`（自动跟随前台且 `global` 去重）与 `< 960px` 独立窄窗布局（左 `172px` 底座 + 右 2 列全 13–15 键无滚动 `NarrowRemoteKeyMatrix` + 下方满宽检查器）；参数化 `RemoteStageView` / `RemoteAnnotationStage`，统一 3D/2D 舞台高度与 2D 卡片标注边框，分离 `Remote3DSceneView` `isFullscreen`/`darkAppearance` 使全屏标注宽 `178px`，升级 `Fullscreen3DPreviewView` 恒暗毛玻璃幕布、顶栏场景 Logo 与 `< 4pt` 空白背景点击关闭；并统一修正 `SourceTag`、`RemoteAnnotations`、`RemoteDiagram`、`MappingDetailView`、`VoicePage`、`OnboardingWizard`、`HealthCheckSheet` 的配色与旧文案违例。对应 Requirement「统一设计令牌…」S2、「两行场景横幅与 0.0px 零跳动单键检查器」全部 Scenario 与「3D 与静态平面舞台等高无跳动…」全部 Scenario。
 
 **界面还原**：对照 `v1-design-v16/index.html`（`renderMappingPage` `:1721-1956`、`renderFullscreen3DOverlay` `:1796-1868`）与 `DESIGN.md:225-282`；映射表对应「映射页两行场景卡与宽/窄双布局」「零跳动 4 槽单键检查器」「3D / 静态 2D 舞台与全屏 3D 预览」「语音页/引导/体检/速查视觉统一」。
 
@@ -192,7 +192,7 @@
 - [x] **步骤 3：最小实现**
 
   1. 在 `BaseTapNote.swift` 保留全部既有 `baseAction` / `text` / `selfCheck`，新增 `inspectorGuidance(key:profile:ownTap:)`。
-  2. 新建 `KeyInspectorView.swift`：固定键头（无闪动容器动画）、固定 4 槽（全部 `ActionPicker` 可编辑，受保护键带中性 `原生保护` 胶囊，覆盖槽带 6px 暖琥珀点 + `专属` + SF Symbol `arrow.counterclockwise` 恢复继承，已映射动作全用主文字色，未设置用 `Palette.unsetInk`）、固定 `60px` 上下文说明槽、`本场景语音策略` 行（`global` 展示当前全局工具 + `前往语音页 ›`，非全局下拉支持 `跟随全局` 与 4 工具切换）、底部默认折叠 `PrototypeDisclosure("更多触发（双击 / 导航层 / OK 手势）")`（含 `.double`、`.layer(3)` 与 `.ok` 四向手势）。
+  2. 新建 `KeyInspectorView.swift`：固定键头（无闪动容器动画）、固定 3 槽（全部 `ActionPicker` 可编辑，受保护键带中性 `原生保护` 胶囊，覆盖槽带 6px 暖琥珀点 + `专属` + SF Symbol `arrow.counterclockwise` 恢复继承，已映射动作全用主文字色，未设置用 `Palette.unsetInk`）、固定 `60px` 上下文说明槽、`本场景语音策略` 行（`global` 展示当前全局工具 + `前往语音页 ›`，非全局下拉支持 `跟随全局` 与 4 工具切换）、底部默认折叠 `PrototypeDisclosure("更多触发（双击 / 导航层）")`（含 `.double` 与 `.layer(3)`，V1.2.1 移除第 4 槽与层 1）。
   3. 重构 `MappingPage.swift`：用两行 `SceneModeBanner` 替代 `SceneChip`（Row 1 品牌 Logo + 名称 + `自动跟随生效`/`基线检视` 胶囊 + 类型徽标 + 匹配说明 + `管理全部场景 ›`；Row 2 `当前生效 | 全局默认` 分段且 `activeSceneID == "global"` 时合并去重 + 暖琥珀覆盖计数）；根据 `nav.narrowWindow` 分支渲染宽窗两列（左 `500px` 舞台卡 + 右 `KeyInspectorView`）与独立窄窗垂直堆叠（上方展示卡含工具栏 + 左 `172px` 3D/2D 底座 + 右 2 列全 13–15 键零滚动 `NarrowRemoteKeyMatrix`，下方满宽 `KeyInspectorView`），零横向溢出。
   4. 升级 `RemoteStageView.swift`、`Remote3DSceneView.swift`、`RemoteArtwork2DView.swift`、`RemoteAnnotations.swift`、`RemoteDiagram.swift`、`Fullscreen3DPreviewView.swift`：参数化 `profile`/`selectedKey`，统一 3D/2D 内舞台高为 `448 * scale`（宽窗外卡 `500px`），2D 未选中标注补齐圆角卡片底与细边，`Remote3DSceneView` 拆分 `isFullscreen` 与 `darkAppearance`（全屏标注宽 `178px`、内嵌 `148px`），`Fullscreen3DPreviewView` 接入 `.darkOverlay` 毛玻璃幕布、顶栏场景 Logo、窄窗可折行底栏及短点空白关闭（拖拽位移 `< 4pt` 且射线未命中遥控器 `SCNNode`）；清除 `RemoteDiagram` 对 `.generic` 硬编码 `"xiaomi"` / `"N"` 并把连接点改 `Palette.success`。
   5. 配色与旧文案清理：`SourceTag.swift` 覆盖改暖琥珀；`RemoteAnnotations.swift` 通用矢量回退动作名改主文字色 + 暖琥珀点；`MappingDetailView.swift` 键徽改中性底、覆盖改暖琥珀；`VoicePage.swift` / `OnboardingWizard.swift` 静态 dB/箭头/版本胶囊改中性色，修正 `OnboardingWizard` 充电款配对提示与 `ReauthSheet` 旧文案；`HealthCheckSheet.swift` 列表改 `.cardBackground(in:)`、`.warn` 改 `Palette.warning`。
@@ -209,7 +209,7 @@
 
   `git commit -m "feat(T03): 落地零跳动检查器、两行场景卡、窄窗全键矩阵与统一舞台配色"`
 
-红转绿记录：KeyInspectorView 固定 4 槽 + 60px 说明槽 + 两行 SceneModeBanner + NarrowRemoteKeyMatrix + 3D/2D 448pt 等高舞台 + Fullscreen3D 空白点击退出 + 全页配色清理 | 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）+ `ZERO_EMOJI_OK`（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T03)`
+红转绿记录：KeyInspectorView 固定 3 槽（V1.2.1 收口自原 4 槽）+ 60px 说明槽 + 两行 SceneModeBanner + NarrowRemoteKeyMatrix + 3D/2D 448pt 等高舞台 + Fullscreen3D 空白点击退出 + 全页配色清理 | 本地 `swiftc -parse` + 完整类型检查过滤（`typecheck_non_macro_errors=0`）+ `ZERO_EMOJI_OK`（视觉自查与全量 `--self-test` 交 T08 `xcode-27` CI 闭环） | `feat(T03)`
 
 ---
 
@@ -534,7 +534,7 @@
 |---|---|---|---|
 | R01 | 统一配色与零 Emoji 约束 | `DesignSystem.swift`（`Palette.primary/overrideAmber/surfaceGlassDark/dangerFill`、`GlassKind.darkOverlay`）、`ActionPicker.swift` 与全仓零 Emoji 扫描（源码 + 4 语 README + 40 SVG 全 0 命中） | 已满足 |
 | R02 | 双形态主窗口与侧栏硬件护照 | `SettingsWindow.swift`（`1160×744` / `800×816`、`< 960px` 断点、`224/184px` 侧栏、底部生效场景栏）、`SidebarHeader.swift`（`76/68px` 固定护照）、宽/窄实拍截图目视通过 | 已满足 |
-| R03 | 零跳动检查器与两行场景卡 | `KeyInspectorView.swift`（固定 4 槽 + `60px` 说明槽 + 语音策略 + 折叠高级触发）、`MappingPage.swift`（两行 `SceneModeBanner` + `< 960px` 2 列全键零滚动矩阵） | 已满足 |
+| R03 | 零跳动检查器与两行场景卡 | `KeyInspectorView.swift`（固定 3 槽 + `60px` 说明槽 + 语音策略 + 折叠高级触发，V1.2.1 收口）/`MappingPage.swift`（两行 `SceneModeBanner` + `< 960px` 2 列全键零滚动矩阵） | 已满足 |
 | R04 | 等高 3D/2D 舞台与全屏 3D 预览 | `RemoteStageView.swift`（`448*scale` 严格等高）、`Remote3DSceneView.swift`（`178/148px` 标注与 `< 4pt` 空白短点退出）、`Fullscreen3DPreviewView.swift`（`GlassKind.darkOverlay` 幕布与自适应底栏） | 已满足 |
 | R05 | 场景配置页双路由与非生效独立弹窗 | `ProfilePage.swift`（`ProfileEditRoute` 双路由 + `970×642` `StandaloneProfileEditorSheet` 隔离本地态 + `SheetScaffold` + 异步切换）、`profiles-modal-dark.png` 实拍验证 | 已满足 |
 | R06 | 通用页重构与 4 项实时权限授权卡 | `GeneralPage.swift`（硬件护照 + 4 项实时状态与一键跳转授权卡 `已授权`/`未授权`/`可选 · 未开启` + 刷新与切回刷新 + 安全引擎 + 折叠高级维护 + `v1.0.0` 页脚，零 `seizeDevice`）、`general-permissions-dark.png` 全 4 项首屏可见 | 已满足 |

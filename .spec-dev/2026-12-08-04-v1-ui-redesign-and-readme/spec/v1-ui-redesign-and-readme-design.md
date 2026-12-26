@@ -23,7 +23,7 @@ spec_dev:
 
 **成功标准**：
 1. 主设置窗按 `DESIGN.md` 实现宽窗 `1160×744`（侧栏 `224px`）与独立窄窗 `800×816`（`< 960px` 断点、侧栏 `184px`、零横向溢出、上方 `172px` 3D/2D 底座 + 右侧 2 列 13–15 键全键无滚动矩阵 + 下方满宽检查器）；统一配色原则与全 UI 零 Emoji（含修正 `ActionPicker.swift:61` `ShortcutRecorderSheet` 提示文案中的 `✕`）通过 `--self-test ui` 回归门禁。
-2. 按键映射页落地两行场景模式卡（支持「当前生效」实时自动跟随与「全局默认」检视切换）与 `0.0px` 零跳动单键检查器（固定 4 槽 `日常直按` / `长按动作` / `TV 专属模式` / `按住 OK+方向` + 固定 `60px` 上下文说明槽 + 本场景语音策略，进阶触发收进底部默认折叠区）；3D/2D 舞台等高无跳动，全屏 3D 预览支持毛玻璃暗色幕布、短点空白背景关闭（不误吞拖拽旋转）与 `Esc` 关闭。
+2. 按键映射页落地两行场景模式卡（支持「当前生效」实时自动跟随与「全局默认」检视切换）与 `0.0px` 零跳动单键检查器（固定 3 槽 `日常直按` / `长按动作` / `TV 专属模式` + 固定 `60px` 上下文说明槽 + 本场景语音策略，支持继承槽位显式禁用 `Action.none` 与快捷改全局，进阶触发收进底部默认折叠区）；3D/2D 舞台等高无跳动（顶栏仅 2 项标签 `日常直按` / `TV 专属模式`），全屏 3D 预览支持毛玻璃暗色幕布、短点空白背景关闭（不误吞拖拽旋转）与 `Esc` 关闭。
 3. 场景配置页区分当前生效场景（`跳主映射页编辑`）、全局默认（跳主映射页切至「全局默认」视图）与非生效专用场景（`弹窗编辑…` 打开 `970×642` 独立 `SheetScaffold` 弹窗，全程不污染主映射页视图范围、`selectedKey` 或实时生效场景）。
 4. 通用页落地硬件自动识别护照（直达全屏 3D 预览）、「不在 Dock 栏常驻」开关（默认开启，同步 `Info-app.plist` `LSUIElement=true` 并锁死菜单栏图标不可关闭/不可 `⌘+拖走` 杜绝孤儿进程）、**「系统权限与授权」分组（实时展示辅助功能、输入监控、蓝牙及可选屏幕录制 4 项授权状态并支持一键跳转系统设置授权/复检）**、多显示器 HUD 偏好、Secure Input 混合接管开关、ATVV `MIC_EXTEND` 与 AI Agent Hooks 开关（关闭不停 `events.sock` 保住二次启动 `.showUI` 唤窗）、底部折叠「高级与维护」（彻底删除 `seizeDevice` 死开关）与 `AgentController v1.0.0 (com.agentcontroller.app)` 页脚；菜单栏 `StatusGlassPanel` 采用 `DESIGN.md` 暗色黑曜石玻璃外观，升级真实遥控器缩略图、`BatteryGlyph` + 百分比与独立「当前启用场景」行（含 `映射 ›` 跳转）。
 5. 4 套重设计系统浮层落地暗色黑曜石液态玻璃（降低透明度时退化为不透明 `#161923`）与原生 SwiftUI 同向克制动效：窗口选择器（`matchedGeometryEffect` + `.snappy` + 默认原生结构卡、已授屏幕录制静默使用 `ScreenCaptureKit` 升级实图、未授权一次性非侵入提醒）、App 控制模式 HUD（顶部灵动岛 4 键条 + 右下角常驻角标 + 屏底单行暗色 `HintBar` + 方向弹簧与切场景滑移）、系统功能菜单（3×3 原生图标 + 2D `matchedGeometryEffect` + 高危区持续 `3.0s` 向上红底填满确认、支持遥控 OK 与鼠标按住、断连/休眠/暂停立即取消防误触发）、液态玻璃 App 轮盘（MRU 上限扩至 8、悬浮环形玻璃轨、`172px` 居中透镜与 3s 径向倒计时、`cumulativeAngle` 最短弧 `.interactiveSpring` 连续旋转）。
@@ -51,7 +51,7 @@ spec_dev:
 ### 用户明确决定
 - **窗口选择器缩略图与屏幕录制权限策略**：默认渲染高保真原生窗口结构卡（仿 macOS 红黄绿标题栏 + 品牌色画布 + 官方图标 + 窗口标题，对齐 v16）；当 `CGPreflightScreenCaptureAccess() == true` 时静默使用 `ScreenCaptureKit`（`SCScreenshotManager.captureImage`，`build.sh` 链接 `-framework ScreenCaptureKit`，不使用 macOS 15+ 已移除的 `CGWindowListCreateImage`）异步抓取并缓存本次会话窗口实图（失败回退结构卡，绝不静默弹窗索权）；当未授权且 `Prefs.screenRecordingPromptDismissed == false` 时，在窗口选择器底部显示一次性非侵入提示条（「授予屏幕录制权限以开启实时窗口缩略图」+ `前往授权` 打开系统设置 `Privacy_ScreenCapture` + `知道了`），用户点击任一按钮均持久化 `screenRecordingPromptDismissed = true` 不再重复打扰。
 - **通用页「系统权限与授权」常驻面板**：在通用页主区新增「系统权限与授权」卡片，实时只读展示 4 项权限状态——**辅助功能（必需）**、**输入监控（必需）**、**蓝牙（必需）**、**屏幕录制（可选 · 窗口选择器实时缩略图）**，每行提供清晰状态胶囊（`已授权` 绿 / `未授权` 红或 `可选 · 未开启` 灰）与一键跳转授权按钮（对未授权的辅助功能/输入监控先调 `EnvironmentCheck.request*` 登记再打开对应系统设置深链，对蓝牙与屏幕录制打开 `Privacy_Bluetooth` / `Privacy_ScreenCapture`，对已授权项提供次级 `前往设置`），并提供「刷新状态」按钮且在窗口重新激活时自动刷新。
-- **检查器与通用页既有进阶项保留策略**：主视觉区严格对齐 `DESIGN.md` 与 `v1-design-v16`（映射检查器主区恒定 4 槽 + 固定 `60px` 上下文说明槽 + 本场景语音策略；通用页主区为硬件护照 + 外观与常驻 + 系统权限与授权 + 智能控制与安全引擎 + V1 页脚）；既有进阶能力收入底部默认折叠区（检查器折叠 `更多触发（双击 / 导航层 / OK 手势）`；通用页折叠 `高级与维护` 含触发阈值滑杆、菜单栏显示/精简、提示音、按键提示条、退出确认、长按删除清空、重跑引导、一键体检与彻底卸载指引）；彻底删除全仓零引用的 `seizeDevice` 死开关。
+- **检查器与通用页既有进阶项保留策略**：主视觉区严格对齐 `DESIGN.md` 与 `v1-design-v16`（映射检查器主区恒定 3 槽 + 固定 `60px` 上下文说明槽 + 本场景语音策略，并支持非全局继承槽位显式禁用 `Action.none` 与行尾快捷改全局；通用页主区为硬件护照 + 外观与常驻 + 系统权限与授权 + 智能控制与安全引擎 + V1 页脚）；既有进阶能力收入底部默认折叠区（检查器折叠 `更多触发（双击 / 导航层）`；通用页折叠 `高级与维护` 含触发阈值滑杆、菜单栏显示/精简、提示音、按键提示条、退出确认、长按删除清空、重跑引导、一键体检与彻底卸载指引）；彻底删除全仓零引用的 `seizeDevice` 死开关。
 - **V1 README 语言结构与截图采集策略**：四语全交付，根目录主 `README.md` 为简体中文，配套 `README.en.md` / `README.ja.md` / `README.ko.md` 顶部互链，完整嵌入 `assets/readme/` 44 项方案 B 素材；通过改造 `--snapshot`（新增 `--snapshot-preset all|readme` 与非空浮层/弹窗确定性 fixture）在 GitHub Actions `xcode-27` 产出真实 V1 应用截图，经 `gh run download` 精选落盘 `assets/readme/screenshots/` 并一次性完成四语 README，同时保留同命令供日后本机 Retina 屏一键覆写。
 
 ### 取代旧 Spec 与跨 Spec 契约演进
@@ -61,8 +61,8 @@ spec_dev:
 
 ### 代理工程裁决与跨模块契约
 - **像素令牌与恒暗黑曜玻璃口径**：`DESIGN.md`（已过 lint）与 `v1-design-v16` 的像素级微差以 `DESIGN.md` 为权威令牌——主蓝 `#0066D6`（深色 `#3D8BFF`）、暖琥珀 `#B45309`（深色 `#F59E0B`）、未设置 `#6E6E73`、深色毛玻璃 `#161923`（主字 `#F8FAFC` / 次字 `#CBD5E1`）、卡片圆角 `14px`、浮层圆角 `20px`、窄窗底座 `172px`、检查器上下文槽固定 `60px`、全屏 3D 标注卡 `178px`；窄窗侧栏按 v16 收窄为 `184px`（宽窗 `224px`）。按 `DESIGN.md:231` 与 `v1-design-v16:2455`，**菜单栏 `StatusGlassPanel`、4 套系统浮层与全屏 3D 幕布均统一采用恒暗黑曜石玻璃（`GlassKind.darkOverlay`）**——玻璃态叠加深黑曜石磨砂，开启「降低透明度」或旧系统回退时均退化为不透明 `#161923` + 高对比 `#272D3F` 细边与浅色字（`.preferredColorScheme(.dark)`），彻底杜绝浅色模式降低透明度出现浅字白底；`SnapshotRunner` 相应收拢为深色黑曜玻璃与不透明回退两态截图。
-- **Secure Input 混合接管开关状态机（`MappingMode.secureInputPassthrough`）**：
-  - 两层判定优先级：`!secureInput` 恒返回 `.relay`（常规态暂停由 `TapEngine` 直接拦截，保持 `SelfTest.swift:2302` 契约且不重复重装 `hidutil`）；仅在 `secureInput == true` 分支内按 `remoteSuspended == true` -> `.secureInputPaused`（全键静默，最高优先，满足 `#1` 铁律） > `!secureInputTakeoverEnabled` -> `.secureInputPassthrough` > `captured` -> `.secureInputCaptured` > `.secureInputBase` 判定。
+- **Secure Input 安全防误触保护开关状态机（四态：`.relay` / `.secureInputBase` / `.secureInputPaused` / `.secureInputPassthrough`）**：
+  - 两层判定优先级：`!secureInput` 恒返回 `.relay`（常规态暂停由 `TapEngine` 直接拦截，保持 `SelfTest.swift:2302` 契约且不重复重装 `hidutil`）；仅在 `secureInput == true` 分支内按 `remoteSuspended == true` -> `.secureInputPaused`（全键静默，最高优先，满足 `#1` 铁律） > `!secureInputTakeoverEnabled` -> `.secureInputPassthrough` > `.secureInputBase`（方向/OK/音量± 及 Google 静音保持内核原生，其余中转键与语音键映 `F21`，`IOHIDOnlyFilter` 放行 `[]`，同步退出非基础态并阻断语音全链路，屏底展示可用原生键浮层）判定。
   - `.secureInputPassthrough` 行为：`KeyRemapper.pairs(for: .secureInputPassthrough, model:)` 仅保留 `silentUsages`（语音键 F5 / `0x0C:0x0221` 静默至 `F21`，防止密码框误发 `F5/~`），其余全部方向/功能键交还系统原生；`IOHIDOnlyFilter.allowedKeys(for: .secureInputPassthrough)` 返回 `[]`（`back 0xF1` 与功能键不进引擎、不触发宏）；`HealthMonitor` 校验该态在位；四处非抢焦 Secure Input 提示全部抑制。
 - **AI Agent Hooks 开关与无副作用启动策略**：
   - `MappingConfig.Settings` 新增可选字段 `secureInputTakeoverEnabled: Bool? = nil`、`agentHooksEnabled: Bool? = nil`（缺省均视为 `true`，100% 兼容 `v12`，无需递增 `currentVersion`）。
@@ -73,10 +73,10 @@ spec_dev:
   - 处于 `.activeScene` 时，前台切换导致 `activeSceneID` 变化，主映射页**实时自动跟随**；当 `activeSceneID == "global"` 时，Row 2 分段仅展示单一当前态胶囊（`当前前台使用全局默认基线`）避免两个重复选项同时指向 `global`。
   - 场景配置页与弹窗路由统一收口：① `id == model.activeSceneID` 行主按钮 `跳主映射页编辑`（置 `mappingViewScope = .activeScene` 并切 `.mapping`）；② `"global"` 行（当 `activeSceneID != "global"` 时）按钮 `跳主映射页编辑`（置 `mappingViewScope = .global` 并切 `.mapping`）；③ 其余非生效场景行（点行或点 `弹窗编辑…`）一律打开 `StandaloneProfileEditorSheet(profileID: id)`，绝不改写 `mappingViewScope` / `currentProfile` / `selectedKey`；④ `AddRunningAppSheet` 添加新 App 后若等于 `activeSceneID` 则跳主映射页，否则直接打开 `StandaloneProfileEditorSheet(profileID: bundle)`；⑤ `MappingDetailView` 仅保留给 Home 长按速查浮层与场景行右键「速查全表」，其编辑入口对非生效场景同样打开独立弹窗。
 - **零跳动检查器、保护键与语音策略语义**：
-  - `KeyInspectorView(profile: String, selectedKey: Binding<RemoteKey>, showsAdvanced: Binding<Bool>)` 主区 4 槽为：① `日常直按`（`.tap`）、② `长按动作`（`.hold`）、③ `TV 专属模式`（`.layer(2)`）、④ `按住 OK+方向`（`.layer(1)`），**全部 4 槽均保留 `ActionPicker` 可编辑**（忠实反映 `MappingEngine.fireTap` 层缺失回退 `tap` 的真实引擎语义，且保持 `BaseTapNote.baseAction` 与 `MappingEngine.baseTapNoteParityCheck` 100% 一致）。
-  - 保护判定 `isBaseProtected = [.up, .down, .left, .right, .back].contains(key) || (key == .ok && profile == "global")`：受保护键在 `日常直按` 标题旁显示中性 `原生保护` 胶囊；固定 `60px` 上下文说明槽统一调用 `BaseTapNote.inspectorGuidance(key:profile:ownTap:)`，对受保护键说明「原生输入保护：基础态锁定原生光标/退格/确认，仅功能模式未单独设置时回退此处动作」，对非全局 `.ok`（`ownTap == nil`）说明「基础态默认原生回车，可为本场景单独覆盖（如 ⌘+Return 发送）」，对其余自由键说明「自由映射键位」，保证任意切键 `0.0px` 位移。
+  - `KeyInspectorView(profile: String, selectedKey: Binding<RemoteKey>, showsAdvanced: Binding<Bool>, onEditGlobal: (() -> Void)?)` 主区 3 槽为：① `日常直按`（`.tap`）、② `长按动作`（`.hold`）、③ `TV 专属模式`（`.layer(2)`），**全部 3 槽均保留 `ActionPicker` 可编辑**（忠实反映 `MappingEngine.fireTap` 层缺失回退 `tap` 的真实引擎语义，非全局选「无」按 `SlotResolver.hasEffectiveFallbackWhenUnset` 写 `Action.none` 或 `nil`，继承槽位行尾提供 `22×22` 快捷改全局按钮，且保持 `BaseTapNote.baseAction` 与 `MappingEngine.baseTapNoteParityCheck` 100% 一致）。
+  - 保护判定 `isBaseProtected = [.up, .down, .left, .right, .back].contains(key) || (key == .ok && profile == "global")`：受保护键在 `日常直按` 标题旁显示中性 `原生保护` 胶囊；固定 `60px` 上下文说明槽统一调用 `BaseTapNote.inspectorGuidance(key:profile:ownTap:)`，对受保护键说明「原生输入保护：基础态锁定原生光标/退格/确认，仅功能模式未单独设置时回退此处动作」，对非全局 `.ok`（`ownTap == nil`）说明「基础态默认原生回车，可为本场景单独覆盖（如 ⌘+Return 发送）」（`ownTap == Action.none` 区分「已禁用确认键」），对其余自由键说明「自由映射键位」，保证任意切键 `0.0px` 位移。
   - 「本场景语音策略」行：当 `profile == "global"` 时显示当前全局语音工具名称、键帽符号与 `前往语音页 ›` 跳转按钮（无冗余「跟随全局」选项）；当 `profile != "global"` 时提供下拉（`跟随全局 (<全局工具名>)` + 4 款语音工具），选「跟随全局」调 `model.resetVoiceRuleToGlobal(for: profile)`，选具体工具调 `model.selectVoiceTool(toolID, for: profile)`（自动带入该工具探测默认热键与触发模式）。
-  - 底部默认折叠 `PrototypeDisclosure("更多触发（双击 / 导航层 / OK 手势）")`：包含 `.double`（双击）、`.layer(3)`（App 导航模式），以及当 `key == .ok` 时固定展示 4 个 OK 组合手势槽（`up/down/left/right`），默认收起零跳动。
+  - 底部默认折叠 `PrototypeDisclosure("更多触发（双击 / 导航层）")`：包含 `.double`（双击）与 `.layer(3)`（App 导航模式），默认收起零跳动。
 - **跨模块接口与边界契约（含跨模块影响文件：`Contracts.swift`、`AppServices.swift`、`EnvironmentCheck.swift`、`main.swift`、`KeyRemapper.swift`、`MappingEngine.swift`、`build.sh`、`.github/workflows/ci.yml`、`README*.md`）**：
   - `AppModel` 新增按 profile 解耦接口：`binding(for: RemoteKey, in profile: String) -> KeyBinding`、`updateBinding(for: RemoteKey, in profile: String, _ mutate: (inout KeyBinding) -> Void)`、`restoreInherited(_ key: RemoteKey, slot: MappingSlot, in profile: String)`、`resetProfileToPreset(_ profile: String) -> Bool`（无内置预设返回 `false` 不写配置）。
   - `EnvironmentCheck` 新增只读检测 `screenRecording() -> EnvCheckResult`（封装 `CGPreflightScreenCaptureAccess()`，深链 `Privacy_ScreenCapture`）与 `bluetooth() -> EnvCheckResult`（封装 `CBCentralManager.authorization`：`.allowedAlways -> .granted`、`.denied/.restricted -> .denied`、`.notDetermined -> .unknown`，深链 `Privacy_Bluetooth`，UI 将 `.denied`/`.unknown` 统一展示为未授权），支持 `PermissionStatus.snapshotMode` 确定性注入。
@@ -102,7 +102,7 @@ spec_dev:
 | 主设置窗双形态壳与侧栏底栏 | `SettingsWindowLayout` / `SettingsSplitViewController` / `SettingsSidebar` | `Sources/AgentController/UI/SettingsWindow.swift` | 扩展 | 默认 `1160×744`、侧栏 `224/184px`、保留 `⌃⌘S` 收起、新增侧栏底栏当前生效场景 |
 | 侧栏硬件自动识别护照 | `SidebarHeader` / `SidebarHeaderLayout` / `BatteryGlyph` | `Sources/AgentController/UI/SidebarHeader.swift` | 扩展 | 竖长 `34×58`（窄 `28×50`）缩略图、型号码 + `自动识别` 绿标、固定高 `76/68px` |
 | 映射页两行场景卡与宽/窄双布局 | `MappingPage` / `SceneModeBanner` / `NarrowRemoteKeyMatrix` | `Sources/AgentController/UI/MappingPage.swift` | 扩展 + 新增 | 替换 `SceneChip` 为两行场景卡（跟随 `MappingViewScope`）；新增 `< 960px` 垂直堆叠与 2 列全键无滚矩阵 |
-| 零跳动 4 槽单键检查器 | `KeyInspectorView`（主映射页与弹窗共用） | `Sources/AgentController/UI/KeyInspectorView.swift` | 新增 | 按 `profile` 参数化；固定 4 槽 + `60px` `BaseTapNote.inspectorGuidance` 槽 + 语音策略 + 折叠「更多触发」 |
+| 零跳动 3 槽单键检查器 | `KeyInspectorView`（主映射页与弹窗共用） | `Sources/AgentController/UI/KeyInspectorView.swift` | 新增 | 按 `profile` 参数化；固定 3 槽 + `60px` `BaseTapNote.inspectorGuidance` 槽 + 继承禁用/快捷改全局 + 语音策略 + 折叠「更多触发」 |
 | 3D / 静态 2D 舞台与全屏 3D 预览 | `RemoteStageView` / `Remote3DSceneView` / `RemoteArtwork2DView` / `Fullscreen3DPreviewView` | `Sources/AgentController/UI/Remote*.swift`, `Fullscreen3DPreviewView.swift` | 扩展 | `profile`/`selectedKey` 参数化、3D/2D 等高、2D 卡片标注、全屏暗色毛玻璃与空白点击关闭（防吞拖拽）、分离 `isFullscreen` |
 | 场景配置页与非生效场景弹窗 | `ProfilePage` / `StandaloneProfileEditorSheet` / `SheetScaffold` | `Sources/AgentController/UI/ProfilePage.swift`, `SheetScaffold.swift` | 扩展 + 新增 | `SheetScaffold` 补 `headerLeading`/`headerBadge`；非生效场景独立 `970×642` 编辑弹窗 |
 | 语音页 / 引导 / 体检 / 速查视觉统一 | `VoicePage` / `OnboardingWizard` / `HealthCheckSheet` / `SourceTag` / `MappingDetailView` / `ActionPicker` | `Sources/AgentController/UI/*.swift` | 扩展 | 修正未选中标蓝、暖琥珀来源标、移除 `ActionPicker.swift:61` `✕` 文案与旧文案、统一 `.cardBackground` |
@@ -142,12 +142,12 @@ spec_dev:
 - **THEN** 侧栏头在三态下高度恒定（宽窗 `76px` / 窄窗 `68px`），展示竖长缩略图、设备名、`RC003-MS`、`自动识别` 与对应电量文案（零电池化学文案）；底栏同步展示 `Claude Code` 官方图标、名称与绿色实时点
 
 ### Requirement: 两行场景横幅与 `0.0px` 零跳动单键检查器
-系统 SHALL 在映射页顶部渲染两行场景模式卡（Row 1 场景身份/匹配规则/`管理全部场景 ›`；Row 2 `当前生效 | 全局默认` 范围切换与暖琥珀覆盖计数，处于「当前生效」时自动跟随前台场景变化），并渲染零跳动 `KeyInspectorView`（固定 4 槽 `日常直按`/`长按动作`/`TV 专属模式`/`按住 OK+方向` + 固定 `60px` `BaseTapNote.inspectorGuidance` 上下文说明槽 + 本场景语音策略 + 默认折叠的 `更多触发`）。
+系统 SHALL 在映射页顶部渲染两行场景模式卡（Row 1 场景身份/匹配规则/`管理全部场景 ›`；Row 2 `当前生效 | 全局默认` 范围切换与暖琥珀覆盖计数，处于「当前生效」时自动跟随前台场景变化），并渲染零跳动 `KeyInspectorView`（固定 3 槽 `日常直按`/`长按动作`/`TV 专属模式` + 固定 `60px` `BaseTapNote.inspectorGuidance` 上下文说明槽 + 本场景语音策略 + 默认折叠的 `更多触发（双击 / 导航层）`，支持非全局继承槽位显式禁用 `Action.none`、一键恢复继承与快捷改全局）。
 
 #### Scenario: 保护键与自由映射键连续切换检查器零垂直位移
 - **GIVEN** `KeyInspectorView` 折叠区收起，检视 `scene:claude_code`，依次点击受保护键 `.up`、非全局 `.ok`（`ownTap == nil`）与自由键 `.home`
-- **WHEN** 渲染固定 4 槽与 `60px` 上下文说明槽
-- **THEN** 4 个主槽高度与顺序恒定且均保持可编辑，`.up` 显示中性 `原生保护` 胶囊与保护说明，非全局 `.ok` 说明默认原生回车且支持本场景覆盖，`.home` 显示自由映射说明，底部语音策略行垂直位移为 `0.0px`
+- **WHEN** 渲染固定 3 槽与 `60px` 上下文说明槽
+- **THEN** 3 个主槽高度与顺序恒定且均保持可编辑，`.up` 显示中性 `原生保护` 胶囊与保护说明，非全局 `.ok` 说明默认原生回车且支持本场景覆盖，`.home` 显示自由映射说明，底部语音策略行垂直位移为 `0.0px`
 
 #### Scenario: 主映射页「当前生效」自动跟随前台且全局态去重语音策略与范围切换
 - **GIVEN** 主映射页 `mappingViewScope == .activeScene`，权威生效场景从 `scene:claude_code` 切换为 `"global"`
@@ -213,7 +213,7 @@ spec_dev:
 - **THEN** 首次打开渲染结构卡并展示一次性非侵入提示条；操作后 `screenRecordingPromptDismissed` 持久化为 `true`，再次打开不再提醒（用户仍可在通用页「系统权限与授权」随时开启）；已授权时异步切换为实时窗口缩略图，抓图失败安全回退结构卡
 
 ### Requirement: App 控制模式顶部灵动岛 HUD 与三件套方向弹簧动效
-系统 SHALL 在进入 App 控制模式（层 2）时由持久 SwiftUI 视图驱动非抢焦三件套提示：顶部居中暗色玻璃灵动岛横幅（含场景官方 Logo、状态标签与 `islandCheatStripRows` 最多 4 键横向速查条，`.move(edge: .top)` + `.scale(0.94, anchor: .top)` `.spring(response: 0.32, dampingFraction: 0.82)` 进退场）、右下角常驻带图标角标（`.move(edge: .trailing)` 且含 `.fullScreenAuxiliary`）与屏底暗色玻璃单行 `HintBarView`（`.move(edge: .bottom)`，超宽由 `HintFlowLayout` 换行兜底不裁切），全量遵循 `hudDisplayMode` 显示器偏好并在切前台场景时水平方向滑移刷新。
+系统 SHALL 在进入 App 控制模式（层 2）时由持久 SwiftUI 视图驱动非抢焦三件套提示：顶部居中暗色玻璃灵动岛横幅（含场景官方 Logo、状态标签与 `islandCheatStripRows` 最多 4 键横向速查条，`.move(edge: .top)` + `.scale(0.94, anchor: .top)` `.spring(response: 0.32, dampingFraction: 0.82)` 进退场）、右下角常驻带图标角标（`.move(edge: .trailing)` 且含 `.fullScreenAuxiliary`）与屏底暗色玻璃单行 `HintBarView`（采用常驻值类型视图 + 离屏同步测宽 + `CATransaction` 帧提交 + 整窗 `NSAnimationContext` 同步淡入淡出，超宽由 `HintFlowLayout` 换行兜底不裁切，且在安全输入保护态展示真实可用原生键浮层），全量遵循 `hudDisplayMode` 显示器偏好并在切前台场景时水平方向滑移刷新；菜单栏气泡同步采用同套 4 态离屏测宽与整窗同步淡入淡出。
 
 #### Scenario: 进入层 2、切前台场景与多屏偏好切换同步驱动三件套无重建闪烁
 - **GIVEN** 前台场景为 `scene:claude_code`，分别在 `hudDisplayMode == .activeScreen` 与 `.primaryScreen` 下运行

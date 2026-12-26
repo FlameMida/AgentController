@@ -6,7 +6,7 @@
 
 ## 原技术架构正文
 
-> 历史基线版本 v1.0 · 2026-07-19（V1 重构目标项目名已正式升级为 `AgentController`，包名 `com.agentcontroller.app`，并扩展支持 4 款遥控器自动识别、SceneKit 3D 模型、BlackHole 2ch 内置安装器、解耦语音输入法热键探测及 Secure Input 混合接管）
+> 历史基线版本 v1.0 · 2026-07-19（V1 重构目标项目名已正式升级为 `AgentController`，包名 `com.agentcontroller.app`，并扩展支持 4 款遥控器自动识别、SceneKit 3D 模型、BlackHole 2ch 内置安装器、解耦语音输入法热键探测及 Secure Input 安全防误触保护）
 > 目标设备：小米蓝牙遥控器 2 Pro（蓝牙 5.4，内置电池，Type-C，VID 0x2717 / PID 0x32B8，蓝牙名 "MI RC" 系）及小米遥控器 2 / Chromecast / Google TV Streamer
 > 目标平台：macOS 14+（CI 固定 `xcode-27`）
 > 语言：Swift 6（零第三方依赖）
@@ -15,9 +15,7 @@
 
 ## 0. 一页总览
 
-把遥控器变成 Mac 的万能控制器：**13 个物理键 × (短按/长按我要测试一下说话/双击/层/手势) → 数十个可自定义动作**，外加**遥控器麦克风语音输入**（可切换为
-
- Mac 内置麦克风），语音识别交给豆包输入
+把遥控器变成 Mac 的万能控制器：**13 个物理键 × (短按/长按/双击/层) → 数十个可自定义动作**，外加**遥控器麦克风语音输入**（可切换为 Mac 内置麦克风），语音识别交给豆包/Chatterfly/叭哥说等输入法。
 
 
 
@@ -33,7 +31,7 @@
 │      │                  │                              │
 │ MappingEngine     AudioBridge                          │
 │ (层/长按/双击/     (PCM→BlackHole 虚拟声卡)             │
-│  手势/per-app)          │                              │
+│  per-app)               │                              │
 │      │                  ▼                              │
 │ ActionSystem      豆包输入法选 BlackHole 当麦克风 → 文字 │
 │ (按键/窗口/标签/                                        │
@@ -91,13 +89,13 @@ App                                遥控器
 
 | usage | 实体键 | 位置 |
 |---|---|---|
-| 0x66 | 电源 ⏻ | 顶部左 |
-| （F5, 键盘页 0x3E） | 语音 🎤 | 顶部右 |
+| 0x66 | 电源 | 顶部左 |
+| （F5, 键盘页 0x3E） | 语音 | 顶部右 |
 | 0x52 / 0x51 / 0x50 / 0x4F | 方向 ↑↓←→ | 方向环 |
 | 0x28 | 确认 OK | 环中心 |
 | 0xF1 | 返回 < | 下区左列第 1 |
-| 0x4A | 主页 ⌂ | 下区左列第 2 |
-| 0x65 | 菜单 ≡ | 下区左列第 3 |
+| 0x4A | 主页 | 下区左列第 2 |
+| 0x65 | 菜单 | 下区左列第 3 |
 | 0x80 / 0x81 | 音量 + / − | 下区右列纵向长胶囊（跨左列前两行） |
 | 0x35 | TV 自定义键 | 下区右列胶囊下方 |
 
@@ -122,7 +120,7 @@ Sources/MiRemote/
 │   ├── HIDEngine.swift         # IOHIDManager seize + report 解析 → ButtonEvent
 │   └── VoiceKeyRemap.swift     # F5 → 无副作用 usage 的 UserKeyMapping
 ├── Mapping/
-│   ├── MappingEngine.swift     # 层/短按/长按/双击/手势 状态机 → ActionRef
+│   ├── MappingEngine.swift     # 层/短按/长按/双击 状态机 → ActionRef
 │   └── ProfileManager.swift    # 全局+per-app profile，前台 app 监听
 ├── Actions/
 │   ├── KeyStroke.swift         # CGEvent 合成（含左右修饰键设备位）
@@ -149,19 +147,18 @@ Sources/MiRemote/
 
 ## 3. 按键映射引擎（核心设计）
 
-### 3.1 触发模型：每键五个"动作位"
+### 3.1 触发模型：每键四个"动作位"
 
-借鉴 Karabiner(tap/hold) + 雷蛇 Hypershift(层) + 罗技手势键，每个物理键支持：
+借鉴 Karabiner(tap/hold) + 雷蛇 Hypershift(层)，每个物理键支持：
 
 | 触发 | 说明 | 默认阈值 |
 |---|---|---|
 | `tap` | 短按松开 | — |
 | `hold` | 按住超阈值 | 350ms，可调 |
 | `double` | 双击 | 窗口 250ms，可关（关了 tap 零延迟） |
-| `layer:x` | 某层激活时的映射 | — |
-| `gesture` | 仅 OK 键：按住 OK + 方向键 = 4 个动作 | — |
+| `layer:x` | 某层激活时的映射（仅支持层 2 / 层 3） | — |
 
-层机制：任意键的 `hold` 可绑 `momentary_layer(1)`（按住进层，松开回落）或 `toggle_layer(1)`（点击锁定）。12 键 × 2 层 × (tap/hold/double) 理论上限 70+ 动作位，实际推荐默认配置只用 ~25 个，其余留给用户。
+层机制：任意键可绑 `momentary_layer(2/3)`（按住进层，松开回落）或 `toggle_layer(2/3)`（点击锁定）。因实机蓝牙遥控器单键上报限制，V1.2.1 仅保留层 2 / 层 3。
 
 **状态反馈铁律**（少按键设备成败关键）：层激活/鼠标模式/语音中三种隐藏态，都在菜单栏图标变色 + 可选提示音 + 屏幕角落浮动小角标（NSPanel，非侵入）上同步显示。
 
@@ -174,7 +171,7 @@ Sources/MiRemote/
 | 音量± | 音量（跟键帽一致） | 连续调 | **TV/App 控制模式内**=上一个/下一个（Tab/会话/页），HUD 提示 |
 | Home | 调度中心（零延迟、不配双击；左右切桌面，再按 Home/菜单退出） | 当前 App 映射教程浮层 | 20s 无操作自动退出接管态 |
 | 菜单 | 窗口选择器浮层（左右选窗、上下/再按菜单键扩范围：当前 App→所有 App、OK 确认、返回/空白关闭） | 完整系统功能菜单浮层（Mission Control/App Exposé/左右桌面/聚焦输入框/媒体/锁屏睡眠） | v1 就做完整选择器 |
-| TV | 进/出 **App 控制模式**（弹小型操作提示 HUD；模式内方向/OK/返回/±执行当前 App 高级操作） | **App 轮盘（停留式）**：长按弹出后松手，轮盘停留；方向环选五大 App（Ghostty/ChatGPT/飞书/微信/浏览器），OK 或再按 TV 确认切换，返回取消，3s 无操作自动关 | 双击 v1 不定义。「当前 App 主操作」=控制模式内长按 OK。AI 批准=终端 App 的控制模式绑定（OK=批准/返回=拒绝/±=切 Agent/菜单=Shift+Tab）。跨 App 铁律：±=切换、OK=发送/批准、返回=取消/停止（详见 scratchpad/vibe-scenarios.md 五 App 绑定表）。OK+方向同按手势与 OK 长按瞬时层已从默认配置移除（零同按原则），引擎能力保留 |
+| TV | 进/出 **App 控制模式**（弹小型操作提示 HUD；模式内方向/OK/返回/±执行当前 App 高级操作） | **App 轮盘（停留式）**：长按弹出后松手，轮盘停留；方向环选最近 8 个 App，OK 或再按 TV 确认切换，返回取消，3s 无操作自动关 | 双击 v1 不定义。「当前 App 主操作」=控制模式内长按 OK。AI 批准=终端 App 的控制模式绑定（OK=批准/返回=拒绝/±=切 Agent/菜单=Shift+Tab）。跨 App 铁律：±=切换、OK=发送/批准、返回=取消/停止。受实机单键上报限制，V1.2.1 仅保留层 2 / 层 3 |
 | 教程/浮层通用 | — | — | 再按同键或返回/Esc/点空白关闭；不影响录制模式对 Esc 的捕获 |
 
 实现映射：App 控制模式=层机制+per-app 层绑定+HUD；浮层需要「UI 模态路由」——浮层打开时 MappingEngine 把遥控键喂给浮层而非动作（新增 uiCapture 路由态）。新增 system 动作：show_desktop。
@@ -212,17 +209,12 @@ none            透传或屏蔽
   "settings": { "holdMs": 350, "doubleMs": 250, "statusItem": true },
   "profiles": {
     "global": {
-      "ok":    { "tap": {"type":"key_stroke","key":"return"},
-                 "hold": {"type":"momentary_layer","layer":1},
-                 "gesture": { "up":{"type":"system","action":"mission_control"},
-                              "down":{"type":"window_cycle"},
-                              "left":{"type":"tab_jump","dir":-1},
-                              "right":{"type":"tab_jump","dir":1} } },
+      "ok":    { "tap": {"type":"key_stroke","key":"return"} },
       "voice": { "tap": {"type":"voice"} },
-      "tv":    { "tap": {"type":"focus_input"},
-                 "double":{"type":"open_app","bundle":"com.mitchellh.ghostty"} },
+      "tv":    { "tap": {"type":"toggle_layer","layer":2},
+                 "hold":{"type":"overlay","name":"app_wheel"} },
       "up":    { "tap": {"type":"key_stroke","key":"up_arrow"},
-                 "layer:1": {"type":"key_stroke","key":"k","mods":["right_option"]} }
+                 "layers": { "2": {"type":"key_stroke","key":"k","mods":["right_option"]} } }
     },
     "com.tencent.xinWeChat": {
       "_inherits": "global",
@@ -314,7 +306,7 @@ toggle 进入：方向键=光标移动（按住匀加速：初速 4px/tick → 1
 
 ### 6.2 页面结构
 
-1. **按键映射页（主页）**：左侧纯代码矢量绘制的遥控器示意图（按实物布局：顶部电源+语音，方向环+OK，下方返回/菜单/主页/TV/音量±），选中键高亮；右侧该键的 tap/hold/double/层/手势 编辑面板。绑定快捷键用**录制式输入**（按下真实组合键直接记录，天然区分左右修饰键）。
+1. **按键映射页（主页）**：左侧 3D/静态 2D 遥控器舞台，选中键高亮；右侧该键的 tap/hold/层（含折叠双击与导航层）编辑面板。绑定快捷键用**录制式输入**（按下真实组合键直接记录，天然区分左右修饰键）。
 2. **Profile 页**：全局+per-app 列表，添加时从运行中 app 选取；预设库一键导入；导入导出 JSON。
 3. **语音页**：三模式切换、BlackHole 状态检测与一键安装修复、实时电平表（按语音键看到波形跳动，最好的排障工具）、增益调节。
 4. **通用页**：阈值调节、开机自启（SMAppService）、菜单栏图标开关、提示音开关。
@@ -350,7 +342,7 @@ toggle 进入：方向键=光标移动（按住匀加速：初速 4px/tick → 1
 |---|---|---|
 | M1 语音桥 CLI | ATVV 连接+握手+ADPCM 解码+输出 BlackHole | 豆包选 BlackHole 后，对遥控器说话能打出字 |
 | M2 按键引擎 | IOHID 独占+report 解析+基础 key_stroke 映射（JSON 配置） | 方向键/OK/返回按 JSON 映射生效，无双触发 |
-| M3 映射引擎 | 层/长按/双击/手势/per-app profile | 示例配置全触发路径可用 |
+| M3 映射引擎 | 层/长按/双击/per-app profile | 示例配置全触发路径可用 |
 | M4 高级动作 | 窗口切换/tab_jump/focus_input/鼠标模式/宏/shell/豆包触发 | 各动作在 Ghostty/微信/Grok 实测通过 |
 | M5 UI | 主窗口+遥控器示意图+录制式绑定+语音页 | 不改 JSON 完成全部配置 |
 | M6 引导+打包 | 三步向导+.app 组装+自签 | 新用户机上从 zip 到可用 ≤5 分钟、零重启 |

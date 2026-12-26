@@ -67,7 +67,7 @@
 - 消费：无
 - 产出：已取代旧 4 槽 / OK 组合 / `.secureInputCaptured` 条款的现行 Active Spec 与根目录文档契约
 
-- [ ] **步骤 1：建立文档契约与零 Emoji 校验基线**
+- [x] **步骤 1：建立文档契约与零 Emoji 校验基线**
 
   以单条校验命令检测上述受影响文档（排除本特性目录 `2026-12-25-01` 与 `CHANGELOG.md`）中的以下 4 类陈旧条目：
   1. OK 组合 / 层 1 / 4 槽宣称（`OK 组合|OK组合|按住 OK\+|OK 手势|OK手势|layer1|layers\["1"\]|OKCombo|固定 4 槽|四槽单手|Four-Slot|Hold OK \+ Direction|3 舞台标签`）；
@@ -75,27 +75,27 @@
   3. 确认 `README.md` 系统功能菜单「持续按住 OK 或左键 3 秒」保留；
   4. 用 `python3` 扫描全部被改 Markdown 文件的 Unicode Emoji 码位（`\U0001F300-\U0001FAFF`, `\u2600-\u27BF` 排除项目白名单符号 `↑↓←→·±×—•✓✗`）确认为 0。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`rg -n 'OK 组合|OK组合|按住 OK\+|OK 手势|OK手势|layer1|layers\["1"\]|OKCombo|固定 4 槽|四槽单手|Four-Slot|Hold OK \+ Direction|secureInputCaptured' DESIGN.md CLAUDE.md Architecture.md README*.md .spec-dev/ --glob '!*2026-12-25-01*' --glob '*.md'`
   预期：命中多处现行 Active Spec、`DESIGN.md`、`CLAUDE.md`、`Architecture.md`、`README*.md` 与历史 `.spec-dev/**/*.md` 条目（返回码 0，存在待清理项）。
 
-- [ ] **步骤 3：最小同步修订**
+- [x] **步骤 3：最小同步修订**
 
   1. 修订 `.spec-dev/2026-12-08-04-v1-ui-redesign-and-readme/spec/v1-ui-redesign-and-readme-design.md` 与对应 plan、以及 `DESIGN.md`：按 Spec §7 对照表将检查器收口为固定 3 槽（`日常直按`、`长按动作`、`TV 专属模式`）+ 2 舞台标签 + 折叠区「更多触发（双击 / 导航层）」，新增继承槽位显式禁用（`Action.none`）与快捷改全局说明；移除 `.secureInputCaptured` 与 IOHID 宏宣称；`HintBar` 与气泡统一改为常驻离屏测宽 + 整窗级同步淡入淡出，安全输入保护态展示屏底可用原生键浮层；保留 Active Spec 其余全部现行契约与 `covers`。
   2. 修订 `CLAUDE.md`、`Architecture.md` 与 `README.md` / `README.en.md` / `README.ja.md` / `README.ko.md`：移除 4 槽 / Hold OK + Direction / 层 1 / `.secureInputCaptured` / IOHID 宏宣称，如实说明 macOS 内核安全输入下方向/OK/音量±（Google 含静音）原生可用、其余中转键静默与屏底可用键提示条；严禁改动系统功能菜单 3.0s 按住 OK 确认说明。
   3. 清理历史 `.spec-dev/**/*.md` 中对 OK 组合 / 层 1 / `.secureInputCaptured` 的条目，确认 `git status` 未触碰任何 `.html` 原型文件。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：步骤 2 同一条 `rg` 命令（预期返回码 1、零命中）+ `python3` 零 Emoji 校验 + `git diff --name-only | rg '\.html$'`（预期零命中）+ `./build.sh`
   预期：旧契约残留为 0、Emoji 为 0、历史 HTML 未改动、`./build.sh` 通过。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "docs(T01): 同步现行 Active Spec 与文档契约，移除 OK 组合并收口安全输入说明"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：T01 文档契约与零 Emoji 校验 | 20 份 Markdown 命中 OK 组合/层 1/4 槽/`.secureInputCaptured`/IOHID 宏失实宣称 | `docs(T01)`（`ZERO_STALE_OK`、`ZERO_ADDED_EMOJI_OK`、`ZERO_HTML_OK`、`check-readme-assets.sh` PASS、`swiftc -parse` PASS）
 
 ---
 
@@ -493,7 +493,9 @@
 ## 执行记录
 
 - 工作区与分支：`/Users/maverick/mi_remote_control/.worktrees/plan/2026-12-25-01-v1-2-1-interaction-and-bubble-fixes`（分支 `plan/2026-12-25-01-v1-2-1-interaction-and-bubble-fixes`，起点 `5714622`）
-- 偏差记录：[执行时填写]
+- 偏差记录：
+  - 小偏差（环境）：本机仅安装 CommandLineTools（Swift 6.4.4，无完整 Xcode.app，缺 `SwiftUIMacros` 插件），经用户明确确认沿用项目 `#1`–`#5` 验证流程：本地执行 `swiftc -parse` / 过滤 `SwiftUIMacros` 的 `-typecheck`，并推送特性分支至 GitHub Actions `macos-26` CI 执行真实 `./build.sh` 与 `--self-test`。
+  - 小偏差（T01 范围补齐）：除 T01 列表外一并清理了同目录下含旧 OK 手势条目的 `2026-10-29-01-settings-ui-redesign/{open-questions.md,plan/tasks/T09.md,acceptance/acceptance-report.md}`，使全仓（除本特性目录与 CHANGELOG）零陈旧契约残留。
 - 任务外发现：[执行时填写]
 - Requirement 对账：[执行时填写]
 - 实际交付方式：[执行时填写]

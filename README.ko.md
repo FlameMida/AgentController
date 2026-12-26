@@ -68,8 +68,8 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="와이드 창 1160×744 키 매핑 화면: 플로팅 Liquid Glass 사이드바, 동일 평면 3D 콜아웃, 고정 4슬롯 인스펙터.">
-      <p align="center"><sub><strong>와이드 3D 키 매핑 화면 (1160×744)</strong><br>하드웨어 패스포트, 2행 씬 배너, 동일 평면 3D 콜아웃, 고정 4슬롯 인스펙터</sub></p>
+      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="와이드 창 1160×744 키 매핑 화면: 플로팅 Liquid Glass 사이드바, 동일 평면 3D 콜아웃, 고정 3슬롯 인스펙터.">
+      <p align="center"><sub><strong>와이드 3D 키 매핑 화면 (1160×744)</strong><br>하드웨어 패스포트, 2행 씬 배너, 동일 평면 3D 콜아웃, 고정 3슬롯 인스펙터</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/screenshots/mapping-narrow-dark.png" width="100%" alt="내로우 창 800×816 전용 레이아웃: 왼쪽 172px 3D 받침대와 오른쪽 2열 무스크롤 전체 키 매트릭스.">
@@ -78,7 +78,7 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="전체 화면 3D 인터랙티브 미리보기: 다크 옵시디언 반투명 배경, 4개 시점 프리셋, 하단 4슬롯 바.">
+      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="전체 화면 3D 인터랙티브 미리보기: 다크 옵시디언 반투명 배경, 4개 시점 프리셋, 하단 3슬롯 바.">
       <p align="center"><sub><strong>전체 화면 3D 인터랙티브 미리보기</strong><br>다크 프로스트 글래스 배경, 178px 콜아웃, 4개 카메라 프리셋, 여백 탭 또는 Esc로 종료</sub></p>
     </td>
     <td width="50%" valign="top">
@@ -204,7 +204,7 @@ open /Applications/AgentController.app
   <img src="./assets/brand-e/readme/ko/ble-channels.svg" width="100%" alt="HID 키 리매핑 경로와 ATVV 16 kHz IMA ADPCM 음성 스트리밍 경로를 완전히 분리한 듀얼 BLE 아키텍처 다이어그램.">
 </p>
 
-- **키 입력**: BLE HID(`0x07` + `0x0C`) → `hidutil` 리매핑 → `CGEventTap` / 보안 입력 하이브리드 제어 → `MappingEngine` → 전면 앱 동작.
+- **키 입력**: BLE HID(`0x07` + `0x0C`) → `hidutil` 리매핑 → `CGEventTap` / 보안 입력 네이티브 보호 → `MappingEngine` → 전면 앱 동작.
 - **음성 입력**: ATVV GATT(`AB5E000x`) → `16 kHz IMA ADPCM` 디코딩 → `AudioBridge` → `BlackHole 2ch v0.7.1` → 음성 입력 도구. `AudioBridge`는 `BlackHole2ch_UID`에 엄격하게 바인딩되며 장치를 사용할 수 없으면 즉시 전달을 중단합니다(절대 Mac 스피커로 폴백하지 않음).
 
 ### 4.2 자동 추종 씬 및 독립 음성 스튜디오
@@ -216,8 +216,8 @@ open /Applications/AgentController.app
 | 기능 영역 | V1 구현 상세 |
 | --- | --- |
 | **14개 내장 스마트 씬** | AI Agent 7종(Claude Code, Codex CLI, Antigravity, Antigravity CLI, Claude Desktop, ChatGPT, Pi Agent), 음악 플레이어 4종(Spotify, YouTube Music, QQ Music, NetEase Cloud Music), Chrome, Feishu 및 글로벌 기본값. 터미널 내 전면 CLI 프로세스(`claude`, `codex` 등)를 실시간 감지해 자동 전환합니다. |
-| **4슬롯 한 손 오작동 방지 모델** | 모든 키에 「직접 탭 / 길게 누르기 / TV 전용 모드 / OK 누른 채 방향」 고정 4슬롯을 제공하며, 씬 전용 덮어쓰기만 6px 앰버 점으로 명확히 표시합니다. 비활성 씬은 `970×642` 독립 모달에서 메인 화면을 오염시키지 않고 편집합니다. |
-| **Secure Input 하이브리드 제어** | 비밀번호 입력창이나 `sudo` 실행으로 macOS 보안 입력이 활성화되면 방향키와 OK의 네이티브 입력을 유지하면서, 기능 키와 전용 모드 매크로는 `IOHIDManager`로 안전하게 처리하고 포커스를 뺏지 않는 하단 안내를 표시합니다. |
+| **3슬롯 한 손 오작동 방지 모델** | 모든 키에 「직접 탭 / 길게 누르기 / TV 전용 모드」 고정 3슬롯을 제공하며, 씬 전용 덮어쓰기만 6px 앰버 점으로 명확히 표시합니다. 상속 슬롯의 명시적 비활성화와 글로벌 바로 편집을 지원하며, 비활성 씬은 `970×642` 독립 모달에서 메인 화면을 오염시키지 않고 편집합니다. |
+| **Secure Input 보안 입력 보호** | 비밀번호 입력창이나 `sudo` 실행으로 macOS 커널 보안 입력이 활성화되면 방향키, OK, 음량±(Google 리모컨은 음소거 포함)를 네이티브로 유지하고 나머지 중계 키와 음성 키를 무음 처리해 입력 유출을 방지하며, 포커스를 뺏지 않는 하단 안내에 실제 사용 가능한 키를 표시합니다. |
 | **ATVV `MIC_EXTEND` 자동 연장** | 10초마다 리모컨 마이크 세션을 자동 갱신해 15–30초 강제 끊김을 방지하며 최대 5분 후 안전하게 정지합니다. Tencent Chatterfly, Doubao IME, NetEase Bageshuo 및 macOS 시스템 받아쓰기의 로컬 단축키를 자동 감지합니다. |
 | **AI Agent Hooks (`events.sock`)** | 로컬 Unix 소켓을 통해 선택적으로 `~/.claude/settings.json` Hooks와 연동하여 도구 승인 대기 시 비침습적 알림과 단일 인스턴스 창 활성화를 제공합니다. 실행 시 외부 설정 파일을 무단으로 수정하지 않습니다. |
 | **4종 동방향 모션 오버레이** | 창 선택기(화면 기록 허용 시 `ScreenCaptureKit` 실시간 썸네일로 자동 업그레이드), 앱 제어 모드 다이내믹 아일랜드 3종 세트, 시스템 기능 메뉴(3.0초 상향 채움 확인 및 BLE 연결 해제 시 즉시 취소), 8노드 플로팅 Liquid Glass 앱 휠. |
