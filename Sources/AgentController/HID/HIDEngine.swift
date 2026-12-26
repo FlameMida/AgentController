@@ -16,17 +16,44 @@ final class HIDEngine: @unchecked Sendable {
     private weak var delegate: HIDEngineDelegate?
     private var manager: IOHIDManager?
 
+    private struct DeviceEntry {
+        let token: UInt64
+        var model: RemoteModel
+        let vendorID: Int
+        let productID: Int
+    }
+
+    private struct ActiveHIDKey: Hashable {
+        let deviceToken: UInt64
+        let usagePage: UInt32
+        let usage: UInt32
+    }
+
     private let stateLock = NSLock()
     private var activeModel: RemoteModel = RemoteIdentity.activeModel
     private var usageOverrides: [String: String]?
-    /// 当前活跃的已通过门控的 HID 设备集合（同一物理遥控器可能暴露多个 HID collection，仅全部移除后才报断开）。
-    private var activeDevices: Set<ObjectIdentifier> = []
+    /// 单调递增设备实例令牌与按设备映射表（保留各设备自身机型，仅全部移除后才触发全局 onDeviceRemoved）。
+    private var nextDeviceToken: UInt64 = 0
+    private var activeDevices: [ObjectIdentifier: DeviceEntry] = [:]
+    /// 按 (deviceToken, usagePage, usage) 锁存首次按下翻译后的逻辑键：重复 keyDown 复用不可覆盖，松手优先消费。
+    private var activePressedKeys: [ActiveHIDKey: RemoteKey] = [:]
 
-    /// 设备接入（带识别结果）/ 兼容无参接入 / 设备移除通知。
+    /// 设备接入（带识别结果）/ 兼容无参接入 / 单设备实例移除 / 全部设备移除通知。
     /// 回调线程 = manager 调度的 runloop 线程。
     var onDeviceDetected: ((DetectedRemote) -> Void)?
     var onDeviceMatched: (() -> Void)?
+    var onDeviceInstanceRemoved: ((UInt64) -> Void)?
     var onDeviceRemoved: (() -> Void)?
+
+    var activeDeviceCount: Int {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return activeDevices.count
+    }
+
+    var activePressedKeyCount: Int {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return activePressedKeys.count
+    }
 
     init(delegate: HIDEngineDelegate?) {
         self.delegate = delegate
@@ -38,10 +65,58 @@ final class HIDEngine: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    /// 仅更新匹配指定 (vendorID, productID) 的设备机型（如 BLE DIS 融合升级），不覆盖其他已接入设备自身机型。
+    func updateDeviceModel(_ model: RemoteModel, vendorID: Int, productID: Int) {
+        stateLock.lock()
+        activeModel = model
+        for (id, var entry) in activeDevices where entry.vendorID == vendorID && entry.productID == productID {
+            entry.model = model
+            activeDevices[id] = entry
+        }
+        stateLock.unlock()
+    }
+
     func setUsageOverrides(_ overrides: [String: String]?) {
         stateLock.lock()
         usageOverrides = overrides
         stateLock.unlock()
+    }
+
+    /// 离线自测驱动：模拟 HID 设备接入（与 handleDeviceMatched 共用按设备登记与令牌分配路径）。
+    @discardableResult
+    func simulateDeviceMatched(deviceKey: ObjectIdentifier,
+                               model: RemoteModel,
+                               vendorID: Int = 0,
+                               productID: Int = 0,
+                               productName: String? = nil) -> UInt64 {
+        registerMatchedDevice(deviceKey: deviceKey,
+                              model: model,
+                              vendorID: vendorID,
+                              productID: productID,
+                              productName: productName)
+    }
+
+    /// 离线自测驱动：模拟 HID 按键输入（与 handleInputValue 共用首次按下不可变锁存与 sourceDeviceID 分配）。
+    func simulateInput(deviceKey: ObjectIdentifier,
+                       fallbackModel: RemoteModel? = nil,
+                       usagePage: UInt32,
+                       usage: UInt32,
+                       isDown: Bool,
+                       timeNs: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        let model = fallbackModel ?? stateLock.withLock { activeModel }
+        processInput(deviceKey: deviceKey,
+                     fallbackModel: model,
+                     vendorID: 0,
+                     productID: 0,
+                     usagePage: usagePage,
+                     usage: usage,
+                     isDown: isDown,
+                     timeNs: timeNs)
+    }
+
+    /// 离线自测驱动：模拟单设备移除（先按设备令牌清理锁存并回调 onDeviceInstanceRemoved，全部移除后回调 onDeviceRemoved）。
+    func simulateDeviceRemoved(deviceKey: ObjectIdentifier) {
+        processDeviceRemoved(deviceKey: deviceKey)
     }
 
     // MARK: - 生命周期
@@ -79,12 +154,14 @@ final class HIDEngine: @unchecked Sendable {
     }
 
     func stop() {
-        guard let mgr = manager else { return }
-        IOHIDManagerUnscheduleFromRunLoop(mgr, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-        IOHIDManagerClose(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
-        manager = nil
+        if let mgr = manager {
+            IOHIDManagerUnscheduleFromRunLoop(mgr, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            IOHIDManagerClose(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
+            manager = nil
+        }
         stateLock.lock()
         activeDevices.removeAll()
+        activePressedKeys.removeAll()
         stateLock.unlock()
     }
 
@@ -122,62 +199,145 @@ final class HIDEngine: @unchecked Sendable {
         return (ok, info.vendorID, info.productID, info.productName)
     }
 
-    private func handleInputValue(_ value: IOHIDValue) {
-        let element = IOHIDValueGetElement(value)
-        let device = IOHIDElementGetDevice(element)
-        guard Self.isAcceptedDevice(device).accepted else { return }
+    private func ensureDeviceEntryLocked(id: ObjectIdentifier,
+                                         fallbackModel: RemoteModel,
+                                         vendorID: Int,
+                                         productID: Int) -> DeviceEntry {
+        if let existing = activeDevices[id] {
+            return existing
+        }
+        nextDeviceToken &+= 1
+        let entry = DeviceEntry(token: nextDeviceToken, model: fallbackModel, vendorID: vendorID, productID: productID)
+        activeDevices[id] = entry
+        return entry
+    }
 
-        let usagePage = IOHIDElementGetUsagePage(element)
+    @discardableResult
+    private func registerMatchedDevice(deviceKey: ObjectIdentifier,
+                                       model: RemoteModel,
+                                       vendorID: Int,
+                                       productID: Int,
+                                       productName: String?) -> UInt64 {
+        let token: UInt64 = stateLock.withLock {
+            if var existing = activeDevices[deviceKey] {
+                existing.model = model
+                activeDevices[deviceKey] = existing
+                activeModel = model
+                return existing.token
+            }
+            nextDeviceToken &+= 1
+            let entry = DeviceEntry(token: nextDeviceToken, model: model, vendorID: vendorID, productID: productID)
+            activeDevices[deviceKey] = entry
+            activeModel = model
+            return entry.token
+        }
+        let detected = DetectedRemote(model: model, vendorID: vendorID, productID: productID, productName: productName)
+        delegate?.hidLog(String(format: "HID: 设备接入 %@ (0x%04X:0x%04X, %@, token=%llu)",
+                                model.modelCode, vendorID, productID, productName ?? "未命名", token))
+        onDeviceDetected?(detected)
+        onDeviceMatched?()
+        return token
+    }
+
+    private func processInput(deviceKey: ObjectIdentifier,
+                              fallbackModel: RemoteModel,
+                              vendorID: Int,
+                              productID: Int,
+                              usagePage: UInt32,
+                              usage: UInt32,
+                              isDown: Bool,
+                              timeNs: UInt64) {
         guard usagePage == Self.keyboardUsagePage || usagePage == Self.consumerUsagePage else { return }
-
-        let usage = IOHIDElementGetUsage(element)
         // 探针噪声：usage=0xFFFFFFFF(-1) 的元素直接丢弃。
         guard usage != Self.noiseUsage else { return }
 
-        let isDown = IOHIDValueGetIntegerValue(value) != 0
+        let event: ButtonEvent? = stateLock.withLock {
+            let entry = ensureDeviceEntryLocked(id: deviceKey,
+                                                fallbackModel: fallbackModel,
+                                                vendorID: vendorID,
+                                                productID: productID)
+            let activeKey = ActiveHIDKey(deviceToken: entry.token, usagePage: usagePage, usage: usage)
+            let resolvedKey: RemoteKey?
+            if isDown {
+                // 首次按下不可变锁存：若已存在锁存（重复 keyDown），直接复用原逻辑键严禁重新翻译覆盖。
+                if let latched = activePressedKeys[activeKey] {
+                    resolvedKey = latched
+                } else if let translated = Self.translate(usagePage: usagePage, usage: usage, model: entry.model, overrides: usageOverrides) {
+                    activePressedKeys[activeKey] = translated
+                    resolvedKey = translated
+                } else {
+                    resolvedKey = nil
+                }
+            } else {
+                // 松手优先消费首次按下锁存，再兜底按来源设备自身机型翻译，防跨机型接入/热改覆盖丢 keyUp。
+                if let latched = activePressedKeys.removeValue(forKey: activeKey) {
+                    resolvedKey = latched
+                } else {
+                    resolvedKey = Self.translate(usagePage: usagePage, usage: usage, model: entry.model, overrides: usageOverrides)
+                }
+            }
+            guard let key = resolvedKey else { return nil }
+            return ButtonEvent(key: key, isDown: isDown, timeNs: timeNs, sourceDeviceID: entry.token)
+        }
 
-        let (model, overrides): (RemoteModel, [String: String]?) = {
-            stateLock.lock()
-            defer { stateLock.unlock() }
-            return (activeModel, usageOverrides)
-        }()
-
-        guard let key = Self.translate(usagePage: usagePage, usage: usage, model: model, overrides: overrides) else {
+        guard let event else {
             delegate?.hidLog(String(format: "HID: 未知 usage 0x%02X:0x%04X (down=%@)", usagePage, usage, isDown ? "1" : "0"))
             return
         }
-
-        let event = ButtonEvent(key: key, isDown: isDown, timeNs: DispatchTime.now().uptimeNanoseconds)
         delegate?.hidButton(event)
+    }
+
+    private func processDeviceRemoved(deviceKey: ObjectIdentifier) {
+        let (removedToken, allRemoved): (UInt64?, Bool) = stateLock.withLock {
+            let entry = activeDevices.removeValue(forKey: deviceKey)
+            if let tok = entry?.token {
+                activePressedKeys = activePressedKeys.filter { $0.key.deviceToken != tok }
+            }
+            return (entry?.token, activeDevices.isEmpty)
+        }
+        if let removedToken {
+            onDeviceInstanceRemoved?(removedToken)
+        }
+        if allRemoved {
+            delegate?.hidLog("HID: 全部已接入遥控器设备已移除")
+            onDeviceRemoved?()
+        }
+    }
+
+    private func handleInputValue(_ value: IOHIDValue) {
+        let element = IOHIDValueGetElement(value)
+        let device = IOHIDElementGetDevice(element)
+        let check = Self.isAcceptedDevice(device)
+        guard check.accepted else { return }
+
+        let usagePage = IOHIDElementGetUsagePage(element)
+        let usage = IOHIDElementGetUsage(element)
+        let isDown = IOHIDValueGetIntegerValue(value) != 0
+        let fallbackModel = RemoteRegistry.identify(vendorID: check.vid, productID: check.pid, productName: check.name)
+        processInput(deviceKey: ObjectIdentifier(device),
+                     fallbackModel: fallbackModel,
+                     vendorID: check.vid,
+                     productID: check.pid,
+                     usagePage: usagePage,
+                     usage: usage,
+                     isDown: isDown,
+                     timeNs: DispatchTime.now().uptimeNanoseconds)
     }
 
     private func handleDeviceMatched(_ device: IOHIDDevice) {
         let check = Self.isAcceptedDevice(device)
         guard check.accepted else { return }
         let model = RemoteRegistry.identify(vendorID: check.vid, productID: check.pid, productName: check.name)
-        stateLock.lock()
-        activeDevices.insert(ObjectIdentifier(device))
-        activeModel = model
-        stateLock.unlock()
-        let detected = DetectedRemote(model: model, vendorID: check.vid, productID: check.pid, productName: check.name)
-        delegate?.hidLog(String(format: "HID: 设备接入 %@ (0x%04X:0x%04X, %@)",
-                                model.modelCode, check.vid, check.pid, check.name ?? "未命名"))
-        onDeviceDetected?(detected)
-        onDeviceMatched?()
+        _ = registerMatchedDevice(deviceKey: ObjectIdentifier(device),
+                                  model: model,
+                                  vendorID: check.vid,
+                                  productID: check.pid,
+                                  productName: check.name)
     }
 
     private func handleDeviceRemoved(_ device: IOHIDDevice) {
         guard Self.isAcceptedDevice(device).accepted else { return }
-        let allRemoved: Bool = {
-            stateLock.lock()
-            defer { stateLock.unlock() }
-            activeDevices.remove(ObjectIdentifier(device))
-            return activeDevices.isEmpty
-        }()
-        if allRemoved {
-            delegate?.hidLog("HID: 全部已接入遥控器设备已移除")
-            onDeviceRemoved?()
-        }
+        processDeviceRemoved(deviceKey: ObjectIdentifier(device))
     }
 
     // MARK: - C 回调蹦床（无捕获，可转 @convention(c) 指针）

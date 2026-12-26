@@ -392,7 +392,7 @@
   - `VoiceBridgeApp.resetPhysicalVoicePress(deviceID: UInt64?, reason: String, nowNs: UInt64)`
   - `ATVVBridge.cancelPendingMicOpen(expectedToken: UInt64?)`、`notifyPhysicalVoiceRelease(tailMs:expectedStreamGeneration:)`、`requestStopStream(reason:expectedStreamGeneration:)`
 
-- [ ] **步骤 1：写失败测试（直译 Spec 语音/HID/BLE 全部 Scenario 子用例）**
+- [x] **步骤 1：写失败测试（直译 Spec 语音/HID/BLE 全部 Scenario 子用例）**
 
   在 `SelfTest.swift`（`health` / `hid` 套件）新增以下 4 组完整场景测试：
   1. 「语音全链路门控（预卷 / 空预卷到期等首帧 / 首帧前配对停流与有序 UI 通知 / 主线程短按 / 已激活录音收尾）」（对应 Spec Requirement 4 Scenario 1 案例 A/B/C/E）：
@@ -415,27 +415,27 @@
      - ④（a）/（b）A 持实体按压处于待首帧与已激活态时 HID 断连而 BLE 持续送帧与后续 `atvvVoiceStopped`，断言立即配对收尾、后续帧全丢弃、后续 `atvvVoiceStopped` 不重复停流/释放热键；④（c）独立 ATVV（`sessionOwnerPressGeneration == nil`）① 已激活进学习态 B 按下断连与 ② 预卷期 B 正常按下松开均零干扰（`stops == 0`, 零 `MIC_CLOSE`）；④（d）A `180ms` 尾音窗内 ① B 按下松手、② B 按下断连、③ A 快速二次按压、④ B 按下→快照变化→B 松手（含 A 尾音先结束变体）、⑤ BLE 流内重入 `0x04 AUDIO_START` 保留原尾音截止时间、⑥ 延迟 `expectedStreamGeneration = s1` 尾音/停流请求在 BLE 已切新流 `s2` 后到达被丢弃；
      - ⑤（a）睡眠复位后 `601ms` 启动独立 ATVV（预卷与已激活态），迟到 `keyUp`（带 `deviceID: A` 与 `nil`）入口直接忽略；⑤（b）已激活录音期间开学习模式松手仍发 `releaseTails == [180]`、`stops == 1`、`triggerEnds == 1`、零短按；⑤（c）① 学习内按放退出立即恢复 `shouldAcceptATVVSession == true`（保留 `SelfTest.swift:1646-1649`），② 跨学习退出持续按住重复 `keyDown` 与迟到流均拒绝，③ 退出学习重入学习再松手/断连失去豁免并开启 `600ms` 尾窗（`599ms` 拒绝 / `601ms` 恢复）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test hid health`
   预期：编译通过，上述 4 组测试在未首帧停流配对、已激活后续帧保护、HID 不可变锁存、开麦令牌、按压/流代际隔离与学习模式边界断言处失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 更新 `Contracts.swift`（`ButtonEvent.sourceDeviceID`、`VoiceRoutingSnapshot`）与 `HIDEngine.swift`（按设备 `DeviceEntry(token, model)`、首次锁存不可变 `activePressedKeys`、`onDeviceInstanceRemoved` 与 `stop()` 清表）。
   2. 更新 `ATVVBridge.swift`（`activeStreamGeneration`、重入 `AUDIO_START` 保留 `releaseStopWork`、`pendingMicOpenToken` + `shouldAcceptMicRequestToken` + `handleCaps` 复检、单向异步带代际 `cancelPendingMicOpen`/`notifyPhysicalVoiceRelease`/`requestStopStream`）。
   3. 更新 `AppServices.swift` 中的 `VoiceBridgeApp` 与事件接线，按 Spec §4 与 §6 逐条落实统一阻断（含 `applyVoiceMode(false, false)`）、`sessionEngaged` 首帧门控、有序 `onVoiceActive`、三层代际（`nextPhysicalPressGeneration`/`currentPhysicalPressGeneration`/`sessionOwnerPressGeneration`、`micEligibilityEpoch` 仅在资格结束/失效递增、`sessionStreamGeneration`）、严格 6 步松手序（拆分归属预卷与无会话松手）与 `resetPhysicalVoicePress(deviceID:reason:nowNs:)` 四态收尾。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test hid health`
   预期：全部通过（`SELF-TEST PASS`），保留原有 `VoiceBridgeApp.selfCheck` `releaseTails == [180]`、`shortStopReasons.count == 1` 与 `SelfTest.swift:1646-1649` 回归。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T07): 落地语音全链路门控、按设备不可变 HID 锁存与三层代际会话隔离"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：语音全链路门控 + 跨快照替换零混用 + 开麦令牌/无会话短按/跨阻断防复活 + 多设备不可变锁存/双层代际隔离/学习模式边界 | 本地原生运行 `t07_check`（直跑生产 `VoiceBridgeApp.t07VoiceAndBLEGatingSelfCheck` 与 `t07HIDAndGenerationIsolationSelfCheck`）4/4 新增组全红（`audio=4/0 health=0/3 hid=0/1`），确认目标断言有效红 | `feat(T07)`（本地原生 `t07_check` 8/8 全绿含既有 `VoiceBridgeApp.selfCheck` 回归 + 全仓非宏 `typecheck` 0 错误 + 零 Emoji + 零删除测试行）
 
 ---
 

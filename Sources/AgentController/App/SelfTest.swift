@@ -3773,6 +3773,8 @@ enum SelfTest {
                    "关闭保护与暂停态优先级符合防泄漏铁律",
                    "pass=\(passMode) pause=\(pauseWinsMode)")
         }
+
+        VoiceBridgeApp.t07HIDAndGenerationIsolationSelfCheck(into: ctx)
     }
 
     private static func runHealth(_ ctx: TestContext) {
@@ -4017,6 +4019,7 @@ enum SelfTest {
         }
 
         HealthMonitor.keyChannelFaultSelfCheck(into: ctx)
+        VoiceBridgeApp.t07VoiceAndBLEGatingSelfCheck(into: ctx)
     }
 
     private static func runUI(_ ctx: TestContext) {
