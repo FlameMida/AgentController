@@ -685,9 +685,6 @@ struct PresetLibrarySheet: View {
         add("短按", preset.tap, current?.tap)
         add("长按", preset.hold, current?.hold)
         add("双击", preset.double, current?.double)
-        for (dir, act) in preset.gesture ?? [:] {
-            add("手势·\(dir)", act, current?.gesture?[dir])
-        }
         for (layer, act) in (preset.layers ?? [:]).sorted(by: { $0.key < $1.key }) {
             add(modeDisplayName(Int(layer) ?? 0), act, current?.layers?[layer])
         }

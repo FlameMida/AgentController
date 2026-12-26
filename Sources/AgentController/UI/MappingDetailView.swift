@@ -240,7 +240,7 @@ struct MappingDetailView: View {
                     .font(.caption).foregroundStyle(moreSummary(binding) == "—" ? .tertiary : .secondary)
                     .lineLimit(3)
                 if moreSummary(binding) != "—" {
-                    SourceTag(source: (overlay?.gesture != nil || overlay?.layers != nil) ? .appOverride : .inherited,
+                    SourceTag(source: (overlay?.layers != nil) ? .appOverride : .inherited,
                               profile: profile)
                 }
             }
@@ -273,7 +273,7 @@ struct MappingDetailView: View {
         var parts: [String] = []
         if let layers = binding?.layers {
             for (number, action) in layers.sorted(by: { $0.key < $1.key }) {
-                let name = (number == "1") ? "按住 OK 组合" : (Int(number).map(modeDisplayName) ?? "模式 \(number)")
+                let name = Int(number).map(modeDisplayName) ?? "模式 \(number)"
                 parts.append("\(name)：\(ActionSummary.describe(action))")
             }
         }

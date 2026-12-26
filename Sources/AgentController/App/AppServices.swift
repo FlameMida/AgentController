@@ -313,24 +313,6 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
             }
             if changed { cfg.voiceProfiles = rules }
         }
-        // 将历史 ok.gesture 方向手势统一合并进目标键的 layers["1"]（按住 OK 组合），消除两套并存歧义。
-        for (profileName, var profile) in cfg.profiles {
-            guard var okBinding = profile["ok"], let gestures = okBinding.gesture, !gestures.isEmpty else {
-                continue
-            }
-            for (dir, action) in gestures where ["up", "down", "left", "right"].contains(dir) {
-                var target = profile[dir] ?? KeyBinding()
-                var layers = target.layers ?? [:]
-                if layers["1"] == nil {
-                    layers["1"] = action
-                    target.layers = layers
-                    profile[dir] = target
-                }
-            }
-            okBinding.gesture = nil
-            profile["ok"] = okBinding
-            cfg.profiles[profileName] = profile
-        }
         cfg.version = 13
     }
     if cfg.version < 14 {
@@ -348,8 +330,8 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
             if tv.tap == legacyMeetingMute { tv.tap = nil; changed = true }
             if tv.double == legacyMeetingVideo { tv.double = nil; changed = true }
             if changed {
-                if tv.tap == nil && tv.hold == nil && tv.double == nil
-                    && (tv.gesture?.isEmpty ?? true) && (tv.layers?.isEmpty ?? true) {
+                if tv.layers?.isEmpty == true { tv.layers = nil }
+                if tv.tap == nil && tv.hold == nil && tv.double == nil && tv.layers == nil {
                     profile.removeValue(forKey: "tv")
                 } else {
                     profile["tv"] = tv
@@ -367,21 +349,68 @@ func migrateConfigIfNeeded(_ input: MappingConfig) -> MappingConfig {
         }
         cfg.version = 14
     }
+    if cfg.version < 15 {
+        // v15：彻底移除实机单键上报不支持的 OK 组合键与层 1 引用；
+        // 幂等清理所有 profile 的 layers["1"] 与各槽位（含宏步骤）中指向层 1 的动作，
+        // 先将空 layers 字典归一化为 nil，再清除变空键条目（保留空 profile 字典不删场景）。
+        for (profileName, profile) in cfg.profiles {
+            var cleanedProfile: [String: KeyBinding] = [:]
+            for (keyName, var b) in profile {
+                b.tap = sanitizeLayer1Action(b.tap)
+                b.hold = sanitizeLayer1Action(b.hold)
+                b.double = sanitizeLayer1Action(b.double)
+                if var layers = b.layers {
+                    layers.removeValue(forKey: "1")
+                    var cleanedLayers: [String: Action] = [:]
+                    for (layerKey, act) in layers {
+                        if let sanitized = sanitizeLayer1Action(act) {
+                            cleanedLayers[layerKey] = sanitized
+                        }
+                    }
+                    b.layers = cleanedLayers.isEmpty ? nil : cleanedLayers
+                }
+                if b.tap != nil || b.hold != nil || b.double != nil || b.layers != nil {
+                    cleanedProfile[keyName] = b
+                }
+            }
+            cfg.profiles[profileName] = cleanedProfile
+        }
+        cfg.version = 15
+    }
     return cfg
+}
+
+/// 递归剔除指向已移除层 1 的动作引用（含宏步骤）；宏步骤变空时清空该槽位。
+private func sanitizeLayer1Action(_ action: Action?) -> Action? {
+    guard let action else { return nil }
+    switch action {
+    case .layerMomentary(1), .layerToggle(1):
+        return nil
+    case .macro(let steps):
+        let cleaned: [MacroStep] = steps.compactMap { step in
+            switch step {
+            case .action(let inner):
+                guard let sanitized = sanitizeLayer1Action(inner) else { return nil }
+                return .action(sanitized)
+            case .delay, .text:
+                return step
+            }
+        }
+        return cleaned.isEmpty ? nil : .macro(steps: cleaned)
+    default:
+        return action
+    }
 }
 
 /// Google 遥控器（G9N9N / GY3LE）扩展键默认全局映射（defaultConfig 与 v9 -> v10 迁移共用）。
 func googleExtensionDefaultBindings() -> [String: KeyBinding] {
     [
         "inputSource": KeyBinding(tap: .layerToggle(2),
-                                  hold: .overlay("app_wheel"),
-                                  layers: ["1": .system("app_expose")]),
+                                  hold: .overlay("app_wheel")),
         "star":        KeyBinding(tap: .layerToggle(2),
-                                  hold: .overlay("app_wheel"),
-                                  layers: ["1": .system("app_expose")]),
+                                  hold: .overlay("app_wheel")),
         "youtube":     KeyBinding(tap: .overlay("window_picker"),
-                                  hold: .overlay("system_menu"),
-                                  layers: ["1": .system("next_app")]),
+                                  hold: .overlay("system_menu")),
         "netflix":     KeyBinding(tap: .focusInput,
                                   hold: .system("app_mru_back")),
         "mute":        KeyBinding(tap: .system("mute")),
@@ -478,28 +507,22 @@ func defaultConfig(voiceProbes: [VoiceToolID: VoiceProbeResult]? = nil) -> Mappi
     let probes = voiceProbes ?? VoiceHotkeyProber.probeAll()
     cfg.voiceProfiles = ["global": defaultVoiceRule(probes: probes)]
     cfg.profiles["global"] = [
-        "up":      KeyBinding(tap: .keyStroke(key: "up_arrow", mods: []),
-                              layers: ["1": .system("volume_up")]),
-        "down":    KeyBinding(tap: .keyStroke(key: "down_arrow", mods: []),
-                              layers: ["1": .system("volume_down")]),
+        "up":      KeyBinding(tap: .keyStroke(key: "up_arrow", mods: [])),
+        "down":    KeyBinding(tap: .keyStroke(key: "down_arrow", mods: [])),
         "left":    KeyBinding(tap: .keyStroke(key: "left_arrow", mods: [])),
         "right":   KeyBinding(tap: .keyStroke(key: "right_arrow", mods: [])),
         "ok":      KeyBinding(tap: .keyStroke(key: "return", mods: [])),
-        "back":    KeyBinding(tap: .keyStroke(key: "delete", mods: []),
-                              layers: ["1": .system("previous_app")]),
+        "back":    KeyBinding(tap: .keyStroke(key: "delete", mods: [])),
         "menu":    KeyBinding(tap: .overlay("window_picker"),
-                              hold: .overlay("system_menu"),
-                              layers: ["1": .system("next_app")]),
+                              hold: .overlay("system_menu")),
         "home":    KeyBinding(tap: .system("mission_control"),
                               hold: .overlay("tutorial"),
-                              double: nil,
-                              layers: ["1": .system("mission_control")]),
+                              double: nil),
         // TV 单击 = 进/出 App 控制模式（层2；HUD 由 GUI 随层变化显示）；
         // 长按 = App 轮盘浮层（停留式：弹出后可松手，方向选、OK/再按 TV 确认、
         // 返回取消、3s 超时自关；浮层打开期间按键走 uiCapture 路由，UI 侧实现）。
         "tv":      KeyBinding(tap: .layerToggle(2),
-                              hold: .overlay("app_wheel"),
-                              layers: ["1": .system("app_expose")]),
+                              hold: .overlay("app_wheel")),
         // 电源短按 = 鼠标模式开关（开箱高频可达），长按 = 显示器睡眠（防误触熄屏）。
         "power":   KeyBinding(tap: .mouseMode, hold: .system("display_sleep")),
         "volUp":   KeyBinding(tap: .system("volume_up")),

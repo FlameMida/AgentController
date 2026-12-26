@@ -214,17 +214,6 @@ final class HintBarUIState: ObservableObject {
     @Published var maxWidth: CGFloat = 1024
 }
 
-/// 按住 OK 组合提示浮层持久数据源（非捕获、可点穿，按住 OK 达阈值时弹出，松开即收起）。
-@MainActor
-final class OKComboHintHUDState: ObservableObject {
-    @Published var isVisible = false
-    @Published var profileID: String = "global"
-    @Published var sceneName: String = "全局默认"
-    @Published var okHoldLabel: String? = nil
-    @Published var rows: [(key: RemoteKey, label: String)] = []
-    @Published var triggeredKey: RemoteKey? = nil
-}
-
 /// 窗口选择器的菜单键三段流程：全局跨桌面 → 当前 App → 关闭。
 enum WindowPickerFlow {
     /// true=当前 App，false=全局，nil=关闭。
@@ -299,11 +288,6 @@ final class OverlayCenter {
     private var hintHost: NSHostingView<HintBarHostView>?
     private let hintState = HintBarUIState()
     private var hintGeneration: UInt64 = 0
-    // 按住 OK 组合提示浮层（非捕获、松开即收起）
-    private var okComboPanel: NSPanel?
-    private var okComboHost: NSHostingView<OKComboHintIslandHost>?
-    private let okComboState = OKComboHintHUDState()
-    private var okComboGeneration: UInt64 = 0
     // 列表导航按住加速（gamepad-ux D3）：400ms 起连发，1.5s 后提速
     private var repeatKey: RemoteKey?
     nonisolated(unsafe) private var repeatTimer: Timer?
@@ -451,7 +435,6 @@ final class OverlayCenter {
     func escapeHatch() {
         close()
         noteLayer(0)
-        noteOKComboHint(visible: false, triggeredKey: nil)
     }
 
     /// 真键盘 Esc 关闭（浮层不抢焦点，收不到 keyDown，用全局监听兜底；需输入监控权限，已具备）。
@@ -1009,107 +992,6 @@ final class OverlayCenter {
         return rows
     }
 
-    /// 当前场景下已绑定的「按住 OK 组合」键表（剔除 OK 自身，复用 SlotResolver 继承合并）。纯函数可测。
-    nonisolated static func okComboRows(config: MappingConfig,
-                                        profile: String,
-                                        model: RemoteModel = .rc003) -> [(RemoteKey, String)] {
-        let supported = Set(model.supportedKeys)
-        let order: [RemoteKey] = [
-            .up, .down, .left, .right,
-            .back, .home, .menu, .tv,
-            .volUp, .volDown, .power, .voice,
-            .mute, .playPause, .inputSource, .youtube, .netflix, .star,
-        ].filter { $0 != .ok && supported.contains($0) }
-        var out: [(RemoteKey, String)] = []
-        for key in order {
-            guard let action = MappingDetailResolver.binding(in: config, profile: profile, key: key)?.layers?["1"],
-                  action != .none else { continue }
-            out.append((key, ActionSummary.describe(action)))
-        }
-        return out
-    }
-
-    private func ensureOKComboPanel() -> (NSPanel, NSHostingView<OKComboHintIslandHost>) {
-        if let okComboPanel, let okComboHost { return (okComboPanel, okComboHost) }
-        let host = NSHostingView(rootView: OKComboHintIslandHost(state: okComboState))
-        host.appearance = NSAppearance(named: .darkAqua)
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor.clear.cgColor
-        let p = NSPanel(contentRect: .zero,
-                        styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
-        p.level = .statusBar
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = false
-        p.isReleasedWhenClosed = false
-        p.ignoresMouseEvents = true
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = host
-        okComboPanel = p
-        okComboHost = host
-        return (p, host)
-    }
-
-    /// 按住 OK 组合提示浮层钩子（MappingEngine.onOKComboHintChanged 接线）：
-    /// 按住 OK 满阈值弹出展示所有已绑定组合键及操作，按下对应组合键时即时高亮，松开 OK 平滑收起。
-    func noteOKComboHint(visible: Bool, triggeredKey: RemoteKey?) {
-        guard visible else {
-            hideOKComboHint()
-            return
-        }
-        guard let model else { return }
-        let sceneProfile = activeSceneProfileID
-        let rows = Self.okComboRows(config: model.config,
-                                    profile: sceneProfile,
-                                    model: model.displayRemoteModel)
-        guard !rows.isEmpty else {
-            hideOKComboHint()
-            return
-        }
-        okComboGeneration &+= 1
-        let (panel, host) = ensureOKComboPanel()
-        okComboState.profileID = sceneProfile
-        okComboState.sceneName = activeSceneDisplayName
-        let okHold = MappingDetailResolver.binding(in: model.config, profile: sceneProfile, key: .ok)?.hold
-        if let okHold, okHold != .none {
-            if case .layerMomentary = okHold {
-                okComboState.okHoldLabel = nil
-            } else {
-                okComboState.okHoldLabel = ActionSummary.describe(okHold)
-            }
-        } else {
-            okComboState.okHoldLabel = nil
-        }
-        okComboState.rows = rows.map { (key: $0.0, label: $0.1) }
-        okComboState.triggeredKey = triggeredKey
-        okComboState.isVisible = true
-
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        if let screen = currentDisplayScreen() {
-            let f = screen.visibleFrame
-            let bottomOffset: CGFloat = (model.activeLayer != 0 && model.showHintBar) ? 74 : 20
-            let y = (f.minY + bottomOffset - OKComboHintIslandHost.bottomPadding).rounded()
-            panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
-                                  y: y,
-                                  width: size.width, height: size.height), display: true)
-        }
-        panel.orderFrontRegardless()
-    }
-
-    private func hideOKComboHint() {
-        guard let panel = okComboPanel, okComboState.isVisible else { return }
-        okComboGeneration &+= 1
-        let expectedGen = okComboGeneration
-        okComboState.isVisible = false
-        okComboState.triggeredKey = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
-            guard let self, self.okComboGeneration == expectedGen, !self.okComboState.isVisible else { return }
-            panel.orderOut(nil)
-        }
-    }
-
     /// Secure Input 状态变化钩子（GUIAppDelegate 接线）：进入安全输入且无浮层时展示非抢焦屏底提示条，
     /// 退出（或暂停/断开）时自动收起不残留。
     func noteSecureInput(_ active: Bool) {
@@ -1360,7 +1242,7 @@ enum HintBarCatalog {
             let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
             result.append(Hint(keys: [exitKey], text: "退出"))
         } else {
-            result.append(Hint(keys: [], text: layer == 1 ? "松开 OK 退出" : "再触发一次退出"))
+            result.append(Hint(keys: [], text: "再触发一次退出"))
         }
         return result
     }
@@ -2441,126 +2323,6 @@ struct ControlModeIslandView: View {
                         removal: .move(edge: transitionDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
                     ))
         .animation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0.04), value: sceneRevision)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .fixedSize()
-        .glassSurface(.darkOverlay, in: shape)
-        .glassOverlayShadow(color: .black.opacity(0.32), radius: 22, y: 10)
-        .preferredColorScheme(.dark)
-    }
-}
-
-/// 按住 OK 组合提示浮层宿主（非捕获、可点穿，充足透明阴影缓冲杜绝矩形裁切）。
-private struct OKComboHintIslandHost: View {
-    @ObservedObject var state: OKComboHintHUDState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static let horizontalPadding: CGFloat = 40
-    static let topPadding: CGFloat = 28
-    static let bottomPadding: CGFloat = 44
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            if state.isVisible && !state.rows.isEmpty {
-                OKComboHintView(
-                    profileID: state.profileID,
-                    sceneName: state.sceneName,
-                    okHoldLabel: state.okHoldLabel,
-                    rows: state.rows,
-                    triggeredKey: state.triggeredKey
-                )
-                .transition(reduceMotion
-                            ? .opacity
-                            : .move(edge: .bottom)
-                                .combined(with: .scale(scale: 0.95, anchor: .bottom))
-                                .combined(with: .opacity))
-            }
-        }
-        .padding(.horizontal, Self.horizontalPadding)
-        .padding(.top, Self.topPadding)
-        .padding(.bottom, Self.bottomPadding)
-        .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: state.isVisible)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: state.triggeredKey)
-    }
-}
-
-/// 按住 OK 组合速查卡片：展示当前场景下所有「按住 OK + 某键」的绑定，按下对应键实时高亮。
-struct OKComboHintView: View {
-    let profileID: String
-    let sceneName: String
-    let okHoldLabel: String?
-    let rows: [(key: RemoteKey, label: String)]
-    var triggeredKey: RemoteKey? = nil
-
-    private var columnCount: Int {
-        min(max(rows.count, 1), 4)
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let columns = Array(repeating: GridItem(.fixed(158), spacing: 8), count: columnCount)
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                KeyCapView(key: .ok)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 7) {
-                        Text("按住 OK 组合")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .noWrap()
-                        Text(sceneName)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Palette.primary(.dark).opacity(0.20), in: Capsule())
-                            .noWrap()
-                    }
-                    Text(okHoldLabel.map { "按下方任意键触发组合 · 直接松开 OK 执行长按（\($0)）" }
-                         ?? "保持按住 OK，按下以下任意键即可触发对应操作")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-            }
-
-            Divider().overlay(Color.white.opacity(0.12))
-
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
-                    let active = triggeredKey == item.key
-                    HStack(spacing: 8) {
-                        KeyCapView(key: item.key)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(KeyDisplay.name(item.key))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(active ? .white : Color.white.opacity(0.62))
-                                .lineLimit(1)
-                            Text(item.label)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        (active ? Palette.primary(.dark).opacity(0.32) : Color.white.opacity(0.08)),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(active ? Palette.primary(.dark) : Color.white.opacity(0.12),
-                                    lineWidth: active ? 1.5 : 0.75)
-                    )
-                }
-            }
-        }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
         .fixedSize()

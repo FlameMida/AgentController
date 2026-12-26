@@ -129,19 +129,19 @@
   - `KeyBinding`（不含 `gesture`）、`MappingSlot`（不含 `.gesture`）、`TapRoute`（不含 `okDown`）
   - `AnnotationLayer.stageCases == [.base, .layer2]`、`KeyInspectorView` 固定 3 主槽
 
-- [ ] **步骤 1：写失败测试（直译 Spec 3 个 Scenario）**
+- [x] **步骤 1：写失败测试（直译 Spec 3 个 Scenario）**
 
   在 `Sources/AgentController/App/SelfTest.swift` 新增以下 3 组场景测试（先保留最小编译桩使步骤 2 跑至目标断言失败）：
   1. `config` 套件——测试名「加载含 layers["1"]、空 layers 字典、层 1 动作引用与历史 gesture 的旧配置幂等迁移至 v15」：构造 JSON `version: 14`（① `home` 仅含 `layers["1"]`；② `left` 含 `layers: {}`；③ `right` 仅含 `layers["2"] = .layerToggle(1)`；④ `ok` 覆盖仅含历史 `"gesture"` 字段；⑤ `power.hold = .layerMomentary(1)` 与含 `.layerToggle(1)` 步骤的宏；⑥ 保留 `power.double = macro("since1996")`、`volUp.hold`、`ok.hold` 及有效层 2/3；⑦ 迁移后变空的某场景 profile），解码并连续两次 `migrateConfigIfNeeded`，断言版本升至 `15`、两次结果相等、①–④ 全部归一化移除（零 `layers: {}`）、⑤ 层 1 引用清理且变空宏清除、⑥ 非层 1 自定义 100% 保留、⑦ 空 profile 字典保留；并向 `MappingEngine` 手工注入 `.layerToggle(1)` 断言 `effectiveLayer == 0` 拒绝进入层 1。
   2. `ui` 套件——测试名「主检查器固定 3 槽且切键零垂直跳动」：校验主检查器主槽列表恒为 `[.tap, .hold, .layer(2)]`（3 槽、无 `.layer(1)` 与 OK 占位行），依次选中 `.up`、`.ok`、`.home` 断言行高结构一致、垂直位移 `0.0px`。
   3. `ui` 套件——测试名「舞台顶栏仅两项标签且 ActionPicker 仅含层 2 与层 3」：断言 `AnnotationLayer.stageCases == [.base, .layer2]`、`ActionPicker` 功能模式可选项仅含层 `2` 与层 `3`（不含层 `1`）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test config mapping ui`
   预期：编译通过，上述 3 项新断言明确失败（`MappingConfig.currentVersion` 仍为 `14`、`layers["1"]` 未被迁移清理、`MappingEngine` 允许进入层 1、`AnnotationLayer.stageCases` 含 `.layer1`、检查器仍暴露第 4 槽）。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `Contracts.swift` 新增 `effectiveAction(_ action: Action?) -> Action?`，移除 `KeyBinding.gesture`，升级 `MappingConfig.currentVersion = 15`。
   2. 在 `AppServices.swift` 的 `migrateConfigIfNeeded(_:)` 清理 v13/v14 对 `gesture` 的引用，实现 v14→v15 幂等迁移（剥离 `layers["1"]` → 递归剔除 `.layerMomentary(1)`/`.layerToggle(1)` 含宏步骤，宏步骤变空时清空槽位 → 先将 `layers?.isEmpty == true` 归一化为 `nil` → 再清除 `tap/hold/double/layers` 全空 `KeyBinding` → 保留空 profile 字典）。
@@ -149,16 +149,16 @@
   4. 在 `OverlayCenter.swift`、`GUIAppDelegate.swift`、`KeyInspectorView.swift`、`RemoteAnnotations.swift`、`ActionPicker.swift`、`AppModel.swift`、`ProfilePage.swift`、`MappingDetailView.swift`、`SecureInputTips.swift` 移除 `OKComboHintView`、层 1 标签/菜单/显示名、检查器第 4 槽与 `b.gesture` 引用。
   5. 按 Spec §7 清单替换 `SelfTest.swift`（`637-647, 724, 791-802, 1064-1071, 1224-1238, 1407-1425, 1714-1758`）、`MappingEngine.swift:1323-1339` 与 `SlotResolver.swift:118-160` 中的编译阻断与过时层 1/OK 组合断言，完整保留默认配置无瞬时层入口、TV 长按让位轮盘、系统菜单 3.0s 确认及层 2/3 回落断言。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test config mapping ui`
   预期：编译通过，`config`、`mapping`、`ui` 套件全绿（`SELF-TEST PASS`）。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T02): 彻底移除 OK 组合键与层 1 并落地 v14->v15 迁移与 effectiveAction"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：v14→v15 幂等迁移 + 运行时拒绝层 1 + 3 槽检查器/2 标签舞台/ActionPicker 层 2&3 | 本地原生运行 4/4 目标断言红（`effectiveAction` 返回 `.none`、`currentVersion==14`、`layers["1"]` 未清理、引擎进层 1），`typecheck` 确认 0 非宏错误 | `feat(T02)`（本地原生核心套件 0 失败 + 全仓非宏 `typecheck` 0 错误，推送 `macos-26` CI 验证全量 `--self-test`）
 
 ---
 

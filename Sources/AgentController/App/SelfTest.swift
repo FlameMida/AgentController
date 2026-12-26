@@ -627,14 +627,14 @@ enum SelfTest {
                    "多 agent 层预设叠加到 layer[2]")
         }
 
-        // Presets-4. v1 老配置只迁移一次：保留用户手势，补齐 Profile/导航入口与可用双击窗口。
+        // Presets-4. v1 老配置只迁移一次：补齐 Profile/导航入口与可用双击窗口，v15 清理层 1。
         do {
             var legacy = MappingConfig()
             legacy.version = 1
             legacy.settings.doubleMs = 50
             legacy.profiles["global"] = [
                 "menu": KeyBinding(tap: .system("display_sleep")),
-                "ok": KeyBinding(gesture: ["up": .openApp("com.example.custom")]),
+                "ok": KeyBinding(hold: .focusInput),
             ]
             let migrated = migrateConfigIfNeeded(legacy)
             // v1→v2 曾把 menu.tap 设为导航模式，v4（心智模型 v2）再统一改写为窗口选择器浮层。
@@ -642,11 +642,11 @@ enum SelfTest {
                    && migrated.settings.doubleMs == 250
                    && migrated.profiles["global"]?["menu"]?.tap == .overlay("window_picker"),
                    "v1 迁移版本/菜单键 v2 语义/双击窗口")
-            // v13 统一按住 OK 组合：旧 ok.gesture 方向动作无损迁入对应键 layers["1"] 并清零 ok.gesture，不注入未设方向。
-            expect(migrated.profiles["global"]?["up"]?.layers?["1"] == .openApp("com.example.custom")
-                   && migrated.profiles["global"]?["ok"]?.gesture == nil
+            // v15 彻底移除层 1，且保留非层 1 用户自定义绑定（ok.hold）。
+            expect(migrated.profiles["global"]?["ok"]?.hold == .focusInput
+                   && migrated.profiles["global"]?["up"]?.layers?["1"] == nil
                    && migrated.profiles["global"]?["down"]?.layers?["1"] == nil,
-                   "v1 迁移保留用户 OK 组合（迁入 layers[1]）且不注入新组合")
+                   "v1 迁移至 v15 保留非层 1 自定义绑定且无层 1 残留")
             expect(migrated.profiles["com.mitchellh.ghostty"] != nil
                    && migrated.profiles["com.openai.codex"] != nil
                    && migrated.profiles["com.google.Chrome"] != nil
@@ -720,8 +720,7 @@ enum SelfTest {
             cfg.settings.doubleMs = 250
             cfg.profiles["global"] = [
                 "ok": KeyBinding(tap: .keyStroke(key: "return", mods: ["right_option"]),
-                                 hold: .layerMomentary(1),
-                                 gesture: ["up": .system("mission_control")],
+                                 hold: .layerMomentary(3),
                                  layers: ["2": .keyStroke(key: "1", mods: [])]),
             ]
             cfg.profiles["com.example.app"] = ["tv": KeyBinding(tap: .shell("true"))]
@@ -788,18 +787,18 @@ enum SelfTest {
                    "默认配置 v2：TV=控制模式开关/App 轮盘，双击不定义")
             expect(g?["tv"]?.layers?["2"] == nil,
                    "默认配置 v2：TV 层2 留空保证再按退出")
-            // 零同按原则（DESIGN §3.1b）：整份默认配置不含 OK+方向手势与瞬时层入口。
+            // 零同按原则（DESIGN §3.1b）：整份默认配置不含层 1 与瞬时层入口。
             do {
                 var combo: String? = nil
                 outer: for (profile, keys) in cfg.profiles {
                     for (key, b) in keys {
-                        if let gestures = b.gesture, !gestures.isEmpty { combo = "\(profile).\(key).gesture"; break outer }
+                        if b.layers?["1"] != nil { combo = "\(profile).\(key).layers[1]"; break outer }
                         for slot in [b.tap, b.hold, b.double] {
                             if case .layerMomentary = slot { combo = "\(profile).\(key) momentary"; break outer }
                         }
                     }
                 }
-                expect(combo == nil, "默认配置零同按组合（无手势/无瞬时层入口）", combo ?? "")
+                expect(combo == nil, "默认配置零层 1 与瞬时层入口", combo ?? "")
             }
             let baseNavigationOverride = cfg.profiles.first { profile, keys in
                 guard profile != "global" else { return false }
@@ -1064,11 +1063,11 @@ enum SelfTest {
             var combo: String? = nil
             outer: for p in Presets.layerPresets + Presets.workPresets {
                 for (key, b) in p.bindings {
-                    if let g = b.gesture, !g.isEmpty { combo = "\(p.id).\(key).gesture"; break outer }
+                    if b.layers?["1"] != nil { combo = "\(p.id).\(key).layers[1]"; break outer }
                     if key == "tv", b.hold != nil { combo = "\(p.id).tv.hold"; break outer }
                 }
             }
-            expect(combo == nil, "工作/层预设零同按：无手势、TV hold 让位轮盘", combo ?? "")
+            expect(combo == nil, "工作/层预设零层 1 且 TV hold 让位轮盘", combo ?? "")
         }
 
         // CZ-1. Settings 新增覆盖项向后兼容：旧 JSON（无新字段）照常解码为 nil/默认。
@@ -1225,13 +1224,13 @@ enum SelfTest {
                 && migrated.version == MappingConfig.currentVersion
                 && g["inputSource"]?.tap == .openApp("com.apple.Safari")
                 && g["inputSource"]?.hold == .overlay("app_wheel")
-                && g["inputSource"]?.layers?["1"] == .system("app_expose")
+                && g["inputSource"]?.layers?["1"] == nil
                 && g["star"]?.tap == .layerToggle(2)
                 && g["star"]?.hold == .overlay("app_wheel")
-                && g["star"]?.layers?["1"] == .system("app_expose")
+                && g["star"]?.layers?["1"] == nil
                 && g["youtube"]?.tap == .overlay("window_picker")
                 && g["youtube"]?.hold == .overlay("system_menu")
-                && g["youtube"]?.layers?["1"] == .system("next_app")
+                && g["youtube"]?.layers?["1"] == nil
                 && g["netflix"]?.tap == .focusInput
                 && g["netflix"]?.hold == .system("app_mru_back")
                 && g["mute"]?.tap == .system("mute")
@@ -1404,7 +1403,7 @@ enum SelfTest {
                    "老配置 v11 升级至当前版本补齐 16 官方场景且保留用户自定义键位",
                    "cur=\(MappingConfig.currentVersion) migV=\(migrated.version) missing=\(missingMigrated) ghostty=\(ghosttyKept) feishuOK=\(feishuUserOKKept)")
 
-            // v12 -> v13 -> 当前版本迁移：长按阈值 350 -> 450 -> 300、Chatterfly 最短按住 300 -> 600、ok.gesture 并入 layers["1"]、默认语音键改长按
+            // v12 -> v13 -> 当前版本迁移：长按阈值 350 -> 450 -> 300、Chatterfly 最短按住 300 -> 600、层 1 清理、默认语音键改长按
             var v12 = MappingConfig()
             v12.version = 12
             v12.settings.holdMs = 350
@@ -1413,19 +1412,19 @@ enum SelfTest {
                                            imeBundlePrefix: "com.tencent.inputmethod.chatterfly", minHoldMs: 300),
             ]
             v12.profiles["global"] = [
-                "ok": KeyBinding(tap: .keyStroke(key: "return", mods: []),
-                                 gesture: ["left": .system("space_left")]),
-                "left": KeyBinding(tap: .keyStroke(key: "left_arrow", mods: [])),
+                "ok": KeyBinding(tap: .keyStroke(key: "return", mods: []), hold: .focusInput),
+                "left": KeyBinding(tap: .keyStroke(key: "left_arrow", mods: []),
+                                   layers: ["1": .system("space_left")]),
             ]
             let m13 = migrateConfigIfNeeded(v12)
             let defVoice = defaultConfig().profiles["global"]?["voice"]
             expect(m13.version == MappingConfig.currentVersion
                    && m13.settings.holdMs == 300
                    && m13.voiceProfiles?["global"]?.minHoldMs == 600
-                   && m13.profiles["global"]?["ok"]?.gesture == nil
-                   && m13.profiles["global"]?["left"]?.layers?["1"] == .system("space_left")
+                   && m13.profiles["global"]?["ok"]?.hold == .focusInput
+                   && m13.profiles["global"]?["left"]?.layers == nil
                    && defVoice?.tap == nil && defVoice?.hold == .voice,
-                   "v12→当前版本迁移阈值与 OK 组合统一且默认语音键为长按触发",
+                   "v12→当前版本迁移阈值与清理层 1 且默认语音键为长按触发",
                    "v=\(m13.version) hold=\(m13.settings.holdMs) cfMin=\(String(describing: m13.voiceProfiles?["global"]?.minHoldMs))")
 
             // v13 -> v14 迁移：旧默认 holdMs 450->300（自改值保留）、回收 Zoom/腾讯会议旧 TV 占用、补齐 cmux/iTerm2、无损补全已有场景层 2 空槽且不复活用户已删场景
@@ -1484,6 +1483,121 @@ enum SelfTest {
             expect(missingDef.isEmpty && baseViolations.isEmpty,
                    "新装默认配置预装全部 16 个官方场景且严守层 0 保护",
                    "missingDef=\(missingDef) violations=\(baseViolations)")
+        }
+
+        // ===== V1.2.1 T02: v14 -> v15 前向幂等迁移、空 layers 归一化与运行时拒绝层 1 =====
+        do {
+            let effOK = effectiveAction(nil) == nil
+                && effectiveAction(Action.none) == nil
+                && effectiveAction(.focusInput) == .focusInput
+            expect(effOK, "effectiveAction 区分 nil / Action.none / 真实动作")
+
+            let legacyJSON = #"""
+            {
+              "version": 14,
+              "settings": { "holdMs": 300, "doubleMs": 250 },
+              "profiles": {
+                "global": {
+                  "home": { "layers": { "1": { "type": "system", "value": "show_desktop" } } },
+                  "left": { "layers": {} },
+                  "right": { "layers": { "2": { "type": "layer_toggle", "value": 1 } } },
+                  "power": {
+                    "tap": { "type": "macro", "steps": [{ "type": "layer_toggle", "value": 1 }] },
+                    "hold": { "type": "layer_momentary", "value": 1 },
+                    "double": { "type": "macro", "steps": [{ "type": "text", "value": "since1996" }] }
+                  },
+                  "menu": {
+                    "tap": {
+                      "type": "macro",
+                      "steps": [
+                        { "type": "layer_toggle", "value": 1 },
+                        { "type": "text", "value": "keep" }
+                      ]
+                    }
+                  },
+                  "volUp": { "hold": { "type": "system", "value": "mute" } },
+                  "ok": { "hold": { "type": "focus_input" } },
+                  "tv": {
+                    "layers": {
+                      "2": { "type": "system", "value": "mission_control" },
+                      "3": { "type": "focus_input" }
+                    }
+                  }
+                },
+                "com.example.okgest": {
+                  "ok": { "gesture": { "up": { "type": "system", "value": "mission_control" } } }
+                },
+                "com.example.emptied": {
+                  "home": { "layers": { "1": { "type": "system", "value": "mute" } } }
+                }
+              }
+            }
+            """#
+            let decoded = try? JSONDecoder().decode(MappingConfig.self, from: Data(legacyJSON.utf8))
+            expect(decoded != nil, "加载含 layers[\"1\"]、空 layers 字典、层 1 动作引用与历史 gesture 的旧配置可无错解码")
+            if let decoded {
+                let m1 = migrateConfigIfNeeded(decoded)
+                let m2 = migrateConfigIfNeeded(m1)
+                let g = m1.profiles["global"] ?? [:]
+                let hasEmptyLayersDict = m1.profiles.values.contains { table in
+                    table.values.contains { $0.layers?.isEmpty == true }
+                }
+                let okGestRemoved = m1.profiles["com.example.okgest"] != nil
+                    && m1.profiles["com.example.okgest"]?["ok"] == nil
+                let emptiedProfileKept = m1.profiles["com.example.emptied"] != nil
+                    && m1.profiles["com.example.emptied"]?.isEmpty == true
+                let preservedCustom = g["power"]?.double == .macro(steps: [.text("since1996")])
+                    && g["volUp"]?.hold == .system("mute")
+                    && g["ok"]?.hold == .focusInput
+                    && g["tv"]?.layers?["2"] == .system("mission_control")
+                    && g["tv"]?.layers?["3"] == .focusInput
+                    && g["menu"]?.tap == .macro(steps: [.text("keep")])
+                let layer1Cleaned = g["home"] == nil
+                    && g["left"] == nil
+                    && g["right"] == nil
+                    && g["power"]?.hold == nil
+                    && g["power"]?.tap == nil
+                expect(MappingConfig.currentVersion == 15
+                       && m1.version == 15
+                       && m1 == m2
+                       && !hasEmptyLayersDict
+                       && layer1Cleaned
+                       && okGestRemoved
+                       && emptiedProfileKept
+                       && preservedCustom,
+                       "加载含 layers[\"1\"]、空 layers 字典、层 1 动作引用与历史 gesture 的旧配置幂等迁移至 v15",
+                       "curV=\(MappingConfig.currentVersion) m1V=\(m1.version) idem=\(m1 == m2) emptyL=\(hasEmptyLayersDict) l1Clean=\(layer1Cleaned) okGest=\(okGestRemoved) emptied=\(emptiedProfileKept) custom=\(preservedCustom)")
+            }
+
+            // 运行时防幽灵层：手工构造 .layerToggle(1) / .layerMomentary(1) 必须被拒绝
+            var ghostCfg = MappingConfig()
+            ghostCfg.settings.holdMs = 100
+            ghostCfg.settings.doubleMs = 0
+            ghostCfg.profiles["global"] = [
+                "home": KeyBinding(tap: .layerToggle(1), hold: .layerMomentary(1)),
+            ]
+            var scheduled: [(Int, () -> Void)] = []
+            final class NoopRunner: ActionRunning { func run(_ action: Action) {} }
+            let ghostRunner = NoopRunner()
+            let ghostEngine = MappingEngine(
+                config: ghostCfg,
+                runner: ghostRunner,
+                delegate: nil,
+                dispatch: { $0() },
+                scheduleAfter: { ms, work in scheduled.append((ms, work)) },
+                mainDispatch: { $0() }
+            )
+            ghostEngine.handle(ButtonEvent(key: .home, isDown: true, timeNs: 0))
+            ghostEngine.handle(ButtonEvent(key: .home, isDown: false, timeNs: 10_000_000))
+            let rejectedToggle1 = ghostEngine.tapRoute.effectiveLayer == 0
+            scheduled.removeAll()
+            ghostEngine.handle(ButtonEvent(key: .home, isDown: true, timeNs: 20_000_000))
+            for (_, work) in scheduled { work() }
+            let rejectedMomentary1 = ghostEngine.tapRoute.effectiveLayer == 0
+            ghostEngine.handle(ButtonEvent(key: .home, isDown: false, timeNs: 200_000_000))
+            expect(rejectedToggle1 && rejectedMomentary1,
+                   "MappingEngine 运行时拒绝进入层 1（toggle 与 momentary）",
+                   "toggleOK=\(rejectedToggle1) momentaryOK=\(rejectedMomentary1)")
         }
     }
 
@@ -1711,23 +1825,19 @@ enum SelfTest {
             let base = KeyBinding(tap: .system("mission_control"),
                                   hold: .overlay("system_menu"),
                                   double: .system("spotlight"),
-                                  gesture: ["up": .system("mission_control"), "down": .system("show_desktop")],
-                                  layers: ["1": .system("space_left"), "2": .focusInput])
+                                  layers: ["2": .focusInput, "3": .system("space_left")])
             let overlay = KeyBinding(tap: .keyStroke(key: "k", mods: ["left_cmd"]),
-                                     gesture: ["up": .system("launchpad")],
                                      layers: ["2": .tabJump(dir: 1, index: nil)])
             let merged = SlotResolver.merge(base: base, overlay: overlay)
             expect(merged?.tap == .keyStroke(key: "k", mods: ["left_cmd"])
                    && merged?.hold == .overlay("system_menu")
                    && merged?.double == .system("spotlight")
-                   && merged?.gesture?["up"] == .system("launchpad")
-                   && merged?.gesture?["down"] == .system("show_desktop")
-                   && merged?.layers?["1"] == .system("space_left")
                    && merged?.layers?["2"] == .tabJump(dir: 1, index: nil)
+                   && merged?.layers?["3"] == .system("space_left")
                    && SlotResolver.merge(base: nil, overlay: overlay) == overlay
                    && SlotResolver.merge(base: base, overlay: nil) == base
                    && SlotResolver.merge(base: nil, overlay: nil) == nil,
-                   "SlotResolver.merge 逐槽位合并 tap/hold/double/gesture/layers")
+                   "SlotResolver.merge 逐槽位合并 tap/hold/double/layers")
 
             var cfg = MappingConfig()
             cfg.profiles["global"] = ["home": base]
@@ -1738,24 +1848,20 @@ enum SelfTest {
                    "MappingDetailResolver.binding 与 SlotResolver.binding 结果恒等")
 
             var dstNoForce = KeyBinding(tap: .system("mute"),
-                                        gesture: ["up": .system("mute")],
-                                        layers: ["1": .system("mute")])
+                                        layers: ["3": .system("mute")])
             SlotResolver.mergeInto(base, dst: &dstNoForce, force: false)
             expect(dstNoForce.tap == .system("mute")
                    && dstNoForce.hold == .overlay("system_menu")
-                   && dstNoForce.gesture?["up"] == .system("mute")
-                   && dstNoForce.gesture?["down"] == .system("show_desktop")
-                   && dstNoForce.layers?["1"] == .system("mute")
-                   && dstNoForce.layers?["2"] == .focusInput,
+                   && dstNoForce.layers?["2"] == .focusInput
+                   && dstNoForce.layers?["3"] == .system("mute"),
                    "SlotResolver.mergeInto force=false 不覆盖已有槽仅补空槽")
 
             var dstForce = KeyBinding(tap: .system("mute"),
-                                      gesture: ["up": .system("mute")],
-                                      layers: ["1": .system("mute")])
+                                      layers: ["3": .system("mute")])
             SlotResolver.mergeInto(base, dst: &dstForce, force: true)
             expect(dstForce.tap == .system("mission_control")
-                   && dstForce.gesture?["up"] == .system("mission_control")
-                   && dstForce.layers?["1"] == .system("space_left"),
+                   && dstForce.layers?["2"] == .focusInput
+                   && dstForce.layers?["3"] == .system("space_left"),
                    "SlotResolver.mergeInto force=true 覆盖已有槽")
         }
 
@@ -3795,25 +3901,14 @@ enum SelfTest {
             let slotKinds = slots.map(\.slot)
             let stageCases = AnnotationLayer.stageCases
             let stageTitles = stageCases.map(\.stageTitle)
-            expect(slotTitles == ["日常直按", "长按动作", "TV 专属模式", "按住 OK 组合"]
-                   && slotKinds == [.tap, .hold, .layer(2), .layer(1)]
-                   && okSlots.last?.text == "组合触发键"
+            expect(slotTitles == ["日常直按", "长按动作", "TV 专属模式"]
+                   && slotKinds == [.tap, .hold, .layer(2)]
+                   && okSlots.count == 3
                    && Fullscreen3DPreviewView.cameraPresets == [.threeQuarter, .front, .side, .back]
-                   && stageCases == [.base, .layer1, .layer2]
-                   && stageTitles == ["日常直按", "按住 OK 组合", "TV 专属模式"],
-                   "全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、4 槽摘要与 Esc 退出",
+                   && stageCases == [.base, .layer2]
+                   && stageTitles == ["日常直按", "TV 专属模式"],
+                   "全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、3 槽摘要与 Esc 退出",
                    "slots=\(slotTitles) presets=\(Fullscreen3DPreviewView.cameraPresets) layers=\(stageTitles)")
-
-            // 按住 OK 组合浮层数据源：排除 OK 自身并包含所有非 OK 绑定键
-            var comboCfg = defaultConfig()
-            comboCfg.profiles["global"]?["ok"]?.layers = ["1": .system("spotlight")]
-            comboCfg.profiles["global"]?["power"]?.layers = ["1": .system("lock_screen")]
-            let comboRows = OverlayCenter.okComboRows(config: comboCfg, profile: "global", model: .rc003)
-            expect(!comboRows.contains(where: { $0.0 == .ok })
-                   && comboRows.contains(where: { $0.0 == .up })
-                   && comboRows.contains(where: { $0.0 == .power }),
-                   "按住 OK 组合浮层键表覆盖全非 OK 按键且排除 OK 自身",
-                   "keys=\(comboRows.map(\.0.rawValue))")
 
             // 教程浮层方向键导航状态机（上下循环选择 + 左右场景/全局切换或全局翻页）
             let qlOK = MainActor.assumeIsolated { () -> Bool in
@@ -4294,7 +4389,7 @@ enum SelfTest {
 
         // ===== Subproject #5 T03: 零跳动检查器、等高舞台、统一配色、全屏退出判定与窄窗全键矩阵 =====
         do {
-            let slotsOK = KeyInspectorLayout.primarySlots == [.tap, .hold, .layer(2), .layer(1)]
+            let slotsOK = KeyInspectorLayout.primarySlots == [.tap, .hold, .layer(2)]
                 && KeyInspectorLayout.contextHintHeight == 60
             let upGlobal = BaseTapNote.inspectorGuidance(key: .up, profile: "global", ownTap: nil)
             let upScene = BaseTapNote.inspectorGuidance(key: .up, profile: SceneCatalog.claudeCodeID, ownTap: nil)
@@ -4619,6 +4714,32 @@ enum SelfTest {
             expect(parseOK && listOK,
                    "CI 校验 V1 与 README 预设快照零缺失且未知预设以退出码 2 拒绝",
                    "parse=\(parseOK) v1=\(v1List.count) rd=\(rdList.count)")
+        }
+
+        // ===== V1.2.1 T02: 主检查器固定 3 槽、舞台顶栏 2 标签与 ActionPicker 仅层 2/3 =====
+        do {
+            let slots = KeyInspectorLayout.primarySlots
+            let cfg = defaultConfig()
+            let upSummary = Fullscreen3DPreviewView.slotSummary(config: cfg, profile: "global", key: .up)
+            let okSummary = Fullscreen3DPreviewView.slotSummary(config: cfg, profile: "global", key: .ok)
+            let homeSummary = Fullscreen3DPreviewView.slotSummary(config: cfg, profile: "global", key: .home)
+            let threeSlotOK = slots == [.tap, .hold, .layer(2)]
+                && KeyInspectorLayout.contextHintHeight == 60
+                && upSummary.map(\.slot) == [.tap, .hold, .layer(2)]
+                && okSummary.map(\.slot) == [.tap, .hold, .layer(2)]
+                && homeSummary.map(\.slot) == [.tap, .hold, .layer(2)]
+                && upSummary.map(\.title) == ["日常直按", "长按动作", "TV 专属模式"]
+            expect(threeSlotOK,
+                   "主检查器固定 3 槽且切键零垂直跳动",
+                   "slots=\(slots) up=\(upSummary.map(\.title)) ok=\(okSummary.map(\.title))")
+
+            let stageOK = AnnotationLayer.stageCases == [.base, .layer2]
+                && AnnotationLayer.stageCases.map(\.stageTitle) == ["日常直按", "TV 专属模式"]
+                && !AnnotationLayer.allCases.map(\.slot).contains(.layer(1))
+                && ActionPicker.selectableModeLayers == [2, 3]
+            expect(stageOK,
+                   "舞台顶栏仅两项标签且 ActionPicker 仅含层 2 与层 3",
+                   "stage=\(AnnotationLayer.stageCases) all=\(AnnotationLayer.allCases) picker=\(ActionPicker.selectableModeLayers)")
         }
     }
 }

@@ -363,12 +363,6 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         km.engine.onCancelOverlayConfirm = { [weak self] in
             MainActor.assumeIsolated { self?.overlayCenter?.cancelActiveConfirmForSafety() }
         }
-        // 按住 OK 达阈值时弹出当前场景已绑定的 OK 组合按键提示浮层，松开即收起。
-        km.engine.onOKComboHintChanged = { [weak self] visible, triggeredKey in
-            MainActor.assumeIsolated {
-                self?.overlayCenter?.noteOKComboHint(visible: visible, triggeredKey: triggeredKey)
-            }
-        }
         km.onButtonEvent = { [weak self] ev in
             DispatchQueue.main.async { self?.model.noteButton(ev) }
         }

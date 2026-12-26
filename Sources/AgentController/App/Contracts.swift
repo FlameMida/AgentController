@@ -112,6 +112,12 @@ protocol HIDEngineDelegate: AnyObject {
 }
 
 /// 动作（配置 JSON 的 Codable 模型）。type 字段区分。
+/// 统一有效动作判空，杜绝在 Action? 上误写 `!= .none` 导致 Swift 将 `.none` 解释为 Optional.none。
+func effectiveAction(_ action: Action?) -> Action? {
+    guard let action, action != Action.none else { return nil }
+    return action
+}
+
 enum Action: Codable, Equatable {
     case keyStroke(key: String, mods: [String])   // key=键名(如"return","right_arrow","k")
     case system(String)                           // volume_up/volume_down/mute/play_pause/mission_control/launchpad/display_sleep/lock_screen
@@ -221,13 +227,12 @@ enum MacroStep: Codable, Equatable {
     }
 }
 
-/// 单键绑定：五个动作位（均可省略）
+/// 单键绑定：四个动作位（均可省略；实机单键上报不支持按住 OK 组合，V1.2.1 已移除 gesture 与层 1）
 struct KeyBinding: Codable, Equatable {
     var tap: Action?
     var hold: Action?
     var double: Action?
-    var gesture: [String: Action]?    // "up"/"down"/"left"/"right"（仅 OK 键生效）
-    var layers: [String: Action]?     // "1" → 层1 激活时的 tap 替代
+    var layers: [String: Action]?     // "2" / "3" → 功能层激活时的 tap 替代
 }
 
 /// 遥控器开始传音频时，要向当前 App 发送的语音工具快捷键。
@@ -263,9 +268,9 @@ struct VoiceTriggerRule: Codable, Equatable, Sendable {
     }
 }
 
-struct MappingConfig: Codable {
-    static let currentVersion = 14  // v14 = 新增 cmux/iTerm2 场景、Ghostty 升级官方场景，全 25 个内置场景补全高频 TV 模式预设，默认长按阈值调优为 300ms
-    struct Settings: Codable {
+struct MappingConfig: Codable, Equatable {
+    static let currentVersion = 15  // v15 = 彻底移除实机不支持的 OK 组合键与层 1 引用，归一化空 layers 字典与空键条目
+    struct Settings: Codable, Equatable {
         /// 默认长按判定阈值（300ms）：在蓝牙遥控器实体键行程与防误触之间取折中，兼顾跟手与日常轻按容错。
         var holdMs: Int = 300
         /// 双击判定窗口。默认配置存在双击绑定（如 Zoom 预设 TV 双击=摄像头），故必须 >0；

@@ -7,11 +7,7 @@ import os
 struct TapRoute: Sendable, Equatable {
     /// 生效层（0=基础层）。非 0 时方向键必须走引擎（层覆盖可能改语义）。
     var effectiveLayer: Int = 0
-    /// ok 键是否物理按住（手势前置条件，按住期间方向键走引擎）。
-    /// 注意：TapEngine 分流时用自身在 tap 回调里同步锁存的 OK 物理态覆盖此字段
-    /// （本字段经引擎 queue 异步更新、可能滞后毫秒级），此处仅作兜底/调试参考。
-    var okDown: Bool = false
-    /// 「纯原生 tap」的方向键集合：tap=对应原生方向键 keyStroke 且无 hold/double。
+    /// 「纯原生 tap」的方向键集合：tap=对应原生方向键 keyStroke 且无有效 hold/double。
     /// layers 允许存在——层激活与否由 effectiveLayer 单独把关。
     var nativeDirections: Set<RemoteKey> = []
     /// M5 v2 浮层捕获态：true=有浮层打开，遥控键（含方向键）必须全部吞给引擎，
@@ -24,26 +20,23 @@ struct TapRoute: Sendable, Equatable {
 /// 按键映射状态机（DESIGN.md §3.1-§3.3）。
 ///
 /// 职责：把 `HIDEngine` 产出的原始 `ButtonEvent` 流，按每个物理键的触发模型
-/// （tap / hold / double / gesture / layer）解析成 `Action`，交给 `ActionRunning` 执行。
+/// （tap / hold / double / layer）解析成 `Action`，交给 `ActionRunning` 执行。
 /// 不碰硬件、不碰 UI，纯逻辑 + 定时器。
 ///
 /// 触发模型（逐键、互相独立的小状态机）：
-/// - tap：按下后在 holdMs 内松开 = 短按。若该键配了 `double` 且 `doubleMs>0`，松开后进入
+/// - tap：按下后在 holdMs 内松开 = 短按。若该键配了有效 `double` 且 `doubleMs>0`，松开后进入
 ///   `waitingDouble`，等满 doubleMs 窗口确认没有第二次按下才发 tap；否则（无 double 或
 ///   doubleMs==0）松开即零延迟发 tap。
 /// - hold：按住超过 holdMs 未松开 = 长按（串行 queue 上 asyncAfter 定时）。触发后打
 ///   `holdFired` 标记，松开时不再补发 tap。
 /// - double：`doubleMs>0` 时，`waitingDouble` 期间的第二次按下即判定双击，立即发 `double`
 ///   动作并吞掉这次按下的 tap/hold。
-/// - gesture（仅 ok 键）：ok 物理按住期间若有方向键按下，发 `ok.gesture[方向]`，
-///   并同时抑制本次 ok 的 tap 和该方向键自身动作。即使已越过 hold 阈值仍可触发，
-///   符合用户“先按住、再选方向”的自然操作节奏。
-/// - layer：hold 动作为 `.layerMomentary(n)` 时，按住期间生效层 n，松开回落；`.layerToggle(n)`
-///   点击锁定/解锁。生效层变化调 `delegate.layerChanged`。层激活时，其他键的短按优先查
-///   `binding.layers["\(层)"]`，缺失再退回 `tap`。
+/// - layer：hold 动作为 `.layerMomentary(n)` 时（仅允许层 2 / 层 3），按住期间生效层 n，
+///   松开回落；`.layerToggle(n)` 点击锁定/解锁。生效层变化调 `delegate.layerChanged`。层激活时，
+///   其他键的短按优先查 `binding.layers["\(层)"]`，缺失再退回 `tap`。
 ///
-/// 绑定解析：per-app overlay 按动作槽覆盖；同一键未声明的 tap/hold/double/手势/模式动作
-/// 继续继承 global，避免 App Profile 覆盖短按后意外丢掉全局手势或功能模式。
+/// 绑定解析：per-app overlay 按动作槽覆盖；同一键未声明的 tap/hold/double/模式动作
+/// 继续继承 global，避免 App Profile 覆盖短按后意外丢掉全局功能模式。
 ///
 /// 线程模型：对外方法（`setConfig`/`setActiveProfile`/`handle`）都把工作投递到同一条串行
 /// queue，所有可变状态与定时器回调都只在该 queue 上读写。定时器不用 DispatchWorkItem 取消，
@@ -66,9 +59,6 @@ final class MappingEngine: @unchecked Sendable {
         var phase: Phase = .idle
         var seq: Int = 0            // 定时器令牌：任何状态迁移都自增以作废在途回调
         var holdFired = false       // 本次按压的 hold 是否已触发
-        var suppressTap = false     // 组合吞掉了本键（ok）的 tap，松开时不产出
-        var comboUsed = false       // 按住 OK 期间已触发过任意组合键（松开时不补发 ok.hold）
-        var comboHintShown = false  // 本次按住 OK 已弹出组合按键提示浮层
     }
 
     // MARK: - 依赖与配置
@@ -101,9 +91,6 @@ final class MappingEngine: @unchecked Sendable {
     /// 生效层 = 瞬时层优先，否则锁定层。
     private var effectiveLayer: Int { momentaryLayer ?? lockedLayer }
 
-    /// ok 键物理按住标记（快照用，独立于 states 的相位机）。
-    private var okPhysicallyDown = false
-
     /// 浮层键捕获（M5 v2「UI 模态路由」）：非 nil 时按键事件不走动作分发，
     /// 经 mainDispatch 投递到主线程交给浮层处理；浮层关闭（置 nil）即恢复。
     private var overlayHandler: ((ButtonEvent) -> Void)?
@@ -127,10 +114,7 @@ final class MappingEngine: @unchecked Sendable {
     var onDismissOverlay: (() -> Void)?
     /// 外部打断（蓝牙断连、系统睡眠、遥控暂停、Secure Input 切换）需立即终止高危 3.0s 确认计时时主线程回调。
     var onCancelOverlayConfirm: (() -> Void)?
-    /// 按住 OK 达长按阈值时通知 UI 展示/高亮/收起「按住 OK 组合」提示浮层（主线程回调）。
-    var onOKComboHintChanged: ((Bool, RemoteKey?) -> Void)?
-    private var okComboHintVisible = false
-    /// TapRoute 快照发生变化时回调（供 T07 Secure Input 监听捕获态）。
+    /// TapRoute 快照发生变化时回调（供 Secure Input 监听）。
     var onTapRouteChanged: ((TapRoute) -> Void)?
 
     // MARK: - 暂停遥控（suspend）
@@ -169,26 +153,17 @@ final class MappingEngine: @unchecked Sendable {
 
     // MARK: - 分流快照（tap 回调线程读，引擎 queue 写）
 
-    /// okDown 竞争窗口（已消除）：ok 按下与方向键几乎同时到达时，本快照的 okDown
-    /// 可能尚未更新（tap 回调 → 引擎 queue 异步投递的毫秒级延迟）。TapEngine 已在
-    /// tap 回调里同步锁存 OK 物理态并在方向分流判定时覆盖快照的 okDown（OK 也是
-    /// 中转键，tap 回调能同步看到它），手势漏判窗口不复存在；快照 okDown 仅作兜底。
-    /// 层/纯原生的分流判定仍读本快照（毫秒级陈旧可接受）。不在 tap 回调里
+    /// 层/纯原生的分流判定读本快照（毫秒级陈旧可接受）；不在 tap 回调里
     /// 同步 dispatch 到引擎 queue（有死锁/输入延迟风险）。
     private let tapRouteLock = OSAllocatedUnfairLock(initialState: TapRoute())
 
     /// 供 TapEngine 在回调线程同步读取的分流快照。
     var tapRoute: TapRoute { tapRouteLock.withLock { $0 } }
 
-    /// 在引擎 queue 内重算并整体替换快照。调用时机：init、setConfig、setActiveProfile、
-    /// 生效层变化、ok 物理按下/松开。
+    /// 在引擎 queue 内重算并整体替换快照。调用时机：init、setConfig、setActiveProfile、生效层变化。
     private func publishTapRoute() {
-        // 基础状态是“文字输入态”：Profile 不能接管四方向的短按语义。
-        // 只有第二功能/导航模式（layer != 0），或用户明确按住 OK 组成手势时，
-        // 方向键才进入映射引擎。直接改写能保留系统原生 autorepeat 与零延迟。
         let native: Set<RemoteKey> = [.up, .down, .left, .right]
         let route = TapRoute(effectiveLayer: effectiveLayer,
-                             okDown: okPhysicallyDown,
                              nativeDirections: native,
                              uiCapture: overlayHandler != nil || keyLearnHandler != nil,
                              mouseCapture: isMouseActive())
@@ -348,17 +323,12 @@ final class MappingEngine: @unchecked Sendable {
             st.seq &+= 1
             st.phase = .idle
             st.holdFired = false
-            st.suppressTap = false
-            st.comboUsed = false
-            st.comboHintShown = false
             states[key] = st
         }
-        okPhysicallyDown = false
         momentaryLayer = nil
         momentaryOwner = nil
-        setOKComboHint(visible: false)
         recomputeLayer()      // 若在瞬时层则通知回落（内部含快照发布）
-        publishTapRoute()     // 层未变化时 recomputeLayer 不发布，这里兜底刷新 okDown
+        publishTapRoute()     // 层未变化时 recomputeLayer 不发布，这里兜底刷新快照
         if let cancel = onCancelOverlayConfirm {
             mainDispatch { cancel() }
         }
@@ -398,10 +368,6 @@ final class MappingEngine: @unchecked Sendable {
         // 鼠标模式：方向/OK/菜单/返回由 MouseMode 消费（方向=移动、OK=左键、菜单=右键、
         // 返回=退出模式），消费后不再走普通映射；其余键（TV/电源/音量/语音）照常。
         if handleMouseKey(event.key, event.isDown) { return }
-        if event.key == .ok, okPhysicallyDown != event.isDown {
-            okPhysicallyDown = event.isDown
-            publishTapRoute()
-        }
         if event.isDown {
             handleDown(event.key)
         } else {
@@ -414,34 +380,7 @@ final class MappingEngine: @unchecked Sendable {
     private func handleDown(_ key: RemoteKey) {
         var st = states[key] ?? KeyState()
 
-        // 1) 按住 OK 组合（全按键统一逻辑）：OK 物理按住期间按下任意非 OK 键，
-        //    直接查目标键的 layers["1"]（OK 不能与自己组合）。命中即取消 OK 的长按与短按、
-        //    消费目标键本次按压，并支持按住 OK 期间连续多次触发（如按住 OK 连续调音量）。
-        //    若当前已由 layerMomentary(1) 激活层 1，则交由常规层 1 短按分发避免重复触发。
-        if key != .ok {
-            let okState = states[.ok] ?? KeyState()
-            if okState.phase == .down, momentaryLayer != 1,
-               let comboAction = binding(for: key)?.layers?["1"], comboAction != .none {
-                // 抑制 ok：作废其 hold 定时器 + 标记松开不产出 tap 与延迟 hold。
-                var ok = okState
-                ok.seq &+= 1
-                ok.suppressTap = true
-                ok.comboUsed = true
-                states[.ok] = ok
-                // 抑制被组合键自身：进 consumed，松开时不产出。
-                st.phase = .consumed
-                st.seq &+= 1
-                states[key] = st
-                if okComboHintVisible {
-                    setOKComboHint(visible: true, triggeredKey: key)
-                }
-                perform(comboAction, key: key, isHold: false)
-                log("COMBO ok+\(key.rawValue)")
-                return
-            }
-        }
-
-        // 2) 双击窗口内的第二次按下 → 判定双击（与长按/组合严格分离）。
+        // 1) 双击窗口内的第二次按下 → 判定双击（与长按严格分离）。
         if st.phase == .waitingDouble {
             st.seq &+= 1                 // 作废在途的 double→tap 定时器
             st.phase = .consumed         // 吞掉这次按压的松开
@@ -451,12 +390,9 @@ final class MappingEngine: @unchecked Sendable {
             return
         }
 
-        // 3) 常规按下：进 down，起 hold 定时器。
+        // 2) 常规按下：进 down，起 hold 定时器。
         st.phase = .down
         st.holdFired = false
-        st.suppressTap = false
-        st.comboUsed = false
-        st.comboHintShown = false
         st.seq &+= 1
         let token = st.seq
         states[key] = st
@@ -481,12 +417,10 @@ final class MappingEngine: @unchecked Sendable {
         invalidateLockedLayerIdleTimer()
         momentaryLayer = nil
         momentaryOwner = nil
-        setOKComboHint(visible: false)
         if var st = states[key] {
             st.seq &+= 1
             st.phase = .consumed
             st.holdFired = false
-            st.suppressTap = false
             states[key] = st
         }
         let notified = lastNotifiedLayer
@@ -514,24 +448,6 @@ final class MappingEngine: @unchecked Sendable {
                 scheduleAfter(Self.backRepeatIntervalMs) { [weak self] in
                     self?.onBackRepeatTimer(token)
                 }
-            }
-        } else if key == .ok {
-            let okHold = binding(for: .ok)?.hold
-            if case .layerMomentary(let n) = okHold {
-                perform(okHold, key: .ok, isHold: true)
-                if n == 1, hasAnyOKCombo() {
-                    st.comboHintShown = true
-                    states[.ok] = st
-                    setOKComboHint(visible: true, triggeredKey: nil)
-                }
-            } else if hasAnyOKCombo() {
-                // 按住 OK 达到阈值且当前场景配置了组合键：先弹出非抢焦组合提示浮层，
-                // 若期间按下任意组合键则取消 ok.hold；若未按组合键直接松开，再补发 ok.hold。
-                st.comboHintShown = true
-                states[.ok] = st
-                setOKComboHint(visible: true, triggeredKey: nil)
-            } else {
-                perform(okHold, key: .ok, isHold: true)
             }
         } else {
             perform(binding(for: key)?.hold, key: key, isHold: true)
@@ -575,44 +491,19 @@ final class MappingEngine: @unchecked Sendable {
 
         case .down:
             st.seq &+= 1   // 作废在途 hold 定时器
-            let wasComboHintShown = st.comboHintShown
-            let wasComboUsed = st.comboUsed
-            if key == .ok {
-                setOKComboHint(visible: false)
-            }
 
             if st.holdFired {
-                // hold 已触发：松开时若持有瞬时层则回落；
-                // 若 OK 此前仅弹出组合提示浮层且全程未触发任何组合键，则在松开时补发 ok.hold。
+                // hold 已触发：松开时若持有瞬时层则回落。
                 if momentaryOwner == key {
                     clearMomentary()
-                } else if key == .ok, wasComboHintShown, !wasComboUsed, !st.suppressTap {
-                    if let okHold = binding(for: .ok)?.hold, okHold != .none {
-                        if case .layerMomentary = okHold {
-                            // 瞬时层已在按住时激活，无需在松开时补发
-                        } else {
-                            perform(okHold, key: .ok, isHold: true)
-                        }
-                    }
                 }
                 st.phase = .idle
-                st.comboUsed = false
-                st.comboHintShown = false
-                states[key] = st
-            } else if st.suppressTap {
-                // 组合已吞掉本键（ok）的 tap。
-                if momentaryOwner == key { clearMomentary() }
-                st.phase = .idle
-                st.comboUsed = false
-                st.comboHintShown = false
                 states[key] = st
             } else {
-                // 短按候选。配了 double 且 doubleMs>0 → 进等待窗口；否则零延迟发 tap。
+                // 短按候选。配了有效 double 且 doubleMs>0 → 进等待窗口；否则零延迟发 tap。
                 let hasDouble = doubleAction(for: key) != nil
                 if hasDouble, config.settings.doubleMs > 0 {
                     st.phase = .waitingDouble
-                    st.comboUsed = false
-                    st.comboHintShown = false
                     let token = st.seq
                     states[key] = st
                     scheduleAfter(config.settings.doubleMs) { [weak self] in
@@ -620,8 +511,6 @@ final class MappingEngine: @unchecked Sendable {
                     }
                 } else {
                     st.phase = .idle
-                    st.comboUsed = false
-                    st.comboHintShown = false
                     states[key] = st
                     fireTap(key)
                     log("TAP \(key)")
@@ -665,9 +554,13 @@ final class MappingEngine: @unchecked Sendable {
 
     /// 统一动作执行：层动作由引擎内部消化，其余交给 runner。
     private func perform(_ action: Action?, key: RemoteKey, isHold: Bool) {
-        guard let action else { return }
+        guard let action = effectiveAction(action) else { return }
         switch action {
         case .layerMomentary(let n):
+            guard n == 2 || n == 3 else {
+                log("ignored unsupported layer_momentary(\(n)) on \(key)")
+                return
+            }
             if isHold {
                 activateMomentary(n, owner: key)
             } else {
@@ -675,6 +568,10 @@ final class MappingEngine: @unchecked Sendable {
                 log("layer_momentary on tap ignored for \(key)")
             }
         case .layerToggle(let n):
+            guard n == 2 || n == 3 else {
+                log("ignored unsupported layer_toggle(\(n)) on \(key)")
+                return
+            }
             toggleLayer(n)
         case .mouseMode:
             if !isMouseActive() {
@@ -787,9 +684,9 @@ final class MappingEngine: @unchecked Sendable {
         return SlotResolver.merge(base: globalProfile[name], overlay: activeOverlay?[name])
     }
 
-    /// 基础文字输入态保护方向/返回不被双击覆写；OK 显式配置了双击时放行（与短按/长按/OK 组合区分）。
+    /// 基础文字输入态保护方向/返回不被双击覆写；OK 显式配置了双击时放行（与短按/长按区分）。
     private func doubleAction(for key: RemoteKey) -> Action? {
-        guard let action = binding(for: key)?.double, action != .none else { return nil }
+        guard let action = effectiveAction(binding(for: key)?.double) else { return nil }
         guard effectiveLayer == 0 else { return action }
         switch key {
         case .up, .down, .left, .right, .back:
@@ -799,35 +696,8 @@ final class MappingEngine: @unchecked Sendable {
         }
     }
 
-    private func hasAnyOKCombo() -> Bool {
-        for key in RemoteKey.allCases where key != .ok {
-            if let action = binding(for: key)?.layers?["1"], action != .none {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func setOKComboHint(visible: Bool, triggeredKey: RemoteKey? = nil) {
-        let shouldEmit = (visible != okComboHintVisible) || (visible && triggeredKey != nil)
-        okComboHintVisible = visible
-        guard shouldEmit, let hook = onOKComboHintChanged else { return }
-        mainDispatch { hook(visible, triggeredKey) }
-    }
-
     private func isDirection(_ k: RemoteKey) -> Bool {
         k == .up || k == .down || k == .left || k == .right
-    }
-
-    /// 方向键 → gesture 字典键名；非方向键返回 nil。
-    private func gestureDirection(_ k: RemoteKey) -> String? {
-        switch k {
-        case .up:    return "up"
-        case .down:  return "down"
-        case .left:  return "left"
-        case .right: return "right"
-        default:     return nil
-        }
     }
 
     private func log(_ msg: String) {
@@ -882,18 +752,18 @@ extension MappingEngine {
         cfg.profiles["global"] = [
             // 只有 tap、无 double → 松开零延迟发 tap
             "back": KeyBinding(tap: .keyStroke(key: "escape", mods: [])),
-            // 有 double，且层1（按住 OK 组合）有覆盖
+            // 有 double，且层 3 有覆盖
             "up": KeyBinding(tap: .keyStroke(key: "up_arrow", mods: []),
                              double: .keyStroke(key: "page_up", mods: []),
-                             layers: ["1": .system("mission_control")]),
+                             layers: ["3": .system("mission_control")]),
             "down": KeyBinding(tap: .keyStroke(key: "down_arrow", mods: []),
-                               layers: ["1": .keyStroke(key: "k", mods: ["right_option"])]),
+                               layers: ["3": .keyStroke(key: "k", mods: ["right_option"])]),
             "menu": KeyBinding(tap: .overlay("window_picker"),
-                               layers: ["1": .system("next_app")]),
-            // hold=瞬时层1（用于场景 D/reset/escapeHatch 回归），同时支持全键按住 OK 组合
+                               layers: ["3": .system("next_app")]),
+            // hold=瞬时层3（用于场景 D/reset/escapeHatch 回归）
             "ok": KeyBinding(tap: .keyStroke(key: "return", mods: []),
-                             hold: .layerMomentary(1),
-                             layers: ["1": .system("mute")]),
+                             hold: .layerMomentary(3),
+                             layers: ["3": .system("mute")]),
             // hold=锁定层2
             "tv": KeyBinding(tap: .system("volume_up"),
                              hold: .layerToggle(2)),
@@ -957,73 +827,53 @@ extension MappingEngine {
                    "C double cannot replace base cursor movement")
         }
 
-        // 场景 D：ok 长按进瞬时层1 → 无手势绑定的 down 走模式覆盖(k) → 松开回落。
+        // 场景 D：ok 长按进瞬时层 3 → down 走模式覆盖(k) → 松开回落。
         do {
             let (e, r, d, c) = makeEngine()
-            down(e, .ok); c.advance(100)               // hold → 瞬时层1
-            expect(d.layers == [1], "D layer 1 on hold")
+            down(e, .ok); c.advance(100)               // hold → 瞬时层 3
+            expect(d.layers == [3], "D layer 3 on hold")
             down(e, .down); c.advance(10); up(e, .down)
             up(e, .ok)                                 // 松开 ok → 回落
             expect(r.actions == [.keyStroke(key: "k", mods: ["right_option"])], "D layered tap = k")
-            expect(d.layers == [1, 0], "D layer back to 0 on release")
+            expect(d.layers == [3, 0], "D layer back to 0 on release")
         }
 
-        // 场景 E：ok 按住 + 方向上 / 非方向键(menu) → 统一按住 OK 组合（layers["1"]），抑制 ok.tap 与目标键动作；OK 不可与自身组合。
-        do {
-            let (e, r, d, c) = makeEngine()
-            down(e, .ok); c.advance(20)                // ok 按住，hold 未到
-            down(e, .up); up(e, .up)                   // OK+上 → mission_control
-            down(e, .menu); up(e, .menu)               // OK+菜单 → next_app（全按键均适配）
-            up(e, .ok)
-            c.advance(200)
-            expect(r.actions == [.system("mission_control"), .system("next_app")], "E unified OK combo for direction & function keys")
-            expect(d.layers.isEmpty, "E no layer change")
-        }
-
-        // 场景 E2：按住 OK 超过 holdMs 弹出组合提示浮层 → 再按任意组合键执行并高亮、取消 ok.hold；未按组合键松开则补发 ok.hold；OK 双击独立区分。
+        // 场景 E：层 1 已被彻底移除，手工注入 .layerToggle(1) / .layerMomentary(1) 被安全拒绝；OK 长按/双击互不干扰。
         do {
             var cfg = makeTestConfig()
             cfg.profiles["global"]?["ok"] = KeyBinding(
                 tap: .keyStroke(key: "return", mods: []),
                 hold: .keyStroke(key: "return", mods: ["right_shift"]),
-                double: .system("spotlight"),
-                layers: ["1": .system("mute")]
+                double: .system("spotlight")
+            )
+            cfg.profiles["global"]?["home"] = KeyBinding(
+                tap: .layerToggle(1),
+                hold: .layerMomentary(1)
             )
             let c = ManualClock()
             let r = RecordingRunner()
-            let e = MappingEngine(config: cfg, runner: r, delegate: nil,
+            let d = RecordingDelegate()
+            let e = MappingEngine(config: cfg, runner: r, delegate: d,
                                   dispatch: { $0() }, scheduleAfter: { ms, work in c.schedule(ms, work) })
-            var hintEvents: [(Bool, RemoteKey?)] = []
-            e.onOKComboHintChanged = { hintEvents.append(($0, $1)) }
 
-            // 1) 按住 OK 满 holdMs → 弹出组合提示浮层，此时 ok.hold 暂缓；再按 menu 触发组合并高亮，松开后隐藏且不补发 ok.hold
-            down(e, .ok); c.advance(100)
-            let shownAtHold = hintEvents.last?.0 == true && hintEvents.last?.1 == nil && r.actions.isEmpty
-            down(e, .menu); up(e, .menu)
-            up(e, .ok)
-            let comboAfterHintOK = shownAtHold
-                && r.actions == [.system("next_app")]
-                && hintEvents.contains(where: { $0.0 == true && $0.1 == .menu })
-                && hintEvents.last?.0 == false
+            down(e, .home); c.advance(10); up(e, .home)
+            down(e, .home); c.advance(120); up(e, .home)
+            let layer1Rejected = e.tapRoute.effectiveLayer == 0 && d.layers.isEmpty
 
-            // 2) 按住 OK 满 holdMs 未按任何组合键直接松开 → 隐藏浮层并补发 ok.hold（Shift+Return）
-            r.actions.removeAll()
-            hintEvents.removeAll()
+            // OK 长按立即触发 ok.hold（Shift+Return）
             down(e, .ok); c.advance(100); up(e, .ok)
-            let holdOnReleaseOK = r.actions == [.keyStroke(key: "return", mods: ["right_shift"])]
-                && hintEvents.first?.0 == true && hintEvents.last?.0 == false
+            let okHoldOK = r.actions == [.keyStroke(key: "return", mods: ["right_shift"])]
 
-            // 3) 双击 OK → 触发 ok.double（Spotlight），不弹浮层不触发长按/组合
+            // OK 双击触发 ok.double（Spotlight）
             r.actions.removeAll()
-            hintEvents.removeAll()
             down(e, .ok); c.advance(10); up(e, .ok)
             c.advance(30)
             down(e, .ok); c.advance(10); up(e, .ok)
             c.advance(200)
-            let doubleOK = r.actions == [.system("spotlight")] && hintEvents.isEmpty
+            let okDoubleOK = r.actions == [.system("spotlight")]
 
-            expect(comboAfterHintOK && holdOnReleaseOK && doubleOK,
-                   "E2 按住 OK 弹组合浮层、组合取消长按、纯长按松开补发、双击独立区分")
+            expect(layer1Rejected && okHoldOK && okDoubleOK,
+                   "E 拒绝层 1 且 OK 长按/双击独立正常工作")
         }
 
         // 场景 F：tv 长按锁定层2，再长按解锁回层0；tv 的 tap(volume_up) 从不发。
@@ -1094,7 +944,7 @@ extension MappingEngine {
             ]), "F2 delete-all hold requires explicit setting")
         }
 
-        // 场景 G：App Profile 只覆盖 OK.tap 时，仍继承 global 的按住 OK 组合（up.layers["1"]）。
+        // 场景 G：App Profile 只覆盖 OK.tap 时，仍继承 global 的瞬时层 3 与层内绑定。
         do {
             var cfg = makeTestConfig()
             cfg.profiles["com.example.app"] = ["ok": KeyBinding(tap: .keyStroke(key: "space", mods: []))]
@@ -1104,9 +954,9 @@ extension MappingEngine {
                                        dispatch: { $0() },
                                        scheduleAfter: { ms, work in clock.schedule(ms, work) })
             engine.setActiveProfile("com.example.app")
-            down(engine, .ok); clock.advance(20); down(engine, .up)
-            up(engine, .up); up(engine, .ok)
-            expect(runner.actions == [.system("mission_control")], "G profile slot overlay inherits OK combo")
+            down(engine, .ok); clock.advance(100); down(engine, .up)
+            up(engine, .up); clock.advance(100); up(engine, .ok)
+            expect(runner.actions == [.system("mission_control")], "G profile slot overlay inherits momentary layer 3")
         }
     }
 
@@ -1123,26 +973,25 @@ extension MappingEngine {
         }
 
         // 配置：up/down/left 纯原生（up 带 layers 仍算纯原生——层由 effectiveLayer 把关）；
-        // right 配了 double → 非纯原生；ok hold=瞬时层1；tv hold=锁定层2。
+        // right 配了 double；ok hold=瞬时层3；tv hold=锁定层2。
         func makeConfig() -> MappingConfig {
             var cfg = MappingConfig()
             cfg.settings.holdMs = 100
             cfg.settings.doubleMs = 80
             cfg.profiles["global"] = [
                 "up":    KeyBinding(tap: .keyStroke(key: "up_arrow", mods: []),
-                                    layers: ["1": .system("volume_up")]),
+                                    layers: ["3": .system("volume_up")]),
                 "down":  KeyBinding(tap: .keyStroke(key: "down_arrow", mods: [])),
                 "left":  KeyBinding(tap: .keyStroke(key: "left_arrow", mods: [])),
                 "right": KeyBinding(tap: .keyStroke(key: "right_arrow", mods: []),
                                     double: .system("play_pause")),
                 "ok":    KeyBinding(tap: .keyStroke(key: "return", mods: []),
-                                    hold: .layerMomentary(1),
-                                    gesture: ["up": .system("mission_control")]),
+                                    hold: .layerMomentary(3)),
                 "tv":    KeyBinding(hold: .layerToggle(2)),
             ]
             cfg.profiles["com.example.app"] = [
                 "down": KeyBinding(tap: .keyStroke(key: "down_arrow", mods: []),
-                                   hold: .system("mute")),   // overlay 里 down 带 hold → 非纯原生
+                                   hold: .system("mute")),
             ]
             return cfg
         }
@@ -1156,9 +1005,9 @@ extension MappingEngine {
         func down(_ k: RemoteKey) { engine.handle(ButtonEvent(key: k, isDown: true, timeNs: 0)) }
         func up(_ k: RemoteKey)   { engine.handle(ButtonEvent(key: k, isDown: false, timeNs: 0)) }
 
-        // 1) 初始快照：基础文字输入态四方向全部强制原生，Profile 的 double/hold 不接管。
+        // 1) 初始快照：基础层 0。
         var r = engine.tapRoute
-        expect(r.effectiveLayer == 0 && !r.okDown, "1 initial layer/ok")
+        expect(r.effectiveLayer == 0, "1 initial layer 0")
         expect(r.nativeDirections == [.up, .down, .left, .right], "1 all directions native in text mode")
 
         // 2) 判定：纯原生方向 → 改写放行（含 autorepeat 也由 TapEngine 按压记录跟随）。
@@ -1171,23 +1020,14 @@ extension MappingEngine {
         expect(KeyRemapper.directionVerdict(key: .ok, isRepeat: false, route: r) == nil,
                "2 非方向键 → nil")
 
-        // 3) ok 物理按下 → 快照 okDown，方向键走引擎（手势窗口）；松开还原。
-        down(.ok)
-        r = engine.tapRoute
-        expect(r.okDown, "3 okDown after ok down")
-        expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: r) == .engine,
-               "3 up under ok → engine")
-        up(.ok); clock.advance(200)
-        expect(!engine.tapRoute.okDown, "3 okDown cleared after ok up")
-
-        // 4) ok 长按进瞬时层1 → 快照层1；松开回落层0。
+        // 3) ok 长按进瞬时层 3 → 快照层 3，方向键走引擎；松开回落层 0。
         down(.ok); clock.advance(100)
         r = engine.tapRoute
-        expect(r.effectiveLayer == 1, "4 momentary layer in snapshot")
+        expect(r.effectiveLayer == 3, "3 momentary layer 3 in snapshot")
         expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: r) == .engine,
-               "4 layered up → engine")
+               "3 layered up → engine")
         up(.ok)
-        expect(engine.tapRoute.effectiveLayer == 0, "4 layer back to 0")
+        expect(engine.tapRoute.effectiveLayer == 0, "3 layer back to 0")
 
         // 5) tv 长按锁定层2 → 快照层2；再长按解锁。
         down(.tv); clock.advance(100); up(.tv)
@@ -1320,12 +1160,12 @@ extension MappingEngine {
         func down(_ k: RemoteKey) { engine.handle(ButtonEvent(key: k, isDown: true, timeNs: 0)) }
         func up(_ k: RemoteKey)   { engine.handle(ButtonEvent(key: k, isDown: false, timeNs: 0)) }
 
-        // 1) ok 长按进瞬时层1 → reset（模拟睡眠）→ 层回落 0、okDown 清除、快照刷新。
+        // 1) ok 长按进瞬时层 3 → reset（模拟睡眠）→ 层回落 0、快照刷新。
         down(.ok); clock.advance(100)
-        expect(engine.tapRoute.effectiveLayer == 1 && engine.tapRoute.okDown, "1 hold 后层1+okDown")
+        expect(engine.tapRoute.effectiveLayer == 3, "1 hold 后层 3")
         engine.resetInputState(reason: "test-sleep")
-        expect(engine.tapRoute.effectiveLayer == 0 && !engine.tapRoute.okDown, "1 reset 后层0+okDown清除")
-        expect(del.layers == [1, 0], "1 reset 通知层回落")
+        expect(engine.tapRoute.effectiveLayer == 0, "1 reset 后层 0")
+        expect(del.layers == [3, 0], "1 reset 通知层回落")
         // 丢失的 keyUp 事后到达：无动作产出。
         up(.ok); clock.advance(300)
         expect(runner.actions.isEmpty, "1 reset 后孤儿 keyUp 无产出")
@@ -1334,9 +1174,9 @@ extension MappingEngine {
         down(.tv)
         engine.resetInputState(reason: "test-cancel-hold")
         clock.advance(200)
-        expect(del.layers == [1, 0], "2 reset 作废在途 hold 定时器")
+        expect(del.layers == [3, 0], "2 reset 作废在途 hold 定时器")
         up(.tv); clock.advance(200)
-        expect(runner.actions.isEmpty && del.layers == [1, 0], "2 作废后 up 亦无产出")
+        expect(runner.actions.isEmpty && del.layers == [3, 0], "2 作废后 up 亦无产出")
 
         // 3) reset 后正常按键流程不受影响。
         down(.back); clock.advance(10); up(.back)
@@ -1405,15 +1245,15 @@ extension MappingEngine {
             expect(d.layers == [2], "3 提前松开不逃生，层保持")
         }
 
-        // 4) 瞬时层（OK 按住）期间逃生：层清零；OK 后续松开不再补层回落通知。
+        // 4) 瞬时层 3（OK 按住）期间逃生：层清零；OK 后续松开不再补层回落通知。
         do {
             let (e, _, d, c) = makeEngine()
-            down(e, .ok); c.advance(100)                      // 瞬时层1
-            expect(d.layers == [1], "4 瞬时层1就绪")
+            down(e, .ok); c.advance(100)                      // 瞬时层 3
+            expect(d.layers == [3], "4 瞬时层 3 就绪")
             down(e, .menu); c.advance(1500)
-            expect(d.layers == [1, 0], "4 逃生清瞬时层")
+            expect(d.layers == [3, 0], "4 逃生清瞬时层")
             up(e, .menu); up(e, .ok); c.advance(500)
-            expect(d.layers == [1, 0], "4 OK 松开无重复层通知")
+            expect(d.layers == [3, 0], "4 OK 松开无重复层通知")
         }
     }
 

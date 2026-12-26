@@ -210,7 +210,7 @@ enum ActionSummary {
         ctx.expect(describe(.keyStroke(key: "return", mods: [])) == "发送按键 · Return ⏎", "ActionSummary return")
         ctx.expect(describe(.keyStroke(key: "k", mods: ["right_option"])) == "发送按键 · ⌥K（右）", "ActionSummary right_option")
         ctx.expect(describe(.system("mission_control")) == "调度中心", "ActionSummary mission_control")
-        ctx.expect(describe(.layerMomentary(1)) == "按住进入快捷控制模式", "ActionSummary layerMomentary")
+        ctx.expect(describe(.layerMomentary(2)) == "按住进入App 控制模式", "ActionSummary layerMomentary")
         ctx.expect(describe(.tabJump(dir: -1, index: nil)) == "上一个标签页", "ActionSummary tabJump")
         ctx.expect(describe(.overlay("window_picker")) == "窗口选择器浮层", "ActionSummary overlay")
         ctx.expect(describe(.layerToggle(2)) == "开关App 控制模式", "ActionSummary layerToggle")
@@ -220,7 +220,6 @@ enum ActionSummary {
 
 func modeDisplayName(_ number: Int) -> String {
     switch number {
-    case 1: return "快捷控制模式"
     case 2: return "App 控制模式"   // v2：TV 单击进出，弹 HUD（原「AI 助手模式」）
     case 3: return "App 导航模式"
     default: return "自定义模式 \(number)"
@@ -231,7 +230,6 @@ func modeDisplayName(_ number: Int) -> String {
 /// 层 2 附带当前前台 App 名（「App 控制 · Ghostty」）。
 func layerBadgeText(_ number: Int, frontAppName: String? = nil) -> String {
     switch number {
-    case 1: return "快捷控制"
     case 2: return frontAppName.map { "App 控制 · \($0)" } ?? "App 控制 · AI 批准"
     case 3: return "App 导航"
     default: return "自定义模式 \(number)"
@@ -241,7 +239,6 @@ func layerBadgeText(_ number: Int, frontAppName: String? = nil) -> String {
 /// 菜单栏图标旁的超短层名（宽度受限，≤4 字）。
 func layerShortText(_ number: Int) -> String {
     switch number {
-    case 1: return "快捷"
     case 2: return "控制"
     case 3: return "导航"
     default: return "模式\(number)"
@@ -516,11 +513,11 @@ final class AppModel: ObservableObject {
         var table = config.profiles[profile] ?? [:]
         var b = table[key.rawValue] ?? KeyBinding()
         mutate(&b)
+        if b.layers?.isEmpty == true { b.layers = nil }
         let isEmpty = b.tap == nil
             && b.hold == nil
             && b.double == nil
-            && (b.gesture?.isEmpty ?? true)
-            && (b.layers?.isEmpty ?? true)
+            && b.layers == nil
         if isEmpty {
             table.removeValue(forKey: key.rawValue)
         } else {

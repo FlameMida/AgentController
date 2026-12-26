@@ -193,7 +193,7 @@ enum KeyRemapper {
         // 鼠标模式：方向键喂引擎（MouseMode.handle 消费为光标移动），autorepeat 吞弃
         //（移动靠按住状态 + 60Hz 定时器，不靠系统重复事件）。
         if route.mouseCapture { return isRepeat ? .drop : .engine }
-        if route.effectiveLayer == 0, !route.okDown, route.nativeDirections.contains(key) {
+        if route.effectiveLayer == 0, route.nativeDirections.contains(key) {
             return .rewrite(arrow)
         }
         return isRepeat ? .drop : .engine
@@ -515,9 +515,6 @@ final class TapEngine: @unchecked Sendable {
     private struct PressState {
         /// 当前按压走「原生改写放行」路径的方向键。
         var nativeHeld: Set<RemoteKey> = []
-        /// OK 键物理按住（tap 回调同步维护——OK 是中转键，回调能同步看到；
-        /// 方向键分流用它替代快照里的异步 okDown，消掉手势漏判窗口）。
-        var okDown = false
         /// hidutil 映射当前是否已安装（失效安全的恢复判据）。
         var mappingInstalled = false
         /// 暂停遥控位：true 期间 hidutil 映射保持在位，tap 吞掉全部中转键（遥控器完全惰性）。
@@ -878,7 +875,6 @@ final class TapEngine: @unchecked Sendable {
         let res = applyModeTransition { st in
             guard st.suspended != suspended else { return false }
             st.suspended = suspended
-            if suspended { st.okDown = false }
             return true
         }
         guard res.changed else { return }
@@ -932,12 +928,11 @@ final class TapEngine: @unchecked Sendable {
         }
     }
 
-    /// 清空按压锁存（OK 物理态 / 原生按住方向）。设备移除、系统睡眠、tap 失效恢复时调用。
+    /// 清空按压锁存（原生按住方向）。设备移除、系统睡眠、tap 失效恢复时调用。
     /// 已透传给系统的「原生改写放行」方向键此刻可能仍处于按下态——为每个补发原生 keyUp，
     /// 否则系统会永久卡住方向键（tap 失效/暂停发生在按住期间的场景）。
     func resetPressState() {
         releaseNativeHeld()
-        stateLock.withLock { $0.okDown = false }
     }
 
     /// 锁内取出 nativeHeld 快照并清空，锁外为每个键合成原生 keyUp。
@@ -1182,22 +1177,14 @@ final class TapEngine: @unchecked Sendable {
         }
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
-        // OK 物理态同步锁存：OK 是中转键，回调在这里能同步看到它的 down/up；
-        // 方向键分流判定用锁存值覆盖快照里的异步 okDown，消掉「OK↓与方向↓几乎同时」
-        // 时快照来不及更新导致的手势漏判窗口。
-        if key == .ok, !isRepeat {
-            stateLock.withLock { $0.okDown = (type == .keyDown) }
-        }
-
         // 方向键三态分流：纯原生场景就地改写 keycode 放行（保住系统 autorepeat 与零延迟）。
-        // 分流只在首次 keyDown 时决定（层/纯原生判定读 MappingEngine 快照，okDown 用本地
-        // 同步锁存值）；autorepeat 与 keyUp 跟随该次按压记录的路径，避免按压中途层变化导致
+        // 分流只在首次 keyDown 时决定（层/纯原生判定读 MappingEngine 快照）；
+        // autorepeat 与 keyUp 跟随该次按压记录的路径，避免按压中途层变化导致
         // 原生 down 配不上 up（系统卡住方向键）或引擎收到孤儿 up。
         if let arrow = KeyRemapper.nativeArrowKeycode[key] {
             let verdict: KeyRemapper.DirectionVerdict = stateLock.withLock { st in
                 if type == .keyDown, !isRepeat {
                     var route = router?.tapRoute ?? TapRoute()
-                    route.okDown = st.okDown
                     route.mouseCapture = MouseMode.shared.isActive
                     let v = KeyRemapper.directionVerdict(key: key, isRepeat: false, route: route)!
                     if case .rewrite = v { st.nativeHeld.insert(key) } else { st.nativeHeld.remove(key) }

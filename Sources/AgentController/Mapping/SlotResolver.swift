@@ -1,8 +1,8 @@
 import Foundation
 
-/// 绑定中的一个动作位：短按 / 长按 / 双击 / OK 手势方向 / 某模式的短按替代。
+/// 绑定中的一个动作位：短按 / 长按 / 双击 / 某模式的短按替代（仅层 2 / 层 3）。
 enum MappingSlot: Hashable {
-    case tap, hold, double, gesture(String), layer(Int)
+    case tap, hold, double, layer(Int)
 }
 
 /// 槽位来源：本 profile 显式设置 / 继承全局 / 未设置。
@@ -22,15 +22,14 @@ enum SlotResolver {
     static func value(of binding: KeyBinding?, slot: MappingSlot) -> Action? {
         guard let binding else { return nil }
         switch slot {
-        case .tap:              return binding.tap
-        case .hold:             return binding.hold
-        case .double:           return binding.double
-        case .gesture(let dir): return binding.gesture?[dir]
-        case .layer(let n):     return binding.layers?["\(n)"]
+        case .tap:          return binding.tap
+        case .hold:         return binding.hold
+        case .double:       return binding.double
+        case .layer(let n): return binding.layers?["\(n)"]
         }
     }
 
-    /// 单一事实源：逐槽位合并 base 与 overlay（overlay 显式声明的槽位覆盖 base，gesture/layers 逐键合并）。
+    /// 单一事实源：逐槽位合并 base 与 overlay（overlay 显式声明的槽位覆盖 base，layers 逐键合并）。
     static func merge(base: KeyBinding?, overlay: KeyBinding?) -> KeyBinding? {
         guard let overlay else { return base }
         guard var merged = base else { return overlay }
@@ -50,15 +49,10 @@ enum SlotResolver {
         if let v = src.tap,    force || dst.tap == nil    { dst.tap = v }
         if let v = src.hold,   force || dst.hold == nil   { dst.hold = v }
         if let v = src.double, force || dst.double == nil { dst.double = v }
-        if let g = src.gesture {
-            var merged = dst.gesture ?? [:]
-            for (dir, act) in g where force || merged[dir] == nil { merged[dir] = act }
-            dst.gesture = merged
-        }
         if let l = src.layers {
             var merged = dst.layers ?? [:]
             for (layer, act) in l where force || merged[layer] == nil { merged[layer] = act }
-            dst.layers = merged
+            dst.layers = merged.isEmpty ? nil : merged
         }
     }
 
@@ -72,7 +66,7 @@ enum SlotResolver {
         return SlotResolution(action: nil, source: .unset)
     }
 
-    /// 移除非 global profile 中某槽位的显式设置。空字典置 nil；五个字段全空时移除该键条目；
+    /// 移除非 global profile 中某槽位的显式设置。空字典置 nil；四个字段全空时移除该键条目；
     /// profile 本身即使变空也保留（场景列表不变）。对 global 原样返回。
     static func removingOverride(config: MappingConfig, profile: String, key: RemoteKey, slot: MappingSlot) -> MappingConfig {
         guard profile != "global",
@@ -82,15 +76,11 @@ enum SlotResolver {
         case .tap:    binding.tap = nil
         case .hold:   binding.hold = nil
         case .double: binding.double = nil
-        case .gesture(let dir):
-            binding.gesture?.removeValue(forKey: dir)
-            if binding.gesture?.isEmpty == true { binding.gesture = nil }
         case .layer(let n):
             binding.layers?.removeValue(forKey: "\(n)")
-            if binding.layers?.isEmpty == true { binding.layers = nil }
         }
-        if binding.tap == nil, binding.hold == nil, binding.double == nil,
-           binding.gesture == nil, binding.layers == nil {
+        if binding.layers?.isEmpty == true { binding.layers = nil }
+        if binding.tap == nil, binding.hold == nil, binding.double == nil, binding.layers == nil {
             entries.removeValue(forKey: key.rawValue)
         } else {
             entries[key.rawValue] = binding
@@ -115,7 +105,7 @@ enum SlotResolver {
         var cfg = MappingConfig()
         cfg.profiles["global"] = [
             "home": KeyBinding(tap: .system("show_desktop")),
-            "ok": KeyBinding(gesture: ["up": .system("mission_control")]),
+            "ok": KeyBinding(layers: ["2": .system("mission_control"), "3": .focusInput]),
         ]
         cfg.profiles[ghostty] = ["home": KeyBinding(tap: ctrlC)]
 
@@ -127,8 +117,10 @@ enum SlotResolver {
               == SlotResolution(action: ctrlC, source: .appOverride), "ghostty home tap")
         check(resolve(config: cfg, profile: ghostty, key: .home, slot: .hold)
               == SlotResolution(action: nil, source: .unset), "ghostty home hold")
-        check(resolve(config: cfg, profile: ghostty, key: .ok, slot: .gesture("up"))
-              == SlotResolution(action: .system("mission_control"), source: .inherited), "ghostty ok gesture up")
+        check(resolve(config: cfg, profile: ghostty, key: .ok, slot: .layer(2))
+              == SlotResolution(action: .system("mission_control"), source: .inherited), "ghostty ok layer 2")
+        check(resolve(config: cfg, profile: ghostty, key: .ok, slot: .layer(3))
+              == SlotResolution(action: .focusInput, source: .inherited), "ghostty ok layer 3")
         check(resolve(config: cfg, profile: ghostty, key: .volUp, slot: .tap)
               == SlotResolution(action: nil, source: .unset), "ghostty volUp tap")
 
@@ -144,17 +136,13 @@ enum SlotResolver {
         check(onlyTap.profiles[ghostty]?["home"]?.hold == .system("lock_screen"), "hold kept")
         check(onlyTap.profiles[ghostty]?["home"]?.tap == nil, "tap removed")
 
-        var gest = cfg
-        gest.profiles[ghostty]?["ok"] = KeyBinding(gesture: ["up": .system("launchpad"),
-                                                            "down": .system("mute")],
-                                                  layers: ["1": .system("mute")])
-        let g1 = removingOverride(config: gest, profile: ghostty, key: .ok, slot: .gesture("up"))
-        check(g1.profiles[ghostty]?["ok"]?.gesture == ["down": .system("mute")], "gesture key removed")
-        let g2 = removingOverride(config: g1, profile: ghostty, key: .ok, slot: .gesture("down"))
-        check(g2.profiles[ghostty]?["ok"]?.gesture == nil, "empty gesture -> nil")
-        check(g2.profiles[ghostty]?["ok"]?.layers == ["1": .system("mute")], "layers kept")
-        let g3 = removingOverride(config: g2, profile: ghostty, key: .ok, slot: .layer(1))
-        check(g3.profiles[ghostty]?["ok"] == nil, "entry removed after last slot")
+        var layered = cfg
+        layered.profiles[ghostty]?["ok"] = KeyBinding(layers: ["2": .system("launchpad"),
+                                                               "3": .system("mute")])
+        let l1 = removingOverride(config: layered, profile: ghostty, key: .ok, slot: .layer(2))
+        check(l1.profiles[ghostty]?["ok"]?.layers == ["3": .system("mute")], "layer 2 removed")
+        let l2 = removingOverride(config: l1, profile: ghostty, key: .ok, slot: .layer(3))
+        check(l2.profiles[ghostty]?["ok"] == nil, "entry removed after last layer slot")
 
         let same = removingOverride(config: cfg, profile: "global", key: .home, slot: .tap)
         check(same.profiles["global"]?["home"]?.tap == .system("show_desktop"), "global untouched")
