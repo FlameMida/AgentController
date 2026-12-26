@@ -232,9 +232,9 @@ struct ProfilePage: View {
 
     @ViewBuilder
     private func profileRow(_ profileID: String) -> some View {
-        let overrides = model.config.profiles[profileID] ?? [:]
+        let overrideCount = SlotResolver.overrideKeyCount(config: model.config, profile: profileID)
         let desc = SceneCatalog.descriptor(for: profileID)
-        let overrideText = overrides.isEmpty ? "全部继承全局" : "已覆盖 \(overrides.count) 个键 · 其余继承全局"
+        let overrideText = overrideCount == 0 ? "全部继承全局" : "已覆盖 \(overrideCount) 个键 · 其余继承全局"
         let subtitle = desc.map { "\($0.matchSummary) · \(overrideText)" } ?? overrideText
         sceneRow(id: profileID,
                  title: profileDisplayName(profileID),
@@ -316,6 +316,49 @@ private struct ProfileSheetID: Identifiable {
 struct StandaloneProfileEditorSheet: View {
     nonisolated static let idealSize = CGSize(width: 970, height: 642)
 
+    /// 独立编辑弹窗的局部目标派生快照（保证标题/Logo/舞台/键矩阵/检查器/重置按钮统一绑定 activeEditingProfileID 且零污染主视图）。
+    struct EditorScopeState: Equatable, Sendable {
+        let originalProfileID: String
+        var editingGlobal: Bool = false
+        var selectedKey: RemoteKey = .ok
+
+        var activeEditingProfileID: String {
+            editingGlobal ? "global" : originalProfileID
+        }
+
+        var allowsEditGlobalShortcut: Bool {
+            !editingGlobal && originalProfileID != "global"
+        }
+
+        var titleText: String {
+            "编辑场景映射 · \(profileDisplayName(activeEditingProfileID))"
+        }
+
+        var subtitleText: String {
+            if activeEditingProfileID == "global" {
+                return "全局默认基线 · 适用于所有未单独配置专属映射的应用"
+            }
+            return SceneCatalog.descriptor(for: activeEditingProfileID)?.matchSummary
+                ?? "Bundle ID: \(activeEditingProfileID)"
+        }
+
+        var returnButtonTitle: String {
+            "返回「\(profileDisplayName(originalProfileID))」"
+        }
+
+        var canResetToPreset: Bool {
+            StandaloneProfileEditorSheet.canResetToPreset(profileID: activeEditingProfileID)
+        }
+
+        mutating func switchToGlobal() {
+            editingGlobal = true
+        }
+
+        mutating func returnToOriginalScene() {
+            editingGlobal = false
+        }
+    }
+
     nonisolated static func canResetToPreset(profileID: String) -> Bool {
         AppModel.hasBuiltInPreset(for: profileID)
     }
@@ -328,13 +371,18 @@ struct StandaloneProfileEditorSheet: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var selectedKey: RemoteKey = .ok
+    @State private var editingGlobal = false
     @State private var layer: AnnotationLayer = .base
     @State private var viewMode: RemoteViewMode = .threeD
     @State private var showsAdvanced = false
     @State private var resetMessage: String?
 
-    private var subtitleText: String {
-        SceneCatalog.descriptor(for: profileID)?.matchSummary ?? "Bundle ID: \(profileID)"
+    private var editorScope: EditorScopeState {
+        EditorScopeState(originalProfileID: profileID, editingGlobal: editingGlobal, selectedKey: selectedKey)
+    }
+
+    private var activeEditingProfileID: String {
+        editorScope.activeEditingProfileID
     }
 
     private var activeSceneLabel: String {
@@ -343,20 +391,38 @@ struct StandaloneProfileEditorSheet: View {
 
     var body: some View {
         SheetScaffold(
-            title: "编辑场景映射 · \(profileDisplayName(profileID))",
-            subtitle: subtitleText,
+            title: editorScope.titleText,
+            subtitle: editorScope.subtitleText,
             onClose: { closeModal() },
             closeHelp: "关闭独立编辑弹窗 (Esc)"
         ) {
-            SceneBrandLogoView(profileID: profileID, size: 30)
+            SceneBrandLogoView(profileID: activeEditingProfileID, size: 30)
         } headerBadge: {
-            Text("独立弹窗编辑（不影响主映射页「\(activeSceneLabel)」）")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Color.secondary.opacity(0.12), in: Capsule())
-                .lineLimit(1)
+            if editingGlobal {
+                HStack(spacing: 6) {
+                    Text("弹窗内编辑全局默认")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .lineLimit(1)
+                    Button(editorScope.returnButtonTitle) {
+                        editingGlobal = false
+                        resetMessage = nil
+                    }
+                    .controlSize(.small)
+                    .noWrap()
+                }
+            } else {
+                Text("独立弹窗编辑（不影响主映射页「\(activeSceneLabel)」）")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                    .lineLimit(1)
+            }
         } content: {
             GeometryReader { geo in
                 let isCompact = geo.size.width < 760
@@ -365,10 +431,14 @@ struct StandaloneProfileEditorSheet: View {
                         VStack(alignment: .leading, spacing: 14) {
                             narrowModalShowcase
                             KeyInspectorView(
-                                profile: profileID,
+                                profile: activeEditingProfileID,
                                 selectedKey: $selectedKey,
                                 showsAdvanced: $showsAdvanced,
-                                onOpenVoicePage: nil
+                                onOpenVoicePage: nil,
+                                onEditGlobal: editorScope.allowsEditGlobalShortcut ? {
+                                    editingGlobal = true
+                                    resetMessage = nil
+                                } : nil
                             )
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -381,7 +451,7 @@ struct StandaloneProfileEditorSheet: View {
                                 viewMode: $viewMode,
                                 showsAnnotations: true,
                                 scale: stageScale,
-                                profile: profileID,
+                                profile: activeEditingProfileID,
                                 selectedKeyBinding: $selectedKey,
                                 onOpenFullscreen3D: nil
                             )
@@ -396,10 +466,14 @@ struct StandaloneProfileEditorSheet: View {
                             )
 
                             KeyInspectorView(
-                                profile: profileID,
+                                profile: activeEditingProfileID,
                                 selectedKey: $selectedKey,
                                 showsAdvanced: $showsAdvanced,
-                                onOpenVoicePage: nil
+                                onOpenVoicePage: nil,
+                                onEditGlobal: editorScope.allowsEditGlobalShortcut ? {
+                                    editingGlobal = true
+                                    resetMessage = nil
+                                } : nil
                             )
                             .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                         }
@@ -414,16 +488,18 @@ struct StandaloneProfileEditorSheet: View {
                     .font(.caption)
                     .foregroundStyle(Palette.success(colorScheme))
             } else {
-                Text("改动即时写入配置；未覆盖槽位自动继承「全局默认」。")
+                Text(editingGlobal
+                     ? "改动即时写入全局默认基线；点击右上角可返回「\(profileDisplayName(profileID))」。"
+                     : "改动即时写入配置；未覆盖槽位自动继承「全局默认」。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if Self.canResetToPreset(profileID: profileID) {
+            if editorScope.canResetToPreset {
                 Button("重置为预设") {
-                    if model.resetProfileToPreset(profileID) {
-                        resetMessage = "已恢复「\(profileDisplayName(profileID))」官方推荐预设"
+                    if model.resetProfileToPreset(activeEditingProfileID) {
+                        resetMessage = "已恢复「\(profileDisplayName(activeEditingProfileID))」官方推荐预设"
                     }
                 }
                 .controlSize(.small)
@@ -455,7 +531,7 @@ struct StandaloneProfileEditorSheet: View {
                     viewMode: $viewMode,
                     showsAnnotations: false,
                     scale: 1.0,
-                    profile: profileID,
+                    profile: activeEditingProfileID,
                     selectedKeyBinding: $selectedKey,
                     compactPedestal: true,
                     onOpenFullscreen3D: nil
@@ -463,7 +539,7 @@ struct StandaloneProfileEditorSheet: View {
                 NarrowRemoteKeyMatrix(
                     remoteModel: model.displayRemoteModel,
                     config: model.config,
-                    profile: profileID,
+                    profile: activeEditingProfileID,
                     layer: layer,
                     selectedKey: $selectedKey
                 )

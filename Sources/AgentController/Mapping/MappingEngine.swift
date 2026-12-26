@@ -46,6 +46,19 @@ struct TapRoute: Sendable, Equatable {
 /// 并发标注：隔离由串行 queue 而非编译器保证，故 `@unchecked Sendable`（同 `ATVVBridge`）。
 final class MappingEngine: @unchecked Sendable {
 
+    /// 结构化层状态快照（区分锁定层、瞬时层与瞬时持有键，供 HUD / 提示条生成准确退出提示）。
+    struct LayerState: Equatable, Sendable {
+        let effectiveLayer: Int
+        let lockedLayer: Int
+        let momentaryLayer: Int?
+        let momentaryOwner: RemoteKey?
+
+        static let base = LayerState(effectiveLayer: 0, lockedLayer: 0, momentaryLayer: nil, momentaryOwner: nil)
+    }
+
+    /// 完整层状态变化回调（即便 effectiveLayer 数值未变，如锁定层 2 上叠加瞬时层 2 也会触发）。
+    var onLayerStateChanged: ((LayerState) -> Void)?
+
     // MARK: - 逐键状态
 
     private enum Phase {
@@ -83,6 +96,8 @@ final class MappingEngine: @unchecked Sendable {
     private var momentaryOwner: RemoteKey?
     /// 上次通知过的生效层，去重 layerChanged。
     private var lastNotifiedLayer = 0
+    /// 上次通知过的完整层状态，去重 onLayerStateChanged。
+    private var lastNotifiedLayerState: LayerState = .base
     /// 锁定层长时无遥控操作自动回到基础层，防止用户忘记退出后按键语义一直改变。
     static let lockedLayerIdleMs = 20_000
     /// 自增令牌作废旧的空闲回调，与按键定时器使用同一模式。
@@ -424,8 +439,10 @@ final class MappingEngine: @unchecked Sendable {
             states[key] = st
         }
         let notified = lastNotifiedLayer
+        let prevState = lastNotifiedLayerState
         recomputeLayer()
         if notified == 0 { delegate?.layerChanged(0) }
+        if prevState == .base { onLayerStateChanged?(.base) }
         publishTapRoute()   // recomputeLayer 层未变时不发布，这里兜底刷新 uiCapture
         log("ESCAPE 长按 \(key.rawValue) \(Self.escapeHoldMs)ms → 回全局层/关浮层")
         if let hook = onEscapeHatch { mainDispatch { hook() } }
@@ -433,11 +450,11 @@ final class MappingEngine: @unchecked Sendable {
 
     private func onHoldTimer(_ key: RemoteKey, _ token: Int) {
         guard var st = states[key], st.seq == token, st.phase == .down, !st.holdFired else { return }
-        st.holdFired = true
-        states[key] = st
         // 基础文字输入态保护删除键：Profile 的 hold 不能篡改它。用户明确打开开关时，
         // 长按执行“全选 + 删除”；默认关闭时每 75ms 连续发送退格并在松开/切层/暂停时停止。
         if key == .back, effectiveLayer == 0 {
+            st.holdFired = true
+            states[key] = st
             if config.settings.deleteAllOnHold == true {
                 runAction(.macro(steps: [
                     .action(.keyStroke(key: "a", mods: ["left_cmd"])),
@@ -449,9 +466,14 @@ final class MappingEngine: @unchecked Sendable {
                     self?.onBackRepeatTimer(token)
                 }
             }
-        } else {
-            perform(binding(for: key)?.hold, key: key, isHold: true)
+            log("HOLD \(key)")
+            return
         }
+        // 无有效长按动作（nil 或 Action.none）时不置 holdFired，避免吞掉松手后的短按动作。
+        guard let holdAction = effectiveAction(binding(for: key)?.hold) else { return }
+        st.holdFired = true
+        states[key] = st
+        perform(holdAction, key: key, isHold: true)
         log("HOLD \(key)")
     }
 
@@ -653,12 +675,23 @@ final class MappingEngine: @unchecked Sendable {
     }
 
     private func recomputeLayer() {
-        let eff = effectiveLayer
-        guard eff != lastNotifiedLayer else { return }
-        lastNotifiedLayer = eff
-        publishTapRoute()
-        delegate?.layerChanged(eff)
-        log("LAYER \(eff)")
+        let nextState = LayerState(
+            effectiveLayer: effectiveLayer,
+            lockedLayer: lockedLayer,
+            momentaryLayer: momentaryLayer,
+            momentaryOwner: momentaryOwner
+        )
+        let effChanged = nextState.effectiveLayer != lastNotifiedLayer
+        let stateChanged = nextState != lastNotifiedLayerState
+        guard effChanged || stateChanged else { return }
+        lastNotifiedLayerState = nextState
+        if effChanged {
+            lastNotifiedLayer = nextState.effectiveLayer
+            publishTapRoute()
+            delegate?.layerChanged(nextState.effectiveLayer)
+            log("LAYER \(nextState.effectiveLayer)")
+        }
+        onLayerStateChanged?(nextState)
     }
 
     // MARK: - 绑定解析与工具
@@ -1334,9 +1367,14 @@ extension MappingEngine {
         cfg.profiles["com.test.app"] = [
             "ok": KeyBinding(tap: .keyStroke(key: "return", mods: ["command"])),
         ]
+        cfg.profiles["com.test.disabled"] = [
+            "ok": KeyBinding(tap: Action.none),
+            "up": KeyBinding(tap: Action.none),
+            "back": KeyBinding(tap: Action.none),
+        ]
         let fixture = cfg
         let keys: [RemoteKey] = [.up, .down, .left, .right, .back, .ok]
-        for profile in ["global", "com.test.app"] {
+        for profile in ["global", "com.test.app", "com.test.disabled"] {
             for key in keys {
                 let clock = ManualClock()
                 let runner = RecordingRunner()
@@ -1356,7 +1394,8 @@ extension MappingEngine {
                     check(false, "baseAction nil for \(profile)/\(key)")
                     continue
                 }
-                check(runner.actions == [expected],
+                let wantActions: [Action] = (expected == Action.none) ? [] : [expected]
+                check(runner.actions == wantActions,
                       "\(profile)/\(key): engine=\(runner.actions) note=\(expected)")
             }
         }

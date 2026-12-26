@@ -319,6 +319,7 @@ final class AppModel: ObservableObject {
     /// 最近一次自动识别到的硬件身份（含真实 VID/PID，供通用页硬件护照展示）。
     @Published var detectedRemote: DetectedRemote? = nil
     @Published var activeLayer = 0
+    @Published var layerState: MappingEngine.LayerState = .base
     @Published var voiceActive = false
     @Published var batteryPercent: Int?
     @Published var mouseModeActive = false
@@ -748,6 +749,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 指定场景某槽位设置动作：选「无」时依 SlotResolver.hasEffectiveFallbackWhenUnset 决定写入 Action.none 或清理为 nil。
+    func setSlotAction(_ action: Action?, for key: RemoteKey, slot: MappingSlot, in profile: String) {
+        config = SlotResolver.setAction(action, config: config, profile: profile, key: key, slot: slot)
+        saveConfig()
+    }
+
     /// 指定场景某槽位「恢复继承」：移除该槽位的显式设置并落盘（不污染 currentProfile）。
     func restoreInherited(_ key: RemoteKey, slot: MappingSlot, in profile: String) {
         config = SlotResolver.removingOverride(config: config, profile: profile, key: key, slot: slot)
@@ -865,8 +872,19 @@ final class AppModel: ObservableObject {
     func noteLayer(_ layer: Int) {
         let entering = layer != 0
         activeLayer = layer
+        if layerState.effectiveLayer != layer {
+            layerState = MappingEngine.LayerState(effectiveLayer: layer, lockedLayer: layer, momentaryLayer: nil, momentaryOwner: nil)
+        }
         if feedbackSound {
             NSSound(named: entering ? "Tink" : "Bottle")?.play()
+        }
+    }
+
+    func noteLayerState(_ state: MappingEngine.LayerState) {
+        let prevLayer = activeLayer
+        layerState = state
+        if state.effectiveLayer != prevLayer {
+            noteLayer(state.effectiveLayer)
         }
     }
 

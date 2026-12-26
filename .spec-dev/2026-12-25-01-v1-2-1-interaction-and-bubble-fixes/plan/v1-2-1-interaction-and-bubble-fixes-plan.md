@@ -188,7 +188,7 @@
   - `ControlModeExitHint.resolve(config: MappingConfig, profile: String, model: RemoteModel, layerState: MappingEngine.LayerState) -> String`
   - `KeyInspectorView` 参数 `onEditGlobal: (() -> Void)? = nil`
 
-- [ ] **步骤 1：写失败测试（直译 Spec 4 个 Scenario）**
+- [x] **步骤 1：写失败测试（直译 Spec 4 个 Scenario）**
 
   在 `SelfTest.swift`（`mapping` 与 `ui` 套件）新增以下 4 组场景测试：
   1. 「生效场景对继承槽位与隐式回退槽位选「无」端到端禁用并可恢复继承」：`global` 配 `volUp.hold = macro("since1996")`、`tv.tap = .layerToggle(2)`、`tv.layers["2"] = nil`、`ok.tap = nil`，当前检视 `scene:agy_cli`；将三槽选「无」后断言 `hasEffectiveFallbackWhenUnset == true` 全部写入 `Action.none`、`overrideKeyCount` 计入对应键、引擎执行三槽均为无动作（`tv` 层 2 不回退 `.layerToggle(2)`、`ok` 层 0 不发 Return、`baseTapNoteParityCheck` 通过）；恢复继承后移除覆盖、计数减回且恢复原回退行为。
@@ -196,28 +196,28 @@
   3. 「主映射页与独立弹窗点击继承槽位快捷改全局且弹窗整窗一致不污染主视图」：案例 A 主映射页 `.activeScene`（`scene:agy_cli`）选中 `.power`，触发快捷改全局后断言 `mappingViewScope == .global` 且 `selectedKey == .power`；案例 B `StandaloneProfileEditorSheet` 打开非生效 `com.spotify.client`（主映射页停在 `scene:agy_cli` + `.ok`），切至 `editingGlobal = true` 断言标题/Logo/舞台/键矩阵/检查器/重置目标全部绑定 `"global"` 且全局态 `onEditGlobal == nil`，点返回后恢复 `"com.spotify.client"` 并保留弹窗 `selectedKey`，主映射页 `mappingViewScope`、`.ok` 与 `activeScene` 全程不变。
   4. 「层 2 禁用槽位过滤、详情来源与三处退出提示（含基础→瞬时层 2、锁定层 2+瞬时层 2、锁定层 3+瞬时层 2）」：案例 A `global` 配 `home.layers["2"] = ^C`、`home.layers["3"] = 切右桌面`、`tv.tap = .layerToggle(2)`，当前场景设 `home.layers["2"] = Action.none`、`tv.layers["2"] = Action.none`，断言 `controlModeRows`/顶部 HUD/`HintBarCatalog.hints(forLayer: 2)` 均不含 `home` 且一致展示逃生键长按退出，`MappingDetailView` 的 `home` 仅显层 3 且来源为 `[继承]`；案例 B/C/D 分别验证基础→瞬时层 2（「松开电源键退出」）、锁定层 2+瞬时层 2（触发 `onLayerStateChanged` 且维持锁定层 2 真实退出提示不误写松开退出）、锁定层 3+瞬时层 2（「松开电源键回导航模式」）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test mapping ui`
   预期：编译通过，上述 4 组测试在 `Action.none` 写回/层 2 不回退、`StandaloneProfileEditorSheet` 全局目标及 `LayerState`/`ControlModeExitHint` 断言处失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `SlotResolver.swift` 实现 `hasEffectiveFallbackWhenUnset` 与对应写入/清理逻辑（`global` 恒写 `nil`，非 `global` 依 `hasEffectiveFallbackWhenUnset` 决定写 `Action.none` 或 `nil`，写 `nil` 先归一化空 `layers` 再清理空 `KeyBinding`）。
   2. 在 `MappingEngine.swift` 落地 `LayerState`、`onLayerStateChanged` 与全量 `Action.none` 逐槽执行矩阵（更新 `BaseTapNote.swift` 与 `baseTapNoteParityCheck`）。
   3. 实现 `ControlModeExitHint.resolve`，在 `OverlayCenter.controlModeRows`、顶部控制模式 HUD 与 `HintBarCatalog.hints(forLayer: 2, ...)` 三处统一复用，同时过滤 `Action.none` 槽位；更新 `MappingDetailView` 详情来源计算与 `RemoteAnnotations` 过滤。
   4. 在 `KeyInspectorView` 增加 `22×22` 快捷改全局 `globe` 按钮，接入 `MappingPage` 与 `StandaloneProfileEditorSheet`（局部 `editingGlobal` + `activeEditingProfileID` 驱动整窗所有子视图与重置按钮）。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test mapping ui`
   预期：全部通过（`SELF-TEST PASS`）。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T03): 修复继承槽位 Action.none 语义、快捷改全局与 LayerState 统一退出提示"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：继承/回退槽位 Action.none 禁用与恢复 + 无回退清理 + 快捷改全局与独立弹窗作用域 + LayerState/ControlModeExitHint | 本地原生运行 4/4 目标断言红（`fb=(false,false,false)`、引擎未禁 `ok/hold/tvL2`、`BaseTapNote` 未区分禁用确认键、`LayerState` 回调为 `nil`），全仓 `typecheck` 0 非宏错误 | `feat(T03)`（本地原生核心套件 80/80 通过 + 全仓非宏 `typecheck` 0 错误 + 零 Emoji，推送 `macos-26` CI 验证完整 `--self-test`）
 
 ---
 

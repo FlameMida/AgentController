@@ -1780,6 +1780,129 @@ enum SelfTest {
         MappingEngine.baseTapNoteParityCheck(into: ctx)
         SlotResolver.selfCheck(into: ctx)
 
+        // ===== V1.2.1 T03: 继承/回退槽位选「无」写 Action.none、无回退清理不残留与恢复继承 =====
+        do {
+            final class T03Runner: ActionRunning {
+                var actions: [Action] = []
+                func run(_ action: Action) { actions.append(action) }
+            }
+            var clockNow = 0
+            var scheduled: [(at: Int, work: () -> Void)] = []
+            func advance(_ ms: Int) {
+                let target = clockNow + ms
+                while let idx = scheduled.enumerated()
+                    .filter({ $0.element.at <= target })
+                    .min(by: { $0.element.at < $1.element.at })?.offset {
+                    let item = scheduled.remove(at: idx)
+                    clockNow = item.at
+                    item.work()
+                }
+                clockNow = target
+            }
+
+            let agy = SceneCatalog.antigravityCLIID
+            let macro1996 = Action.macro(steps: [.text("since1996")])
+            var cfg = MappingConfig()
+            cfg.settings.holdMs = 100
+            cfg.settings.doubleMs = 80
+            cfg.profiles["global"] = [
+                "volUp": KeyBinding(hold: macro1996),
+                "tv": KeyBinding(tap: .layerToggle(2)),
+                "ok": KeyBinding(),
+            ]
+            cfg.profiles[agy] = [:]
+
+            // Scenario 1: 三个有继承/隐式回退的槽位选「无」写入 Action.none 并端到端生效
+            let fbVolHold = SlotResolver.hasEffectiveFallbackWhenUnset(config: cfg, profile: agy, key: .volUp, slot: .hold)
+            let fbTvL2 = SlotResolver.hasEffectiveFallbackWhenUnset(config: cfg, profile: agy, key: .tv, slot: .layer(2))
+            let fbOkTap = SlotResolver.hasEffectiveFallbackWhenUnset(config: cfg, profile: agy, key: .ok, slot: .tap)
+
+            cfg = SlotResolver.setAction(nil, config: cfg, profile: agy, key: .volUp, slot: .hold)
+            cfg = SlotResolver.setAction(nil, config: cfg, profile: agy, key: .tv, slot: .layer(2))
+            cfg = SlotResolver.setAction(nil, config: cfg, profile: agy, key: .ok, slot: .tap)
+
+            let writesNoneOK = cfg.profiles[agy]?["volUp"]?.hold == Action.none
+                && cfg.profiles[agy]?["tv"]?.layers?["2"] == Action.none
+                && cfg.profiles[agy]?["ok"]?.tap == Action.none
+                && SlotResolver.overrideKeyCount(config: cfg, profile: agy) == 3
+
+            let runner = T03Runner()
+            let engine = MappingEngine(
+                config: cfg,
+                runner: runner,
+                delegate: nil,
+                dispatch: { $0() },
+                scheduleAfter: { ms, w in scheduled.append((clockNow + max(0, ms), w)) },
+                mainDispatch: { $0() }
+            )
+            engine.setActiveProfile(agy)
+
+            // 1) ok.tap == Action.none：层 0 不发 Return
+            engine.handle(ButtonEvent(key: .ok, isDown: true, timeNs: 0))
+            advance(10)
+            engine.handle(ButtonEvent(key: .ok, isDown: false, timeNs: 0))
+            let okDisabledOK = runner.actions.isEmpty
+
+            // 2) volUp.hold == Action.none：长按不发 macro("since1996")
+            engine.handle(ButtonEvent(key: .volUp, isDown: true, timeNs: 0))
+            advance(120)
+            engine.handle(ButtonEvent(key: .volUp, isDown: false, timeNs: 0))
+            let volHoldDisabledOK = runner.actions.isEmpty
+
+            // 3) tv.tap 进层 2 后，层 2 内再按 tv 因 layers["2"] == Action.none 不回退 .layerToggle(2)
+            engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+            advance(10)
+            engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+            let enteredL2 = engine.tapRoute.effectiveLayer == 2
+            engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+            advance(10)
+            engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+            let tvL2DisabledOK = enteredL2 && engine.tapRoute.effectiveLayer == 2
+
+            // BaseTapNote 对禁用 OK 的区分
+            let disabledGuidance = BaseTapNote.inspectorGuidance(key: .ok, profile: agy, ownTap: Action.none)
+            let overrideGuidance = BaseTapNote.inspectorGuidance(key: .ok, profile: agy, ownTap: .keyStroke(key: "return", mods: ["left_cmd"]))
+            let guidanceOK = disabledGuidance.title.contains("已禁用确认键")
+                && overrideGuidance.title.contains("已覆盖确认键")
+                && BaseTapNote.baseAction(key: .ok, profile: agy, ownTap: Action.none) == Action.none
+
+            // 恢复继承后移除覆盖、计数减回且恢复原回退行为
+            cfg = SlotResolver.removingOverride(config: cfg, profile: agy, key: .volUp, slot: .hold)
+            cfg = SlotResolver.removingOverride(config: cfg, profile: agy, key: .tv, slot: .layer(2))
+            cfg = SlotResolver.removingOverride(config: cfg, profile: agy, key: .ok, slot: .tap)
+            let restoredCountOK = SlotResolver.overrideKeyCount(config: cfg, profile: agy) == 0
+                && cfg.profiles[agy]?.isEmpty == true
+            engine.setConfig(cfg)
+            // 层 2 再按 tv 恢复回退 .layerToggle(2) 退出层 2
+            engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+            advance(10)
+            engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+            let tvL2RestoredOK = engine.tapRoute.effectiveLayer == 0
+            // ok.tap 恢复为默认 Return
+            engine.handle(ButtonEvent(key: .ok, isDown: true, timeNs: 0))
+            advance(10)
+            engine.handle(ButtonEvent(key: .ok, isDown: false, timeNs: 0))
+            let okRestoredOK = runner.actions == [.keyStroke(key: "return", mods: [])]
+
+            expect(fbVolHold && fbTvL2 && fbOkTap && writesNoneOK
+                   && okDisabledOK && volHoldDisabledOK && tvL2DisabledOK
+                   && guidanceOK && restoredCountOK && tvL2RestoredOK && okRestoredOK,
+                   "生效场景对继承槽位与隐式回退槽位选「无」端到端禁用并可恢复继承",
+                   "fb=(\(fbVolHold),\(fbTvL2),\(fbOkTap)) w=\(writesNoneOK) okDis=\(okDisabledOK) holdDis=\(volHoldDisabledOK) tvL2Dis=\(tvL2DisabledOK) g=\(guidanceOK) rest=(\(restoredCountOK),\(tvL2RestoredOK),\(okRestoredOK))")
+
+            // Scenario 2: 无有效回退的专属覆盖选「无」直接清除且不残留 Action.none
+            cfg.profiles[agy]?["menu"] = KeyBinding(double: .focusInput)
+            let fbMenuDouble = SlotResolver.hasEffectiveFallbackWhenUnset(config: cfg, profile: agy, key: .menu, slot: .double)
+            cfg = SlotResolver.setAction(nil, config: cfg, profile: agy, key: .menu, slot: .double)
+            let cleanedOK = !fbMenuDouble
+                && cfg.profiles[agy]?["menu"] == nil
+                && cfg.profiles[agy] != nil
+                && SlotResolver.overrideKeyCount(config: cfg, profile: agy) == 0
+            expect(cleanedOK,
+                   "生效场景清除无有效回退的专属覆盖不残留 Action.none",
+                   "fbMenuDouble=\(fbMenuDouble) entry=\(String(describing: cfg.profiles[agy]?["menu"]))")
+        }
+
         // FX-3. MRU 回切纯逻辑（P6）：压栈去重/截断 + 回切目标挑选。
         do {
             var s: [String] = []
@@ -4740,6 +4863,180 @@ enum SelfTest {
             expect(stageOK,
                    "舞台顶栏仅两项标签且 ActionPicker 仅含层 2 与层 3",
                    "stage=\(AnnotationLayer.stageCases) all=\(AnnotationLayer.allCases) picker=\(ActionPicker.selectableModeLayers)")
+        }
+
+        // ===== V1.2.1 T03: 快捷改全局（主映射页 + 独立弹窗）与 LayerState/ControlModeExitHint 统一退出提示 =====
+        do {
+            // Scenario 3: 案例 A 主映射页 + 案例 B 独立弹窗
+            let tmpCfg = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-t03-scope-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: tmpCfg) }
+            let scopeOK = MainActor.assumeIsolated { () -> Bool in
+                let am = AppModel(configURL: tmpCfg)
+                let agyScene = ResolvedScene(profileID: SceneCatalog.antigravityCLIID,
+                                             matchedSceneID: SceneCatalog.antigravityCLIID,
+                                             displayName: "Antigravity CLI",
+                                             bundleID: SceneCatalog.cmuxID)
+                am.noteActiveScene(agyScene)
+                am.mappingViewScope = .activeScene
+                am.selectedKey = .power
+                // 案例 A：主映射页点击快捷改全局
+                am.mappingViewScope = .global
+                let caseAOK = am.mappingViewScope == .global
+                    && am.displayedProfileID == "global"
+                    && am.selectedKey == .power
+
+                // 案例 B：恢复主映射页到 agy + .ok，在独立弹窗打开 Spotify 并切全局、返回
+                am.mappingViewScope = .activeScene
+                am.selectedKey = .ok
+                let spotifyID = "com.spotify.client"
+                var modal = StandaloneProfileEditorSheet.EditorScopeState(
+                    originalProfileID: spotifyID,
+                    editingGlobal: false,
+                    selectedKey: .volUp
+                )
+                modal.switchToGlobal()
+                let modalInGlobalOK = modal.activeEditingProfileID == "global"
+                    && !modal.allowsEditGlobalShortcut
+                    && modal.titleText.contains(profileDisplayName("global"))
+                    && modal.canResetToPreset
+                    && modal.selectedKey == .volUp
+                modal.returnToOriginalScene()
+                let modalReturnedOK = modal.activeEditingProfileID == spotifyID
+                    && modal.allowsEditGlobalShortcut
+                    && modal.selectedKey == .volUp
+                let mainUntouchedOK = am.mappingViewScope == .activeScene
+                    && am.displayedProfileID == SceneCatalog.antigravityCLIID
+                    && am.selectedKey == .ok
+                    && am.activeScene == agyScene
+                let trailingOK = KeyInspectorView.trailingAction(profile: SceneCatalog.antigravityCLIID, source: .inherited, hasEditGlobal: true) == .editGlobal
+                    && KeyInspectorView.trailingAction(profile: SceneCatalog.antigravityCLIID, source: .appOverride, hasEditGlobal: true) == .restoreInherited
+                    && KeyInspectorView.trailingAction(profile: "global", source: .inherited, hasEditGlobal: true) == .none
+                    && KeyInspectorView.trailingAction(profile: SceneCatalog.antigravityCLIID, source: .inherited, hasEditGlobal: false) == .none
+                return caseAOK && modalInGlobalOK && modalReturnedOK && mainUntouchedOK && trailingOK
+            }
+            expect(scopeOK,
+                   "主映射页与独立弹窗点击继承槽位快捷改全局且弹窗整窗一致不污染主视图")
+
+            // Scenario 4: 层 2 禁用槽位过滤、详情来源与三处退出提示（基础/锁定层 2/锁定层 3 + 瞬时层 2）
+            let agy = SceneCatalog.antigravityCLIID
+            var cfg = MappingConfig()
+            cfg.settings.holdMs = 100
+            cfg.settings.doubleMs = 0
+            cfg.profiles["global"] = [
+                "home": KeyBinding(layers: [
+                    "2": .keyStroke(key: "c", mods: ["left_ctrl"]),
+                    "3": .system("space_right"),
+                ]),
+                "ok": KeyBinding(layers: ["2": .keyStroke(key: "return", mods: [])]),
+                "tv": KeyBinding(tap: .layerToggle(2)),
+                "power": KeyBinding(hold: .layerMomentary(2)),
+                "menu": KeyBinding(tap: .layerToggle(3)),
+            ]
+            cfg.profiles[agy] = [
+                "home": KeyBinding(layers: ["2": Action.none]),
+                "tv": KeyBinding(layers: ["2": Action.none]),
+            ]
+
+            // 案例 A：三处不含 home 且一致展示逃生键长按退出，详情表 home 仅显层 3 且为 [继承]
+            let lockedL2 = MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: nil, momentaryOwner: nil)
+            let rowsA = OverlayCenter.controlModeRows(config: cfg, profile: agy, model: .rc003, layerState: lockedL2)
+            let islandA = OverlayCenter.islandCheatStripRows(config: cfg, profile: agy, model: .rc003, maxCount: 4)
+            let hintsA = HintBarCatalog.hints(forLayer: 2, config: cfg, profile: agy, model: .rc003, layerState: lockedL2)
+            let exitA = ControlModeExitHint.resolve(config: cfg, profile: agy, model: .rc003, layerState: lockedL2)
+            let homeMoreA = MappingDetailView.moreColumnInfo(config: cfg, profile: agy, key: .home)
+            let caseAOK = !rowsA.contains(where: { $0.0 == KeyDisplay.badge(.home) })
+                && !islandA.contains(where: { $0.0 == .home })
+                && !hintsA.contains(where: { $0.keys.contains(.home) })
+                && exitA.contains("长按") && exitA.contains("菜单")
+                && rowsA.last?.1 == exitA
+                && hintsA.last?.text == exitA
+                && !homeMoreA.summary.contains("控制模式")
+                && homeMoreA.summary.contains("导航模式")
+                && homeMoreA.source == .inherited
+
+            // 引擎触发 B / C / D 的 LayerState 通知
+            final class T03NullRunner: ActionRunning { func run(_ action: Action) {} }
+            var nowMs = 0
+            var timers: [(at: Int, work: () -> Void)] = []
+            func step(_ ms: Int) {
+                let target = nowMs + ms
+                while let idx = timers.enumerated()
+                    .filter({ $0.element.at <= target })
+                    .min(by: { $0.element.at < $1.element.at })?.offset {
+                    let it = timers.remove(at: idx)
+                    nowMs = it.at
+                    it.work()
+                }
+                nowMs = target
+            }
+            var observedStates: [MappingEngine.LayerState] = []
+            let eng = MappingEngine(
+                config: cfg,
+                runner: T03NullRunner(),
+                delegate: nil,
+                dispatch: { $0() },
+                scheduleAfter: { ms, w in timers.append((nowMs + max(0, ms), w)) },
+                mainDispatch: { $0() }
+            )
+            eng.onLayerStateChanged = { observedStates.append($0) }
+
+            // 案例 B：基础层 0 按住 power 进入瞬时层 2 → 「松开电源键退出」
+            eng.handle(ButtonEvent(key: .power, isDown: true, timeNs: 0))
+            step(110)
+            let stateB = observedStates.last
+            let exitB = stateB.map { ControlModeExitHint.resolve(config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? ""
+            let rowsB = stateB.map { OverlayCenter.controlModeRows(config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? []
+            let hintsB = stateB.map { HintBarCatalog.hints(forLayer: 2, config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? []
+            let caseBOK = stateB == MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 0, momentaryLayer: 2, momentaryOwner: .power)
+                && exitB == "松开电源键退出"
+                && rowsB.last?.1 == "松开电源键退出"
+                && hintsB.last?.text == "松开电源键退出"
+            eng.handle(ButtonEvent(key: .power, isDown: false, timeNs: 0))
+
+            // 案例 C：锁定层 2 上再按住 power（瞬时层 2）→ 触发 onLayerStateChanged 且维持锁定层 2 真实退出提示
+            eng.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+            step(10)
+            eng.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+            let countBeforeHoldC = observedStates.count
+            eng.handle(ButtonEvent(key: .power, isDown: true, timeNs: 0))
+            step(110)
+            let stateC = observedStates.last
+            let firedOnSameEffective = observedStates.count > countBeforeHoldC
+            let exitCGlobal = stateC.map { ControlModeExitHint.resolve(config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? ""
+            let exitCAgy = stateC.map { ControlModeExitHint.resolve(config: cfg, profile: agy, model: .rc003, layerState: $0) } ?? ""
+            let hintsCGlobal = stateC.map { HintBarCatalog.hints(forLayer: 2, config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? []
+            let caseCOK = firedOnSameEffective
+                && stateC == MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: 2, momentaryOwner: .power)
+                && exitCGlobal == "再按 TV 退出"
+                && !exitCGlobal.contains("松开")
+                && hintsCGlobal.last?.text == exitCGlobal
+                && exitCAgy.contains("长按") && exitCAgy.contains("菜单")
+            eng.handle(ButtonEvent(key: .power, isDown: false, timeNs: 0))
+            // 退出锁定层 2
+            eng.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+            step(10)
+            eng.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+
+            // 案例 D：锁定层 3 上按住 power（瞬时层 2）→ 「松开电源键回导航模式」
+            eng.handle(ButtonEvent(key: .menu, isDown: true, timeNs: 0))
+            step(10)
+            eng.handle(ButtonEvent(key: .menu, isDown: false, timeNs: 0))
+            eng.handle(ButtonEvent(key: .power, isDown: true, timeNs: 0))
+            step(110)
+            let stateD = observedStates.last
+            let exitD = stateD.map { ControlModeExitHint.resolve(config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? ""
+            let rowsD = stateD.map { OverlayCenter.controlModeRows(config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? []
+            let hintsD = stateD.map { HintBarCatalog.hints(forLayer: 2, config: cfg, profile: "global", model: .rc003, layerState: $0) } ?? []
+            let caseDOK = stateD == MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 3, momentaryLayer: 2, momentaryOwner: .power)
+                && exitD == "松开电源键回导航模式"
+                && rowsD.last?.1 == "松开电源键回导航模式"
+                && hintsD.last?.text == "松开电源键回导航模式"
+            eng.handle(ButtonEvent(key: .power, isDown: false, timeNs: 0))
+
+            expect(caseAOK && caseBOK && caseCOK && caseDOK,
+                   "层 2 禁用槽位过滤、详情来源与三处退出提示（含基础/锁定层 2/锁定层 3 + 瞬时层 2）",
+                   "A=\(caseAOK) B=\(caseBOK)(\(exitB)) C=\(caseCOK)(\(exitCGlobal)/\(exitCAgy)) D=\(caseDOK)(\(exitD))")
         }
     }
 }

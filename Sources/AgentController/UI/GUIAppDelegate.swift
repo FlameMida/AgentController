@@ -344,10 +344,10 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func wireKeyMapperCallbacks(services: AppServices) {
         guard let km = services.keyMapper, let filter = services.hidFilter else { return }
         model.noteActiveScene(km.activeScene)
-        km.onLayerChanged = { [weak self] layer in
+        km.engine.onLayerStateChanged = { [weak self] state in
             DispatchQueue.main.async {
-                self?.model.noteLayer(layer)
-                self?.overlayCenter?.noteLayer(layer)   // 层2=App 控制模式 HUD
+                self?.model.noteLayerState(state)
+                self?.overlayCenter?.noteLayerState(state)
             }
         }
         // 全局逃生键（长按菜单 1.5s）：引擎已自清层态与捕获态，主线程回调；

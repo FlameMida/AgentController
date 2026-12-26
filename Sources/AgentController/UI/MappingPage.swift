@@ -98,7 +98,10 @@ struct MappingPage: View {
                             profile: model.displayedProfileID,
                             selectedKey: $model.selectedKey,
                             showsAdvanced: $nav.mappingLayerExpanded,
-                            onOpenVoicePage: onOpenVoice
+                            onOpenVoicePage: onOpenVoice,
+                            onEditGlobal: model.displayedProfileID == "global" ? nil : {
+                                model.mappingViewScope = .global
+                            }
                         )
                     }
                 } else {
@@ -110,7 +113,10 @@ struct MappingPage: View {
                             profile: model.displayedProfileID,
                             selectedKey: $model.selectedKey,
                             showsAdvanced: $nav.mappingLayerExpanded,
-                            onOpenVoicePage: onOpenVoice
+                            onOpenVoicePage: onOpenVoice,
+                            onEditGlobal: model.displayedProfileID == "global" ? nil : {
+                                model.mappingViewScope = .global
+                            }
                         )
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                     }
@@ -241,7 +247,7 @@ struct SceneModeBanner: View {
     }
 
     private var overrideKeyCount: Int {
-        model.config.profiles[displayedID]?.count ?? 0
+        SlotResolver.overrideKeyCount(config: model.config, profile: displayedID)
     }
 
     var body: some View {

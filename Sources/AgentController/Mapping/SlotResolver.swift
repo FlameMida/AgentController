@@ -56,6 +56,79 @@ enum SlotResolver {
         }
     }
 
+    /// 判断非 global profile 移除某槽位覆盖后，是否仍存在有效回退动作（含全局继承、层回退 tap 或 OK 默认回车）。
+    static func hasEffectiveFallbackWhenUnset(config: MappingConfig,
+                                              profile: String,
+                                              key: RemoteKey,
+                                              slot: MappingSlot) -> Bool {
+        guard profile != "global" else { return false }
+        let globalBinding = config.profiles["global"]?[key.rawValue]
+        switch slot {
+        case .tap:
+            // 非全局 OK 在引擎层 0 恒有原生 Return 回退，选「无」必须显式写 Action.none 才能禁用。
+            if key == .ok { return true }
+            return effectiveAction(globalBinding?.tap) != nil
+        case .hold:
+            return effectiveAction(globalBinding?.hold) != nil
+        case .double:
+            return effectiveAction(globalBinding?.double) != nil
+        case .layer(let n):
+            if let globalLayer = globalBinding?.layers?["\(n)"] {
+                return effectiveAction(globalLayer) != nil
+            }
+            // 全局该层未设时，引擎会回退到 (profile, key) 合并后的 tap 动作（含 TV 开关层或保护基础 tap）。
+            let mergedTap = binding(in: config, profile: profile, key: key)?.tap
+            return effectiveAction(mergedTap) != nil
+        }
+    }
+
+    /// 写入某槽位动作：global 选「无」恒置 nil；非 global 选「无」依 hasEffectiveFallbackWhenUnset 决定写入
+    /// Action.none（显式禁用）或 nil（无有效回退直接清理，先归一化空 layers 再移除空 KeyBinding）。
+    static func setAction(_ action: Action?,
+                          config: MappingConfig,
+                          profile: String,
+                          key: RemoteKey,
+                          slot: MappingSlot) -> MappingConfig {
+        let resolvedValue: Action?
+        if let concrete = effectiveAction(action) {
+            resolvedValue = concrete
+        } else if profile != "global",
+                  hasEffectiveFallbackWhenUnset(config: config, profile: profile, key: key, slot: slot) {
+            resolvedValue = Action.none
+        } else {
+            resolvedValue = nil
+        }
+
+        var out = config
+        var table = out.profiles[profile] ?? [:]
+        var b = table[key.rawValue] ?? KeyBinding()
+        switch slot {
+        case .tap:    b.tap = resolvedValue
+        case .hold:   b.hold = resolvedValue
+        case .double: b.double = resolvedValue
+        case .layer(let n):
+            var l = b.layers ?? [:]
+            if let resolvedValue { l["\(n)"] = resolvedValue } else { l.removeValue(forKey: "\(n)") }
+            b.layers = l.isEmpty ? nil : l
+        }
+        if b.layers?.isEmpty == true { b.layers = nil }
+        if b.tap == nil, b.hold == nil, b.double == nil, b.layers == nil {
+            table.removeValue(forKey: key.rawValue)
+        } else {
+            table[key.rawValue] = b
+        }
+        out.profiles[profile] = table
+        return out
+    }
+
+    /// 统计非 global profile 的非空专属覆盖键数（含显式写入 Action.none 禁用的键）。
+    static func overrideKeyCount(config: MappingConfig, profile: String) -> Int {
+        guard profile != "global", let entries = config.profiles[profile] else { return 0 }
+        return entries.values.filter { b in
+            b.tap != nil || b.hold != nil || b.double != nil || (b.layers?.isEmpty == false)
+        }.count
+    }
+
     static func resolve(config: MappingConfig, profile: String, key: RemoteKey, slot: MappingSlot) -> SlotResolution {
         let own = value(of: config.profiles[profile]?[key.rawValue], slot: slot)
         if let own { return SlotResolution(action: own, source: .appOverride) }

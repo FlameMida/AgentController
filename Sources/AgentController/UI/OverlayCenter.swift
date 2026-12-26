@@ -201,6 +201,7 @@ final class ControlModeHUDState: ObservableObject {
     @Published var profileID: String = "global"
     @Published var sceneName: String = "当前 App"
     @Published var exitKeyLabel: String = "TV"
+    @Published var exitHintText: String = "再按 TV 退出"
     @Published var rows: [(key: RemoteKey, label: String)] = []
     @Published var transitionDirection: Int = 1
     @Published var sceneRevision: Int = 0
@@ -283,6 +284,7 @@ final class OverlayCenter {
     private let hudState = ControlModeHUDState()
     private var hudGeneration: UInt64 = 0
     private var lastHUDSceneID: String?
+    private var currentLayerState: MappingEngine.LayerState = .base
     // 按键提示条（gamepad-ux B1：持久宿主 + .move(edge: .bottom)）
     private var hintPanel: NSPanel?
     private var hintHost: NSHostingView<HintBarHostView>?
@@ -434,7 +436,7 @@ final class OverlayCenter {
     /// 菜单栏/角标随 onLayerChanged 回到全局态。
     func escapeHatch() {
         close()
-        noteLayer(0)
+        noteLayerState(.base)
     }
 
     /// 真键盘 Esc 关闭（浮层不抢焦点，收不到 keyDown，用全局监听兜底；需输入监控权限，已具备）。
@@ -882,8 +884,8 @@ final class OverlayCenter {
 
         let orderedKeys: [RemoteKey]
         if profile != "global", let overrides = config.profiles[profile] {
-            let sceneSpecific = candidateOrder.filter { overrides[$0.rawValue]?.layers?["2"] != nil }
-            let inherited = candidateOrder.filter { overrides[$0.rawValue]?.layers?["2"] == nil }
+            let sceneSpecific = candidateOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?["2"]) != nil }
+            let inherited = candidateOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?["2"]) == nil }
             orderedKeys = sceneSpecific + inherited
         } else {
             orderedKeys = candidateOrder
@@ -893,7 +895,7 @@ final class OverlayCenter {
         for key in orderedKeys {
             guard out.count < maxCount,
                   let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
-                  let action = binding.layers?["2"] else { continue }
+                  let action = effectiveAction(binding.layers?["2"]) else { continue }
             out.append((key, ActionSummary.describe(action)))
         }
         return out
@@ -921,11 +923,18 @@ final class OverlayCenter {
         return (p, host)
     }
 
-    /// 层变化钩子（GUIAppDelegate 接线）。进层 2 → 顶部居中灵动岛弹入展示当前场景 4 键速查条；
-    /// 回层 0 或切至其他层 → 平滑回顶收起。
+    /// 层变化钩子（兼容仅传层号的调用，如快照注入）：按锁定该层构造结构化 LayerState 转发。
     func noteLayer(_ layer: Int) {
-        refreshIdleHintBar(overrideLayer: layer)
-        guard layer == 2 else {
+        let state = MappingEngine.LayerState(effectiveLayer: layer, lockedLayer: layer, momentaryLayer: nil, momentaryOwner: nil)
+        noteLayerState(state)
+    }
+
+    /// 结构化层状态变化钩子（GUIAppDelegate 订阅 MappingEngine.onLayerStateChanged）：
+    /// 统一驱动顶部控制模式 HUD 与屏底提示条的精准退出提示（含瞬时层叠加锁定层场景）。
+    func noteLayerState(_ state: MappingEngine.LayerState) {
+        currentLayerState = state
+        refreshIdleHintBar(overrideLayerState: state)
+        guard state.effectiveLayer == 2 else {
             hideControlModeIsland()
             return
         }
@@ -936,6 +945,12 @@ final class OverlayCenter {
                                              profile: sceneProfile,
                                              model: model.displayRemoteModel,
                                              maxCount: 4)
+        let exitDetail = ControlModeExitHint.resolveDetail(
+            config: model.config,
+            profile: sceneProfile,
+            model: model.displayRemoteModel,
+            layerState: state
+        )
         let (panel, host) = ensureHUDPanel()
         if let prev = lastHUDSceneID, prev != sceneProfile {
             hudState.transitionDirection = prev < sceneProfile ? 1 : -1
@@ -944,10 +959,11 @@ final class OverlayCenter {
         lastHUDSceneID = sceneProfile
         hudState.profileID = sceneProfile
         hudState.sceneName = activeSceneDisplayName
-        let exitKey: RemoteKey = model.displayRemoteModel == .g9n9n
+        let defaultExitKey: RemoteKey = model.displayRemoteModel == .g9n9n
             ? .inputSource
             : (model.displayRemoteModel == .gy3le ? .star : .tv)
-        hudState.exitKeyLabel = KeyDisplay.badge(exitKey)
+        hudState.exitKeyLabel = KeyDisplay.badge(defaultExitKey)
+        hudState.exitHintText = exitDetail.text
         hudState.rows = rows.map { (key: $0.0, label: $0.1) }
         hudState.isVisible = true
 
@@ -973,10 +989,13 @@ final class OverlayCenter {
         }
     }
 
-    /// 当前 App 控制模式（层2）键位表：实际生效绑定（global+overlay 合并），按活跃遥控器型号过滤键位与退出徽标。纯函数可测。
-    nonisolated static func controlModeRows(config: MappingConfig,
-                                            profile: String,
-                                            model: RemoteModel = .rc003) -> [(String, String)] {
+    /// 当前 App 控制模式（层2）键位表：实际生效绑定（global+overlay 合并，过滤 Action.none），按活跃遥控器型号与结构化 LayerState 生成一致退出行。
+    nonisolated static func controlModeRows(
+        config: MappingConfig,
+        profile: String,
+        model: RemoteModel = .rc003,
+        layerState: MappingEngine.LayerState = MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: nil, momentaryOwner: nil)
+    ) -> [(String, String)] {
         let supported = Set(model.supportedKeys)
         let order: [RemoteKey] = [.ok, .back, .up, .down, .left, .right,
                                   .volUp, .volDown, .mute, .playPause,
@@ -984,11 +1003,17 @@ final class OverlayCenter {
         var rows: [(String, String)] = []
         for key in order where supported.contains(key) {
             guard let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
-                  let action = binding.layers?["2"] else { continue }
+                  let action = effectiveAction(binding.layers?["2"]) else { continue }
             rows.append((KeyDisplay.badge(key), ActionSummary.describe(action)))
         }
-        let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
-        rows.append((KeyDisplay.badge(exitKey), "退出控制模式"))
+        let exitDetail = ControlModeExitHint.resolveDetail(
+            config: config,
+            profile: profile,
+            model: model,
+            layerState: layerState
+        )
+        rows.append((KeyDisplay.badge(exitDetail.key),
+                     exitDetail.isDefaultToggleExit ? "退出控制模式" : exitDetail.text))
         return rows
     }
 
@@ -1001,25 +1026,33 @@ final class OverlayCenter {
     /// 权威生效场景变化钩子：层 2 HUD 或屏底提示条正在显示时即时刷新为新场景键位与名称。
     func noteActiveScene(_ scene: ResolvedScene) {
         guard let model else { return }
-        if model.activeLayer == 2 {
-            noteLayer(2)
+        if currentLayerState.effectiveLayer == 2 || model.activeLayer == 2 {
+            let state = currentLayerState.effectiveLayer == 2
+                ? currentLayerState
+                : MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: nil, momentaryOwner: nil)
+            noteLayerState(state)
         } else {
             refreshIdleHintBar()
         }
     }
 
-    private func refreshIdleHintBar(overrideLayer: Int? = nil, overrideSecureInput: Bool? = nil) {
+    private func refreshIdleHintBar(overrideLayerState: MappingEngine.LayerState? = nil,
+                                    overrideSecureInput: Bool? = nil) {
         guard active == nil else { return }
         guard let model else {
             hideHintBar()
             return
         }
-        let layer = overrideLayer ?? model.activeLayer
+        let layerState = overrideLayerState ?? (currentLayerState.effectiveLayer == model.activeLayer
+            ? currentLayerState
+            : MappingEngine.LayerState(effectiveLayer: model.activeLayer, lockedLayer: model.activeLayer, momentaryLayer: nil, momentaryOwner: nil))
+        let layer = layerState.effectiveLayer
         let profile = activeSceneProfileID
         if layer != 0 {
             if HintBarCatalog.visible(overlayActive: false, layer: layer) {
                 showHintBar(HintBarCatalog.hints(forLayer: layer, config: model.config,
-                                                 profile: profile, model: model.displayRemoteModel))
+                                                 profile: profile, model: model.displayRemoteModel,
+                                                 layerState: layerState))
             } else {
                 hideHintBar()
             }
@@ -1167,6 +1200,49 @@ final class OverlayCenter {
     }
 }
 
+/// 层 2 退出提示单一纯解析器（供 controlModeRows / 顶部控制模式 HUD / 屏底 HintBar 共同复用）。
+enum ControlModeExitHint {
+    struct ResolvedHint: Equatable, Sendable {
+        let key: RemoteKey
+        let text: String
+        let isDefaultToggleExit: Bool
+    }
+
+    static func resolveDetail(config: MappingConfig,
+                              profile: String,
+                              model: RemoteModel,
+                              layerState: MappingEngine.LayerState) -> ResolvedHint {
+        // 仅当松开瞬时层持有键会真正离开层 2（回到层 0 或锁定层 3）时提示「松开退出/回导航模式」；
+        // 若本身已锁定在层 2，松开后仍停留在层 2，必须按锁定层 2 的真实退出方式提示。
+        if layerState.momentaryLayer == 2,
+           let owner = layerState.momentaryOwner,
+           layerState.lockedLayer != 2 {
+            let ownerName = KeyDisplay.name(owner)
+            if layerState.lockedLayer == 3 {
+                return ResolvedHint(key: owner, text: "松开\(ownerName)回导航模式", isDefaultToggleExit: false)
+            }
+            return ResolvedHint(key: owner, text: "松开\(ownerName)退出", isDefaultToggleExit: false)
+        }
+        let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
+        let merged = SlotResolver.binding(in: config, profile: profile, key: exitKey)
+        // 若 layers["2"] 显式设为 Action.none，?? 不会回退到 tap，effectiveAction 返回 nil → 落入逃生键提示。
+        let resolvedExitAction = merged?.layers?["2"] ?? merged?.tap
+        if effectiveAction(resolvedExitAction) == .layerToggle(2) {
+            return ResolvedHint(key: exitKey, text: "再按 \(KeyDisplay.badge(exitKey)) 退出", isDefaultToggleExit: true)
+        }
+        let escapeKey: RemoteKey = model.isGoogleFamily ? .youtube : .menu
+        let escapeName = model.isGoogleFamily ? "YouTube" : "菜单"
+        return ResolvedHint(key: escapeKey, text: "长按 \(escapeName) 退出", isDefaultToggleExit: false)
+    }
+
+    static func resolve(config: MappingConfig,
+                        profile: String,
+                        model: RemoteModel,
+                        layerState: MappingEngine.LayerState) -> String {
+        resolveDetail(config: config, profile: profile, model: model, layerState: layerState).text
+    }
+}
+
 // MARK: - 按键提示条（gamepad-ux B1：PS5 glyph bar 范式）
 
 enum HintBarCatalog {
@@ -1212,8 +1288,12 @@ enum HintBarCatalog {
         return overlayActive || layer != 0
     }
 
-    /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示），数据与 HUD 同源。
-    static func hints(forLayer layer: Int, config: MappingConfig, profile: String, model: RemoteModel = .rc003) -> [Hint] {
+    /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示，过滤 Action.none），数据与 HUD 同源。
+    static func hints(forLayer layer: Int,
+                      config: MappingConfig,
+                      profile: String,
+                      model: RemoteModel = .rc003,
+                      layerState: MappingEngine.LayerState? = nil) -> [Hint] {
         let supported = Set(model.supportedKeys)
         let candidateOrder: [RemoteKey] = [
             .ok, .back, .up, .down, .left, .right, .menu, .home,
@@ -1223,9 +1303,9 @@ enum HintBarCatalog {
         let layerKey = "\(layer)"
         let order: [RemoteKey]
         if profile != "global", let overrides = config.profiles[profile] {
-            // 非全局场景优先展示该场景显式覆盖的层绑定（如 Claude Code 的 ⇧Tab / ⌃O），其余槽位再由全局继承补齐。
-            let sceneSpecific = baseOrder.filter { overrides[$0.rawValue]?.layers?[layerKey] != nil }
-            let inherited = baseOrder.filter { overrides[$0.rawValue]?.layers?[layerKey] == nil }
+            // 非全局场景优先展示该场景显式覆盖的有效层绑定（过滤 Action.none），其余槽位再由全局继承补齐。
+            let sceneSpecific = baseOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?[layerKey]) != nil }
+            let inherited = baseOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?[layerKey]) == nil }
             order = sceneSpecific + inherited
         } else {
             order = baseOrder
@@ -1234,13 +1314,19 @@ enum HintBarCatalog {
         for key in order {
             guard result.count < 5,
                   let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
-                  let action = binding.layers?[layerKey] else { continue }
+                  let action = effectiveAction(binding.layers?[layerKey]) else { continue }
             // 全文显示，不截断：提示条按内容自动加宽，超出屏宽时换行（HintBarView）
             result.append(Hint(keys: [key], text: ActionSummary.describe(action)))
         }
         if layer == 2 {
-            let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
-            result.append(Hint(keys: [exitKey], text: "退出"))
+            let state = layerState ?? MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: nil, momentaryOwner: nil)
+            let exitDetail = ControlModeExitHint.resolveDetail(
+                config: config,
+                profile: profile,
+                model: model,
+                layerState: state
+            )
+            result.append(Hint(keys: [exitDetail.key], text: exitDetail.text))
         } else {
             result.append(Hint(keys: [], text: "再触发一次退出"))
         }
@@ -2231,6 +2317,7 @@ private struct ControlModeIslandHost: View {
                     profileID: state.profileID,
                     sceneName: state.sceneName,
                     exitKeyLabel: state.exitKeyLabel,
+                    exitHintText: state.exitHintText,
                     rows: state.rows,
                     sceneRevision: state.sceneRevision,
                     transitionDirection: state.transitionDirection
@@ -2256,6 +2343,7 @@ struct ControlModeIslandView: View {
     let profileID: String
     let sceneName: String
     var exitKeyLabel: String = "TV"
+    var exitHintText: String? = nil
     let rows: [(key: RemoteKey, label: String)]
     var sceneRevision: Int = 0
     var transitionDirection: Int = 1
@@ -2281,7 +2369,7 @@ struct ControlModeIslandView: View {
                             .background(Palette.success(.dark).opacity(0.16), in: Capsule())
                             .noWrap()
                     }
-                    Text("切换前台 App 自动套用其专属按键，切回后自动恢复 · 再按 \(exitKeyLabel) 键退出")
+                    Text("切换前台 App 自动套用其专属按键，切回后自动恢复 · \(exitHintText ?? "再按 \(exitKeyLabel) 退出")")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.68))
                         .lineLimit(1)

@@ -10,10 +10,26 @@ enum KeyInspectorLayout {
 /// 零跳动单键检查器：主映射页与非生效场景独立编辑弹窗共用，按 profile 与 selectedKey 参数化。
 @MainActor
 struct KeyInspectorView: View {
+    enum TrailingSlotAction: Equatable, Sendable {
+        case none
+        case restoreInherited
+        case editGlobal
+    }
+
+    nonisolated static func trailingAction(profile: String, source: SlotSource, hasEditGlobal: Bool) -> TrailingSlotAction {
+        guard profile != "global" else { return .none }
+        switch source {
+        case .appOverride: return .restoreInherited
+        case .inherited:   return hasEditGlobal ? .editGlobal : .none
+        case .unset:       return .none
+        }
+    }
+
     let profile: String
     @Binding var selectedKey: RemoteKey
     @Binding var showsAdvanced: Bool
     var onOpenVoicePage: (() -> Void)? = nil
+    var onEditGlobal: (() -> Void)? = nil
 
     @EnvironmentObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
@@ -73,7 +89,7 @@ struct KeyInspectorView: View {
                 subtitle: guidance.isProtected ? "基础态锁定原生输入（模式缺失时回退）" : "平时直接单击触发",
                 isProtectedTap: guidance.isProtected
             ) { new in
-                model.updateBinding(for: selectedKey, in: profile) { $0.tap = new }
+                model.setSlotAction(new, for: selectedKey, slot: .tap, in: profile)
             }
             RowDivider()
             inspectorSlotRow(
@@ -82,7 +98,7 @@ struct KeyInspectorView: View {
                 subtitle: "按住实体键 \(model.config.settings.holdMs)ms 触发",
                 isProtectedTap: false
             ) { new in
-                model.updateBinding(for: selectedKey, in: profile) { $0.hold = new }
+                model.setSlotAction(new, for: selectedKey, slot: .hold, in: profile)
             }
             RowDivider()
             inspectorSlotRow(
@@ -91,11 +107,7 @@ struct KeyInspectorView: View {
                 subtitle: "单击 TV / 星号键进入当前 App 控制态",
                 isProtectedTap: false
             ) { new in
-                model.updateBinding(for: selectedKey, in: profile) { b in
-                    var l = b.layers ?? [:]
-                    if let new { l["2"] = new } else { l.removeValue(forKey: "2") }
-                    b.layers = l.isEmpty ? nil : l
-                }
+                model.setSlotAction(new, for: selectedKey, slot: .layer(2), in: profile)
             }
         }
         .cardBackground(in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
@@ -171,7 +183,8 @@ struct KeyInspectorView: View {
                 }
                 .foregroundStyle(isUnset ? Palette.unsetInk(colorScheme) : Palette.onSurface(colorScheme))
 
-                if isOverride {
+                switch Self.trailingAction(profile: profile, source: res.source, hasEditGlobal: onEditGlobal != nil) {
+                case .restoreInherited:
                     Button {
                         model.restoreInherited(selectedKey, slot: slot, in: profile)
                     } label: {
@@ -185,6 +198,22 @@ struct KeyInspectorView: View {
                     .buttonStyle(.plain)
                     .help("恢复继承全局默认")
                     .accessibilityLabel("恢复继承全局默认")
+                case .editGlobal:
+                    if let onEditGlobal {
+                        Button(action: onEditGlobal) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                                .background(Color.secondary.opacity(0.10),
+                                            in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("编辑全局默认")
+                        .accessibilityLabel("编辑全局默认")
+                    }
+                case .none:
+                    EmptyView()
                 }
             }
         }
@@ -320,7 +349,7 @@ struct KeyInspectorView: View {
                         : "已在通用页高级设置关闭双击窗口",
                     isProtectedTap: false
                 ) { new in
-                    model.updateBinding(for: selectedKey, in: profile) { $0.double = new }
+                    model.setSlotAction(new, for: selectedKey, slot: .double, in: profile)
                 }
                 RowDivider()
                 inspectorSlotRow(
@@ -329,11 +358,7 @@ struct KeyInspectorView: View {
                     subtitle: "功能层 3 激活时的按键动作",
                     isProtectedTap: false
                 ) { new in
-                    model.updateBinding(for: selectedKey, in: profile) { b in
-                        var l = b.layers ?? [:]
-                        if let new { l["3"] = new } else { l.removeValue(forKey: "3") }
-                        b.layers = l.isEmpty ? nil : l
-                    }
+                    model.setSlotAction(new, for: selectedKey, slot: .layer(3), in: profile)
                 }
             }
             .padding(.top, 2)
