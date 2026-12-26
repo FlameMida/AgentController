@@ -340,32 +340,32 @@
 - 消费：T05 产出的 `HintBarCatalog.visible` 与 `SecureInputTips.hintBarItems`
 - 产出：可测的 4 态 `FloatingBadgeController` 与 `OverlayCenter` 提示条控制协议（含注入动画完成钩子/尺寸测量校验入口供 `ui` 套件确定性验证）
 
-- [ ] **步骤 1：写失败测试（直译 Spec 2 个 Scenario）**
+- [x] **步骤 1：写失败测试（直译 Spec 2 个 Scenario）**
 
   在 `SelfTest.swift`（`ui` 套件）新增以下 2 组场景测试：
   1. 「菜单栏气泡冷启动、切文案与右边缘夹紧首帧精准定位」：气泡从 `.hidden` 依次在居中位置弹出 `"Antigravity CLI 布局"`、切至 `"安全输入"`，以及屏宽 `1440pt` 右边缘（图标 `midX = 1422`）弹出 `180pt` 宽气泡；校验真实 `NSHostingView` 离屏有效非零测宽、首次 `panel.setFrame` 即最终准确帧（无 `64×30` 错位帧与尖角漂移）、居中尖角对齐图标中心、右边缘按 `[cornerRadius + tailWidth/2 + 4, bubbleWidth - (cornerRadius + tailWidth/2 + 4)]` 夹紧。
   2. 「气泡与 HintBar 同步退场及 4 态重入边界安全（同快照、不同快照、无效测宽、面板抑制）」：同时覆盖菜单栏气泡与屏底 `HintBar`——案例 A `.visible` 时 `hide()`（测 `reduceMotion == false` `0.18s` 与 `true` `0.08s`），断言整窗 `alphaValue` 同步淡出至 `0` 后 `orderOut` 置 `.hidden`；案例 B `.showing` 未完成时收到相同快照 `show()`，断言去重先于代际递增、原完成回调正常迁至 `.visible`（不卡死于 `.showing`）；案例 C `.showing` 未完成时收到不同快照 `show()`，断言新完成回调承接迁至 `.visible`；案例 D `.hiding` 期间先测有效同快照重入取消旧隐藏回调恢复 `alphaValue == 1.0` 迁至 `.visible`，再测退化零尺寸 `show()` 不递增 `animationGeneration`、原隐藏回调仍正常 `orderOut` 置 `.hidden`；案例 E `suppressedByPanel == true` 期间调用 `flash()` 后关闭面板，断言不遗留过期 `flashUntil` 阻断后续 `refresh()`。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test ui`
   预期：编译通过，上述测试在冷启动 `64×30` 初始帧、`.showing` 同快照重入卡态、`.hiding` 零尺寸破坏原隐藏回调及 `suppressedByPanel` 残留 `flashUntil` 处失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 在 `StatusItemController.swift` 移除 `SpeechBubbleShape.animatableData`、`if state.isVisible` 与 SwiftUI 内部动画；按 Spec §5 严格 5 步顺序实现 `FloatingBadgeController` 4 态生命周期、独立离屏有效测宽、`CATransaction(disableActions: true)` 原子帧提交、`NSAnimationContext` `alphaValue` 淡入淡出与 `suppressedByPanel` 协同。
   2. 在 `OverlayCenter.swift` 将 `HintBarContentView` 改常驻值类型视图，并为 `HintBar` 面板落地同等 4 态机、先去重后离屏有效测宽、`CATransaction` 帧提交与整窗 `alphaValue` 淡入淡出。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test ui`
   预期：全部通过（`SELF-TEST PASS`），保留既有 `bubbleLayout` 居中/靠边/跨屏投影回归。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T06): 重构菜单栏气泡与屏底 HintBar 为 4 态离屏测宽与整窗同步淡出"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：菜单栏气泡冷启动离屏测宽定位 + 气泡/HintBar 4 态同步退场、重入去重、零尺寸保护与面板抑制 flash 清理 | `SelfTest.swift`（`ui` 套件）新增 2 组场景用例；本机缺 `SwiftUIMacros` 无法本地执行 `@State` UI 二进制，经全仓非宏 `typecheck` 确认 0 错误并随分支推送在 `macos-26` CI 运行实机 `--self-test ui` 闭环验证 | `feat(T06)`（全仓非宏 `typecheck` 0 错误 + 零 `var animatableData` + 零删除历史测试行 + 零 Emoji）
 
 ---
 

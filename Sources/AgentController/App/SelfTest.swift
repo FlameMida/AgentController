@@ -5549,5 +5549,239 @@ enum SelfTest {
                    "安全输入屏底仅展示小米/Google 真实可用原生键（零 Emoji）且 showHintBar 开关即时联动",
                    "vis=\(visOK) mi=\(miOK) g9=\(g9OK) toggle=\(toggleOK)")
         }
+
+        // ===== V1.2.1 T06: 菜单栏气泡与屏底 HintBar 4 态离屏测宽、精准首帧定位与整窗同步淡出 =====
+        do {
+            let tmpCfg = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ac-t06-bubble-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: tmpCfg) }
+
+            let (s1OK, s1Detail, s2OK, s2Detail) = MainActor.assumeIsolated { () -> (Bool, String, Bool, String) in
+                let am = AppModel(configURL: tmpCfg)
+                let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 875)
+                let midAnchor = CGRect(x: 706, y: 875, width: 28, height: 25)       // midX = 720
+                let rightAnchor = CGRect(x: 1408, y: 875, width: 28, height: 25)    // midX = 1422
+                let insets = FloatingBadgeContentView.insets
+
+                // Scenario 1: 冷启动、切文案与右边缘夹紧首帧精准定位（真实 NSHostingView 离屏测宽）
+                let badge = FloatingBadgeController(model: am)
+                var currentAnchor = midAnchor
+                badge.anchorOverride = { (currentAnchor, visibleFrame) }
+                badge.reduceMotionOverride = false
+                var pendingAnims: [WindowFadeAnimationRequest] = []
+                badge.fadeAnimator = { req in
+                    req.panel.alphaValue = req.targetAlpha
+                    pendingAnims.append(req)
+                }
+
+                // 1) 冷启动弹出 "Antigravity CLI 布局"
+                badge.show(text: "Antigravity CLI 布局", symbol: nil, profileID: SceneCatalog.antigravityCLIID)
+                let firstFrame = badge.panelFrameHistory.first ?? .zero
+                let firstBubbleW = firstFrame.width - insets.leading - insets.trailing
+                let firstBubbleH = firstFrame.height - insets.top - insets.bottom
+                let coldStartOK = badge.visibilityPhase == .showing
+                    && badge.panelFrameHistory.count == 1
+                    && firstBubbleW > 120 && firstBubbleH > 20
+                    && !(abs(firstBubbleW - 64) < 0.5 && abs(firstBubbleH - 30) < 0.5)
+                    && abs((firstFrame.minX + insets.leading + firstBubbleW / 2) - midAnchor.midX) <= 1.0
+                pendingAnims.removeFirst().completion()
+
+                // 2) 切文案至 "安全输入"
+                badge.show(text: "安全输入", symbol: "lock.shield", profileID: nil)
+                let secondFrame = badge.panelFrameHistory.last ?? .zero
+                let secondBubbleW = secondFrame.width - insets.leading - insets.trailing
+                let switchTextOK = badge.visibilityPhase == .visible
+                    && badge.panelFrameHistory.count == 2
+                    && secondBubbleW > 60 && secondBubbleW < firstBubbleW
+
+                // 3) 1440pt 屏宽右边缘（midX = 1422）弹出 180pt 宽气泡：尖角按 [cornerRadius + tailWidth/2 + 4, bubbleW - ...] 夹紧
+                let edgeLayout = FloatingBadgeController.bubbleLayout(
+                    bubbleSize: CGSize(width: 180, height: 42),
+                    anchor: rightAnchor,
+                    visibleFrame: visibleFrame,
+                    insets: insets,
+                    cornerRadius: FloatingBadgeContentView.cornerRadius,
+                    tailWidth: FloatingBadgeContentView.tailWidth
+                )
+                let minTail = FloatingBadgeContentView.cornerRadius + FloatingBadgeContentView.tailWidth / 2 + 4
+                let maxTail = 180 - minTail
+                let edgeClampOK = edgeLayout.tailCenterX >= minTail && edgeLayout.tailCenterX <= maxTail
+                    && edgeLayout.bubbleFrame.maxX <= visibleFrame.maxX - 10 + 0.5
+                currentAnchor = rightAnchor
+                badge.show(text: "Antigravity CLI 布局", symbol: nil, profileID: SceneCatalog.antigravityCLIID)
+                let rightFrame = badge.panelFrameHistory.last ?? .zero
+                let rightBubbleMaxX = rightFrame.maxX - insets.trailing
+                let rightLiveOK = rightBubbleMaxX <= visibleFrame.maxX - 10 + 0.5
+                badge.hide()
+                if let r = pendingAnims.popLast() { r.completion() }
+
+                let s1OK = coldStartOK && switchTextOK && edgeClampOK && rightLiveOK
+                let s1Detail = "cold=\(coldStartOK)(\(firstBubbleW)x\(firstBubbleH)) sw=\(switchTextOK) edge=\(edgeClampOK) right=\(rightLiveOK)"
+
+                // Scenario 2: 气泡与 HintBar 同步退场及 4 态重入边界安全（案例 A/B/C/D/E）
+                // --- 菜单栏气泡 4 态验证 ---
+                let b2 = FloatingBadgeController(model: am)
+                b2.anchorOverride = { (midAnchor, visibleFrame) }
+                var b2Anims: [WindowFadeAnimationRequest] = []
+                b2.fadeAnimator = { req in
+                    req.panel.alphaValue = req.targetAlpha
+                    b2Anims.append(req)
+                }
+
+                // 案例 A: .visible -> hide()（reduceMotion = false 0.18s & true 0.08s）
+                b2.reduceMotionOverride = false
+                b2.show(text: "安全输入", symbol: "lock.shield", profileID: nil)
+                let showDurNormal = b2Anims.last?.duration ?? 0
+                b2Anims.removeFirst().completion()
+                b2.hide()
+                let hideDurNormal = b2Anims.last?.duration ?? 0
+                let hidingAlpha0 = b2.visibilityPhase == .hiding && b2.currentPanelAlpha == 0
+                b2Anims.removeFirst().completion()
+                let hiddenAfterNormal = b2.visibilityPhase == .hidden && !b2.isPanelOrderedIn
+
+                b2.reduceMotionOverride = true
+                b2.show(text: "安全输入", symbol: "lock.shield", profileID: nil)
+                let showDurRM = b2Anims.last?.duration ?? 0
+                b2Anims.removeFirst().completion()
+                b2.hide()
+                let hideDurRM = b2Anims.last?.duration ?? 0
+                b2Anims.removeFirst().completion()
+                let bubbleCaseA = abs(showDurNormal - 0.16) < 0.001 && abs(hideDurNormal - 0.18) < 0.001
+                    && abs(showDurRM - 0.08) < 0.001 && abs(hideDurRM - 0.08) < 0.001
+                    && hidingAlpha0 && hiddenAfterNormal && b2.visibilityPhase == .hidden
+
+                // 案例 B: .showing 未完成时收到相同快照 show() → 去重先于代际递增，原完成回调正常迁至 .visible
+                b2.reduceMotionOverride = false
+                b2.show(text: "安全输入", symbol: "lock.shield", profileID: nil)
+                let genB = b2.animationGeneration
+                let animCountB = b2Anims.count
+                b2.show(text: "安全输入", symbol: "lock.shield", profileID: nil)
+                let dedupBeforeGenB = b2.animationGeneration == genB && b2Anims.count == animCountB
+                b2Anims.removeFirst().completion()
+                let bubbleCaseB = dedupBeforeGenB && b2.visibilityPhase == .visible
+
+                // 案例 C: .showing 未完成时收到不同快照 show() → 新完成回调承接迁至 .visible
+                b2.hide()
+                b2Anims.removeFirst().completion()
+                b2.show(text: "安全输入", symbol: "lock.shield", profileID: nil)
+                let oldShowC = b2Anims.removeFirst()
+                b2.show(text: "录音中", symbol: "mic.fill", profileID: nil)
+                let newShowC = b2Anims.removeFirst()
+                oldShowC.completion()
+                let oldIgnoredC = b2.visibilityPhase == .showing
+                newShowC.completion()
+                let bubbleCaseC = oldIgnoredC && b2.visibilityPhase == .visible
+
+                // 案例 D: .hiding 期间① 有效同快照重入取消旧隐藏回调恢复 alpha==1.0 -> .visible；② 零尺寸 show() 不增代际，原隐藏回调仍 orderOut -> .hidden
+                b2.hide()
+                let oldHideD1 = b2Anims.removeFirst()
+                b2.show(text: "录音中", symbol: "mic.fill", profileID: nil)
+                let reshowD1 = b2Anims.removeFirst()
+                oldHideD1.completion() // 旧隐藏回调已被作废，不得 orderOut
+                let stillShowingAfterOldHide = b2.visibilityPhase == .showing && b2.currentPanelAlpha == 1.0
+                reshowD1.completion()
+                let recoveredVisibleD1 = stillShowingAfterOldHide && b2.visibilityPhase == .visible
+
+                b2.hide()
+                let genBeforeZero = b2.animationGeneration
+                let hideD2 = b2Anims.removeFirst()
+                b2.measureSizeOverride = { .zero }
+                b2.show(text: "退化测试", symbol: "mic.fill", profileID: nil)
+                b2.measureSizeOverride = nil
+                let zeroDidNotBumpGen = b2.animationGeneration == genBeforeZero && b2.visibilityPhase == .hiding
+                hideD2.completion()
+                let bubbleCaseD = recoveredVisibleD1 && zeroDidNotBumpGen && b2.visibilityPhase == .hidden && !b2.isPanelOrderedIn
+
+                // 案例 E: suppressedByPanel == true 期间调用 flash() 后关闭面板，不遗留过期 flashUntil 阻断后续 refresh()
+                am.connected = true
+                am.remoteSuspended = false
+                am.secureInputActive = true
+                b2.setSuppressedByPanel(true)
+                b2.flash(text: "Claude Code 布局", profileID: SceneCatalog.claudeCodeID, duration: 5.0)
+                let noStaleFlash = !b2.hasPendingFlashUntil
+                b2.setSuppressedByPanel(false)
+                let refreshRecovered = b2.visibilityPhase == .showing || b2.visibilityPhase == .visible
+                while !b2Anims.isEmpty { b2Anims.removeFirst().completion() }
+                let bubbleCaseE = noStaleFlash && refreshRecovered
+
+                // --- 屏底 HintBar 4 态验证（覆盖 A/B/C/D 同款边界） ---
+                let overlay = OverlayCenter(model: am, services: nil)
+                overlay.hintScreenOverride = visibleFrame
+                var hintAnims: [WindowFadeAnimationRequest] = []
+                overlay.hintFadeAnimator = { req in
+                    req.panel.alphaValue = req.targetAlpha
+                    hintAnims.append(req)
+                }
+                let items1 = SecureInputTips.hintBarItems(model: .rc003)
+                let items2 = SecureInputTips.hintBarItems(model: .g9n9n)
+
+                // A: hide normal & reduceMotion
+                overlay.hintReduceMotionOverride = false
+                overlay.showHintBar(items1)
+                hintAnims.removeFirst().completion()
+                overlay.hideHintBar()
+                let hDurNormal = hintAnims.last?.duration ?? 0
+                hintAnims.removeFirst().completion()
+                overlay.hintReduceMotionOverride = true
+                overlay.showHintBar(items1)
+                hintAnims.removeFirst().completion()
+                overlay.hideHintBar()
+                let hDurRM = hintAnims.last?.duration ?? 0
+                hintAnims.removeFirst().completion()
+                let hintCaseA = abs(hDurNormal - 0.18) < 0.001 && abs(hDurRM - 0.08) < 0.001
+                    && overlay.hintBarPhase == .hidden && !overlay.isHintBarOrderedIn
+
+                // B: .showing 同快照去重不增代际
+                overlay.hintReduceMotionOverride = false
+                overlay.showHintBar(items1)
+                let hGenB = overlay.hintBarAnimationGeneration
+                overlay.showHintBar(items1)
+                let hDedupB = overlay.hintBarAnimationGeneration == hGenB
+                hintAnims.removeFirst().completion()
+                let hintCaseB = hDedupB && overlay.hintBarPhase == .visible
+
+                // C: .showing 不同快照由新回调承接
+                overlay.hideHintBar()
+                hintAnims.removeFirst().completion()
+                overlay.showHintBar(items1)
+                let hOldC = hintAnims.removeFirst()
+                overlay.showHintBar(items2)
+                let hNewC = hintAnims.removeFirst()
+                hOldC.completion()
+                let hOldIgnored = overlay.hintBarPhase == .showing
+                hNewC.completion()
+                let hintCaseC = hOldIgnored && overlay.hintBarPhase == .visible
+
+                // D: .hiding 有效重入恢复 + 零尺寸不破坏原隐藏回调
+                overlay.hideHintBar()
+                let hOldHideD1 = hintAnims.removeFirst()
+                overlay.showHintBar(items2)
+                let hReshowD1 = hintAnims.removeFirst()
+                hOldHideD1.completion()
+                let hStillShowing = overlay.hintBarPhase == .showing && overlay.hintBarPanelAlpha == 1.0
+                hReshowD1.completion()
+                overlay.hideHintBar()
+                let hGenZero = overlay.hintBarAnimationGeneration
+                let hHideD2 = hintAnims.removeFirst()
+                overlay.hintMeasureSizeOverride = { .zero }
+                overlay.showHintBar(items1)
+                overlay.hintMeasureSizeOverride = nil
+                let hZeroSafe = overlay.hintBarAnimationGeneration == hGenZero && overlay.hintBarPhase == .hiding
+                hHideD2.completion()
+                let hintCaseD = hStillShowing && hZeroSafe && overlay.hintBarPhase == .hidden && !overlay.isHintBarOrderedIn
+
+                let s2OK = bubbleCaseA && bubbleCaseB && bubbleCaseC && bubbleCaseD && bubbleCaseE
+                    && hintCaseA && hintCaseB && hintCaseC && hintCaseD
+                let s2Detail = "b=(\(bubbleCaseA),\(bubbleCaseB),\(bubbleCaseC),\(bubbleCaseD),\(bubbleCaseE)) h=(\(hintCaseA),\(hintCaseB),\(hintCaseC),\(hintCaseD))"
+                return (s1OK, s1Detail, s2OK, s2Detail)
+            }
+
+            expect(s1OK,
+                   "菜单栏气泡冷启动、切文案与右边缘夹紧首帧精准定位",
+                   s1Detail)
+            expect(s2OK,
+                   "气泡与 HintBar 同步退场及 4 态重入边界安全（同快照、不同快照、无效测宽、面板抑制）",
+                   s2Detail)
+        }
     }
 }

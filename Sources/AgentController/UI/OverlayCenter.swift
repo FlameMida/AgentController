@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 // M5 v2 浮层体系（DESIGN §3.1b「UI 模态路由」）：
@@ -172,6 +173,23 @@ enum AppWheelRotation {
     }
 }
 
+/// 菜单栏气泡与屏底 HintBar 共享的 4 态可见性生命周期。
+enum OverlayVisibilityPhase: Equatable, Sendable {
+    case hidden
+    case showing
+    case visible
+    case hiding
+}
+
+/// 整窗级淡入淡出动画请求（生产走 NSAnimationContext.runAnimationGroup，单测可注入拦截完成回调）。
+struct WindowFadeAnimationRequest {
+    let panel: NSPanel
+    let targetAlpha: CGFloat
+    let duration: TimeInterval
+    let timingName: CAMediaTimingFunctionName
+    let completion: @MainActor () -> Void
+}
+
 // MARK: - 浮层视图状态（持久 HostingView 的唯一数据源）
 
 /// 选中移动 = @Published 变化驱动的连续动画；视图树只在浮层打开时创建一次，不随按键重建。
@@ -207,12 +225,11 @@ final class ControlModeHUDState: ObservableObject {
     @Published var sceneRevision: Int = 0
 }
 
-/// 屏底按键提示条持久数据源（.move(edge: .bottom) 同向进退场）。
-@MainActor
-final class HintBarUIState: ObservableObject {
-    @Published var isVisible = false
-    @Published var items: [HintBarCatalog.Hint] = []
-    @Published var maxWidth: CGFloat = 1024
+/// 屏底提示条渲染快照（供 4 态机无操作去重）。
+private struct HintBarRenderSnapshot: Equatable {
+    let items: [HintBarCatalog.Hint]
+    let maxWidth: CGFloat
+    let screenFrame: CGRect?
 }
 
 /// 窗口选择器的菜单键三段流程：全局跨桌面 → 当前 App → 关闭。
@@ -285,11 +302,13 @@ final class OverlayCenter {
     private var hudGeneration: UInt64 = 0
     private var lastHUDSceneID: String?
     private var currentLayerState: MappingEngine.LayerState = .base
-    // 按键提示条（gamepad-ux B1：持久宿主 + .move(edge: .bottom)）
+    // 按键提示条（4 态机 + 常驻值类型内容视图 + 独立离屏测宽 + 整窗 alphaValue 同步淡入淡出）
     private var hintPanel: NSPanel?
-    private var hintHost: NSHostingView<HintBarHostView>?
-    private let hintState = HintBarUIState()
-    private var hintGeneration: UInt64 = 0
+    private var hintHost: NSHostingView<HintBarContentView>?
+    private var hintMeasureHost: NSHostingView<HintBarContentView>?
+    private(set) var hintBarPhase: OverlayVisibilityPhase = .hidden
+    private(set) var hintBarAnimationGeneration: UInt64 = 0
+    private var lastHintRenderSnapshot: HintBarRenderSnapshot?
     // 列表导航按住加速（gamepad-ux D3）：400ms 起连发，1.5s 后提速
     private var repeatKey: RemoteKey?
     nonisolated(unsafe) private var repeatTimer: Timer?
@@ -305,6 +324,13 @@ final class OverlayCenter {
     /// 供自测核验：当前是否正处于高危 3.0s 确认中 / 10s 空闲计时是否运行。
     var isConfirmingDanger: Bool { confirmingIndex != nil }
     var isOverlayIdleTimerRunning: Bool { overlayIdleTimer != nil }
+    // T06 HintBar 4 态机检查与注入接口
+    var hintBarPanelAlpha: CGFloat { hintPanel?.alphaValue ?? 0 }
+    var isHintBarOrderedIn: Bool { hintPanel?.isVisible ?? false }
+    var hintScreenOverride: CGRect?
+    var hintReduceMotionOverride: Bool?
+    var hintMeasureSizeOverride: (() -> CGSize?)?
+    var hintFadeAnimator: ((WindowFadeAnimationRequest) -> Void)?
 
     init(model: AppModel, services: AppServices?) {
         self.model = model
@@ -1075,11 +1101,19 @@ final class OverlayCenter {
         }
     }
 
-    // MARK: 按键提示条面板（持久宿主 + 恒暗黑曜玻璃 + .move(edge: .bottom)）
+    // MARK: 按键提示条面板（常驻值类型内容视图 + 独立离屏有效测宽 + 4 态整窗同步淡入淡出）
 
-    private func ensureHintPanel() -> (NSPanel, NSHostingView<HintBarHostView>) {
+    private func ensureHintMeasureHost(initialView: HintBarContentView) -> NSHostingView<HintBarContentView> {
+        if let hintMeasureHost { return hintMeasureHost }
+        let m = NSHostingView(rootView: initialView)
+        m.appearance = NSAppearance(named: .darkAqua)
+        self.hintMeasureHost = m
+        return m
+    }
+
+    private func ensureHintPanel(initialView: HintBarContentView) -> (NSPanel, NSHostingView<HintBarContentView>) {
         if let hintPanel, let hintHost { return (hintPanel, hintHost) }
-        let host = NSHostingView(rootView: HintBarHostView(state: hintState))
+        let host = NSHostingView(rootView: initialView)
         host.appearance = NSAppearance(named: .darkAqua)
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
@@ -1099,39 +1133,125 @@ final class OverlayCenter {
         return (p, host)
     }
 
-    private func showHintBar(_ items: [HintBarCatalog.Hint]) {
+    private func effectiveHintReduceMotion() -> Bool {
+        hintReduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func runHintFade(panel: NSPanel,
+                             targetAlpha: CGFloat,
+                             duration: TimeInterval,
+                             timingName: CAMediaTimingFunctionName,
+                             completion: @escaping @MainActor () -> Void) {
+        let req = WindowFadeAnimationRequest(
+            panel: panel,
+            targetAlpha: targetAlpha,
+            duration: duration,
+            timingName: timingName,
+            completion: completion
+        )
+        if let hintFadeAnimator {
+            hintFadeAnimator(req)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: timingName)
+            panel.animator().alphaValue = targetAlpha
+        }, completionHandler: {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { completion() }
+            } else {
+                DispatchQueue.main.async { completion() }
+            }
+        })
+    }
+
+    func showHintBar(_ items: [HintBarCatalog.Hint]) {
         guard model?.showHintBar != false, !items.isEmpty else {
             hideHintBar()
             return
         }
-        hintGeneration &+= 1
-        let activeScreen = currentDisplayScreen()
-        let maxWidth = max(320, (activeScreen?.visibleFrame.width ?? 1024) - 48)
-        let (panel, host) = ensureHintPanel()
-        hintState.items = items
-        hintState.maxWidth = maxWidth
-        hintState.isVisible = true
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        if let screen = activeScreen {
-            let f = screen.visibleFrame
-            // 补偿底部透明阴影留白，避免投影被 NSPanel 裁成灰/黑矩形框，同时保持提示条贴合屏底视觉边距。
-            let y = (f.minY + 14 - HintBarHostView.bottomPadding).rounded()
-            panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
-                                  y: y,
-                                  width: size.width, height: size.height), display: true)
+        let screenFrame = hintScreenOverride ?? currentDisplayScreen()?.visibleFrame
+        let maxWidth = max(320, (screenFrame?.width ?? 1024) - 48)
+        let snapshot = HintBarRenderSnapshot(items: items, maxWidth: maxWidth, screenFrame: screenFrame)
+
+        // 1) 无操作去重最先执行（在递增 hintBarAnimationGeneration 之前）
+        if (hintBarPhase == .visible || hintBarPhase == .showing), lastHintRenderSnapshot == snapshot {
+            return
         }
-        panel.orderFrontRegardless()
+
+        // 2) 独立离屏同步测宽并校验有效非零尺寸；退化尺寸直接放弃且不递增代际
+        let contentView = HintBarContentView(items: items, maxWidth: maxWidth)
+        let insets = HintBarContentView.insets
+        let measured: CGSize
+        if let overrideSize = hintMeasureSizeOverride?() {
+            measured = overrideSize
+        } else {
+            let mHost = ensureHintMeasureHost(initialView: contentView)
+            mHost.rootView = contentView
+            mHost.layoutSubtreeIfNeeded()
+            measured = mHost.fittingSize
+        }
+        guard measured.width > insets.leading + insets.trailing,
+              measured.height > insets.top + insets.bottom else {
+            return
+        }
+
+        // 3) 同步更新内容并在 CATransaction(disableActions: true) 内原子提交最终窗口帧
+        let (panel, host) = ensureHintPanel(initialView: contentView)
+        host.rootView = contentView
+        host.layoutSubtreeIfNeeded()
+        if let f = screenFrame {
+            // 补偿底部透明阴影留白，避免投影被 NSPanel 裁成灰/黑矩形框，同时保持提示条贴合屏底视觉边距。
+            let y = (f.minY + 14 - HintBarContentView.bottomPadding).rounded()
+            let frame = NSRect(x: (f.midX - measured.width / 2).rounded(),
+                               y: y,
+                               width: measured.width.rounded(),
+                               height: measured.height.rounded())
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            panel.setFrame(frame, display: true)
+            CATransaction.commit()
+        }
+        lastHintRenderSnapshot = snapshot
+
+        // 4) 4 态机迁移 + 整窗级 NSAnimationContext alphaValue 同步淡入
+        let showDuration: TimeInterval = effectiveHintReduceMotion() ? 0.08 : 0.16
+        switch hintBarPhase {
+        case .hidden:
+            hintBarAnimationGeneration &+= 1
+            let gen = hintBarAnimationGeneration
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            hintBarPhase = .showing
+            runHintFade(panel: panel, targetAlpha: 1.0, duration: showDuration, timingName: .easeOut) { [weak self] in
+                guard let self, self.hintBarAnimationGeneration == gen else { return }
+                self.hintBarPhase = .visible
+            }
+        case .hiding, .showing:
+            hintBarAnimationGeneration &+= 1
+            let gen = hintBarAnimationGeneration
+            hintBarPhase = .showing
+            runHintFade(panel: panel, targetAlpha: 1.0, duration: showDuration, timingName: .easeOut) { [weak self] in
+                guard let self, self.hintBarAnimationGeneration == gen else { return }
+                self.hintBarPhase = .visible
+            }
+        case .visible:
+            panel.alphaValue = 1.0
+        }
     }
 
-    private func hideHintBar() {
-        guard let panel = hintPanel, hintState.isVisible else { return }
-        hintGeneration &+= 1
-        let expectedGen = hintGeneration
-        hintState.isVisible = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
-            guard let self, self.hintGeneration == expectedGen, !self.hintState.isVisible else { return }
-            panel.orderOut(nil)
+    func hideHintBar() {
+        guard hintBarPhase == .visible || hintBarPhase == .showing, let panel = hintPanel else { return }
+        hintBarAnimationGeneration &+= 1
+        let gen = hintBarAnimationGeneration
+        lastHintRenderSnapshot = nil
+        hintBarPhase = .hiding
+        let hideDuration: TimeInterval = effectiveHintReduceMotion() ? 0.08 : 0.18
+        runHintFade(panel: panel, targetAlpha: 0.0, duration: hideDuration, timingName: .easeIn) { [weak self, weak panel] in
+            guard let self, self.hintBarAnimationGeneration == gen else { return }
+            panel?.orderOut(nil)
+            self.hintBarPhase = .hidden
         }
     }
 
@@ -1246,7 +1366,7 @@ enum ControlModeExitHint {
 // MARK: - 按键提示条（gamepad-ux B1：PS5 glyph bar 范式）
 
 enum HintBarCatalog {
-    struct Hint {
+    struct Hint: Equatable {
         let keys: [RemoteKey]
         let text: String
     }
@@ -1406,30 +1526,27 @@ struct HintBarView: View {
     }
 }
 
-/// 持久屏底提示条宿主：负责 .move(edge: .bottom) 进退场动画。
-private struct HintBarHostView: View {
-    @ObservedObject var state: HintBarUIState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// 屏底提示条常驻值类型内容视图：无 isVisible 条件分支、无内部 .transition/.animation，
+/// 进退场全部由 NSPanel 整窗级 NSAnimationContext alphaValue 同步驱动。
+struct HintBarContentView: View {
+    let items: [HintBarCatalog.Hint]
+    let maxWidth: CGFloat
 
     static let horizontalPadding: CGFloat = 38
     static let topPadding: CGFloat = 26
     static let bottomPadding: CGFloat = 40
+    static let insets = EdgeInsets(top: topPadding,
+                                   leading: horizontalPadding,
+                                   bottom: bottomPadding,
+                                   trailing: horizontalPadding)
 
     var body: some View {
-        ZStack {
-            if state.isVisible && !state.items.isEmpty {
-                HintBarView(items: state.items, maxWidth: state.maxWidth)
-                    .transition(reduceMotion
-                                ? .opacity
-                                : .move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        // 阴影外扩约 2*radius+y=33pt，四周留足透明缓冲杜绝 NSPanel 边线裁出灰色矩形底框。
-        .padding(.horizontal, Self.horizontalPadding)
-        .padding(.top, Self.topPadding)
-        .padding(.bottom, Self.bottomPadding)
-        .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: state.isVisible)
+        HintBarView(items: items, maxWidth: maxWidth)
+            // 阴影外扩约 2*radius+y=33pt，四周留足透明缓冲杜绝 NSPanel 边线裁出灰色矩形底框。
+            .padding(.horizontal, Self.horizontalPadding)
+            .padding(.top, Self.topPadding)
+            .padding(.bottom, Self.bottomPadding)
+            .preferredColorScheme(.dark)
     }
 }
 

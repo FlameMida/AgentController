@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import Combine
 
@@ -1043,16 +1044,12 @@ struct BatteryRingView: View {
 // MARK: - 菜单栏图标对话气泡（持久 SwiftUI 宿主 + 恒暗黑曜玻璃 + 指向上方图标尖角 + .fullScreenAuxiliary）
 
 /// 带平滑向上尖角的菜单栏对话气泡轮廓：尖角与圆角主体一体化绘制，保证液态玻璃与细描边零接缝。
+/// 禁止声明 animatableData，避免 SwiftUI 独立插值尖角坐标与窗口帧错拍漂移。
 struct SpeechBubbleShape: Shape {
     var cornerRadius: CGFloat = 14
     var tailWidth: CGFloat = 14
     var tailHeight: CGFloat = 7
     var tailCenterX: CGFloat = 48
-
-    var animatableData: CGFloat {
-        get { tailCenterX }
-        set { tailCenterX = newValue }
-    }
 
     func path(in rect: CGRect) -> Path {
         let topY = min(tailHeight, rect.height * 0.45)
@@ -1094,20 +1091,14 @@ struct SpeechBubbleShape: Shape {
     }
 }
 
-@MainActor
-private final class FloatingBadgeState: ObservableObject {
-    @Published var isVisible = false
-    @Published var text = ""
-    @Published var symbol: String? = nil
-    @Published var symbolTint: Color = Color(red: 0.58, green: 0.77, blue: 0.99)
-    @Published var profileID: String? = nil
-    @Published var tailCenterX: CGFloat = 64
-    @Published var bubbleWidth: CGFloat = 128
-}
-
-private struct FloatingBadgeHostView: View {
-    @ObservedObject var state: FloatingBadgeState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// 菜单栏对话气泡常驻值类型内容视图：无 isVisible 条件分支、无内部 .transition/.animation，
+/// 显隐与进退场全部交由 NSPanel 整窗级 NSAnimationContext alphaValue 同步驱动，杜绝分层消失。
+struct FloatingBadgeContentView: View {
+    let text: String
+    let symbol: String?
+    let symbolTint: Color
+    let profileID: String?
+    let tailCenterX: CGFloat
 
     static let cornerRadius: CGFloat = 14
     static let tailWidth: CGFloat = 14
@@ -1126,50 +1117,41 @@ private struct FloatingBadgeHostView: View {
             cornerRadius: Self.cornerRadius,
             tailWidth: Self.tailWidth,
             tailHeight: Self.tailHeight,
-            tailCenterX: state.tailCenterX
+            tailCenterX: tailCenterX
         )
-        let anchorRatio = min(max(state.tailCenterX / max(1, state.bubbleWidth), 0.15), 0.85)
-        ZStack(alignment: .top) {
-            if state.isVisible {
-                HStack(spacing: 7) {
-                    if let symbol = state.symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(state.symbolTint)
-                            .accessibilityHidden(true)
-                    } else if let profileID = state.profileID {
-                        SceneBrandLogoView(profileID: profileID, size: 17)
-                    }
-                    Text(state.text)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .noWrap()
-                }
-                .padding(.horizontal, 13)
-                .padding(.top, 7 + Self.tailHeight)
-                .padding(.bottom, 7)
-                .glassSurface(.darkOverlay, in: shape)
-                .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 0.75))
-                .glassOverlayShadow(color: .black.opacity(0.28), radius: 12, y: 5)
-                .transition(reduceMotion
-                            ? .opacity
-                            : .scale(scale: 0.82, anchor: UnitPoint(x: anchorRatio, y: 0))
-                                .combined(with: .offset(y: -5))
-                                .combined(with: .opacity))
+        HStack(spacing: 7) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(symbolTint)
+                    .accessibilityHidden(true)
+            } else if let profileID {
+                SceneBrandLogoView(profileID: profileID, size: 17)
             }
+            Text(text)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .noWrap()
         }
+        .padding(.horizontal, 13)
+        .padding(.top, 7 + Self.tailHeight)
+        .padding(.bottom, 7)
+        .fixedSize()
+        .glassSurface(.darkOverlay, in: shape)
+        .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 0.75))
+        .glassOverlayShadow(color: .black.opacity(0.28), radius: 12, y: 5)
         // 阴影外扩约 2*radius+y=29pt，面板四周保留充足透明缓冲，消除矩形裁切暗框。
         .padding(.top, Self.topPadding)
         .padding(.bottom, Self.bottomPadding)
         .padding(.horizontal, Self.horizontalPadding)
         .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.76), value: state.isVisible)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: state.text)
     }
 }
 
 @MainActor
 final class FloatingBadgeController {
+    typealias VisibilityPhase = OverlayVisibilityPhase
+
     nonisolated static let panelCollectionBehavior: NSWindow.CollectionBehavior = [
         .canJoinAllSpaces, .stationary, .fullScreenAuxiliary,
     ]
@@ -1206,8 +1188,9 @@ final class FloatingBadgeController {
     }
 
     private var panel: NSPanel?
-    private var host: NSHostingView<FloatingBadgeHostView>?
-    private let state = FloatingBadgeState()
+    private var host: NSHostingView<FloatingBadgeContentView>?
+    /// 独立离屏测宽宿主：脱离活动面板同步测量真实非零尺寸，绝不干扰正在 .hiding 的窗口与动画代际。
+    private var measureHost: NSHostingView<FloatingBadgeContentView>?
     private let model: AppModel
     private weak var statusController: StatusItemController?
     private var cancellables: Set<AnyCancellable> = []
@@ -1225,6 +1208,17 @@ final class FloatingBadgeController {
     private var lastSceneProfileID: String?
     /// 状态面板或右键菜单打开期间暂避气泡，避免与面板重叠。
     private var suppressedByPanel = false
+    // T06 4 态机检查与注入接口
+    private(set) var visibilityPhase: VisibilityPhase = .hidden
+    private(set) var animationGeneration: UInt64 = 0
+    private(set) var panelFrameHistory: [CGRect] = []
+    var currentPanelAlpha: CGFloat { panel?.alphaValue ?? 0 }
+    var isPanelOrderedIn: Bool { panel?.isVisible ?? false }
+    var hasPendingFlashUntil: Bool { flashUntil != nil }
+    var anchorOverride: (() -> (anchor: CGRect, visibleFrame: CGRect)?)?
+    var reduceMotionOverride: Bool?
+    var measureSizeOverride: (() -> CGSize?)?
+    var fadeAnimator: ((WindowFadeAnimationRequest) -> Void)?
 
     init(model: AppModel, statusController: StatusItemController? = nil) {
         self.model = model
@@ -1250,6 +1244,7 @@ final class FloatingBadgeController {
         guard suppressedByPanel != suppressed else { return }
         suppressedByPanel = suppressed
         if suppressed {
+            flashUntil = nil
             hide()
         } else {
             refresh()
@@ -1267,9 +1262,13 @@ final class FloatingBadgeController {
         flash(text: "\(scene.displayName) 布局", profileID: scene.profileID)
     }
 
-    private func flash(text: String, profileID: String?, duration: TimeInterval = 1.4) {
+    func flash(text: String, profileID: String?, duration: TimeInterval = 1.4) {
+        guard !suppressedByPanel else {
+            // 面板抑制期间绝不写入过期 flashUntil，避免关闭状态面板后阻断后续 refresh()。
+            flashUntil = nil
+            return
+        }
         flashUntil = Date().addingTimeInterval(duration)
-        guard !suppressedByPanel else { return }
         show(text: text, symbol: nil, symbolTint: Color(red: 0.58, green: 0.77, blue: 0.99), profileID: profileID)
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             guard let self, let until = self.flashUntil, Date() >= until else { return }
@@ -1326,9 +1325,17 @@ final class FloatingBadgeController {
         }
     }
 
-    private func ensurePanel() -> (NSPanel, NSHostingView<FloatingBadgeHostView>) {
+    private func ensureMeasureHost(initialView: FloatingBadgeContentView) -> NSHostingView<FloatingBadgeContentView> {
+        if let measureHost { return measureHost }
+        let m = NSHostingView(rootView: initialView)
+        m.appearance = NSAppearance(named: .darkAqua)
+        self.measureHost = m
+        return m
+    }
+
+    private func ensurePanel(initialView: FloatingBadgeContentView) -> (NSPanel, NSHostingView<FloatingBadgeContentView>) {
         if let panel, let host { return (panel, host) }
-        let h = NSHostingView(rootView: FloatingBadgeHostView(state: state))
+        let h = NSHostingView(rootView: initialView)
         h.appearance = NSAppearance(named: .darkAqua)
         h.wantsLayer = true
         h.layer?.backgroundColor = NSColor.clear.cgColor
@@ -1348,6 +1355,39 @@ final class FloatingBadgeController {
         return (p, h)
     }
 
+    private func effectiveReduceMotion() -> Bool {
+        reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func runFade(panel: NSPanel,
+                         targetAlpha: CGFloat,
+                         duration: TimeInterval,
+                         timingName: CAMediaTimingFunctionName,
+                         completion: @escaping @MainActor () -> Void) {
+        let req = WindowFadeAnimationRequest(
+            panel: panel,
+            targetAlpha: targetAlpha,
+            duration: duration,
+            timingName: timingName,
+            completion: completion
+        )
+        if let fadeAnimator {
+            fadeAnimator(req)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: timingName)
+            panel.animator().alphaValue = targetAlpha
+        }, completionHandler: {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { completion() }
+            } else {
+                DispatchQueue.main.async { completion() }
+            }
+        })
+    }
+
     private func resolveAnchor(frontPid: pid_t?) -> (anchor: CGRect, visibleFrame: CGRect)? {
         if let resolved = statusController?.bubbleAnchor(frontAppPid: frontPid, mode: model.hudDisplayMode) {
             return resolved
@@ -1358,9 +1398,9 @@ final class FloatingBadgeController {
         return StatusItemController.resolveBubbleAnchor(buttonFrame: nil, screens: screens, targetScreen: targetBox)
     }
 
-    private func show(text: String, symbol: String? = nil, symbolTint: Color, profileID: String? = nil) {
+    func show(text: String, symbol: String? = nil, symbolTint: Color = Color(red: 0.58, green: 0.77, blue: 0.99), profileID: String? = nil) {
         let frontPid = model.services?.keyMapper?.lastExternalApplication?.processIdentifier
-        let resolved = resolveAnchor(frontPid: frontPid)
+        let resolved = anchorOverride?() ?? resolveAnchor(frontPid: frontPid)
         let snapshot = RenderSnapshot(
             text: text,
             symbol: symbol,
@@ -1369,46 +1409,113 @@ final class FloatingBadgeController {
             frontPid: frontPid,
             anchorRect: resolved?.anchor
         )
-        if lastRenderSnapshot == snapshot, state.isVisible, panel?.isVisible == true {
+        // 1) 无操作去重最先执行（在递增 animationGeneration 之前），防止打断正在 .showing 的完成回调。
+        if (visibilityPhase == .visible || visibilityPhase == .showing), lastRenderSnapshot == snapshot {
             return
         }
-        lastRenderSnapshot = snapshot
-        let (panel, host) = ensurePanel()
-        state.text = text
-        state.symbol = symbol
-        state.symbolTint = symbolTint
-        state.profileID = profileID
-        state.isVisible = true
-        host.layoutSubtreeIfNeeded()
-        let hostSize = host.fittingSize
-        let insets = FloatingBadgeHostView.insets
-        let bubbleSize = CGSize(
-            width: max(64, hostSize.width - insets.leading - insets.trailing),
-            height: max(30, hostSize.height - insets.top - insets.bottom)
+
+        // 2) 独立离屏同步测宽并校验有效非零尺寸；退化尺寸直接放弃且绝不递增 animationGeneration。
+        let insets = FloatingBadgeContentView.insets
+        let probeView = FloatingBadgeContentView(
+            text: text,
+            symbol: symbol,
+            symbolTint: symbolTint,
+            profileID: profileID,
+            tailCenterX: 64
         )
+        let measured: CGSize
+        if let overrideSize = measureSizeOverride?() {
+            measured = overrideSize
+        } else {
+            let mHost = ensureMeasureHost(initialView: probeView)
+            mHost.rootView = probeView
+            mHost.layoutSubtreeIfNeeded()
+            measured = mHost.fittingSize
+        }
+        guard measured.width > insets.leading + insets.trailing,
+              measured.height > insets.top + insets.bottom else {
+            return
+        }
+
+        let bubbleSize = CGSize(
+            width: measured.width - insets.leading - insets.trailing,
+            height: measured.height - insets.top - insets.bottom
+        )
+        let tailCenterX: CGFloat
+        let targetFrame: CGRect?
         if let resolved {
             let layout = Self.bubbleLayout(
                 bubbleSize: bubbleSize,
                 anchor: resolved.anchor,
                 visibleFrame: resolved.visibleFrame,
                 insets: insets,
-                cornerRadius: FloatingBadgeHostView.cornerRadius,
-                tailWidth: FloatingBadgeHostView.tailWidth
+                cornerRadius: FloatingBadgeContentView.cornerRadius,
+                tailWidth: FloatingBadgeContentView.tailWidth
             )
-            state.bubbleWidth = bubbleSize.width
-            state.tailCenterX = layout.tailCenterX
-            panel.setFrame(layout.windowFrame, display: true)
+            tailCenterX = layout.tailCenterX
+            targetFrame = layout.windowFrame
+        } else {
+            tailCenterX = (bubbleSize.width / 2).rounded()
+            targetFrame = nil
         }
-        panel.orderFrontRegardless()
+
+        // 3) 同步更新内容并在 CATransaction(disableActions: true) 内原子提交最终窗口帧。
+        let finalView = FloatingBadgeContentView(
+            text: text,
+            symbol: symbol,
+            symbolTint: symbolTint,
+            profileID: profileID,
+            tailCenterX: tailCenterX
+        )
+        let (panel, host) = ensurePanel(initialView: finalView)
+        host.rootView = finalView
+        host.layoutSubtreeIfNeeded()
+        if let targetFrame {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            panel.setFrame(targetFrame, display: true)
+            CATransaction.commit()
+            panelFrameHistory.append(targetFrame)
+        }
+        lastRenderSnapshot = snapshot
+
+        // 4) 4 态机状态迁移 + 整窗级 NSAnimationContext alphaValue 同步淡入。
+        let showDuration: TimeInterval = effectiveReduceMotion() ? 0.08 : 0.16
+        switch visibilityPhase {
+        case .hidden:
+            animationGeneration &+= 1
+            let gen = animationGeneration
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            visibilityPhase = .showing
+            runFade(panel: panel, targetAlpha: 1.0, duration: showDuration, timingName: .easeOut) { [weak self] in
+                guard let self, self.animationGeneration == gen else { return }
+                self.visibilityPhase = .visible
+            }
+        case .hiding, .showing:
+            animationGeneration &+= 1
+            let gen = animationGeneration
+            visibilityPhase = .showing
+            runFade(panel: panel, targetAlpha: 1.0, duration: showDuration, timingName: .easeOut) { [weak self] in
+                guard let self, self.animationGeneration == gen else { return }
+                self.visibilityPhase = .visible
+            }
+        case .visible:
+            panel.alphaValue = 1.0
+        }
     }
 
-    private func hide() {
+    func hide() {
+        guard visibilityPhase == .visible || visibilityPhase == .showing, let panel else { return }
+        animationGeneration &+= 1
+        let gen = animationGeneration
         lastRenderSnapshot = nil
-        guard let panel, state.isVisible else { return }
-        state.isVisible = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
-            guard let self, !self.state.isVisible else { return }
-            panel.orderOut(nil)
+        visibilityPhase = .hiding
+        let hideDuration: TimeInterval = effectiveReduceMotion() ? 0.08 : 0.18
+        runFade(panel: panel, targetAlpha: 0.0, duration: hideDuration, timingName: .easeIn) { [weak self, weak panel] in
+            guard let self, self.animationGeneration == gen else { return }
+            panel?.orderOut(nil)
+            self.visibilityPhase = .hidden
         }
     }
 }
