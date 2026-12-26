@@ -360,7 +360,13 @@ final class AppModel: ObservableObject {
     }
     @Published var feedbackSound: Bool { didSet { prefsChanged() } }
     @Published var exitConfirm: Bool { didSet { prefsChanged() } }
-    @Published var showHintBar: Bool { didSet { prefsChanged() } }
+    @Published var showHintBar: Bool {
+        didSet {
+            prefsChanged()
+            onShowHintBarChanged?(showHintBar)
+        }
+    }
+    var onShowHintBarChanged: ((Bool) -> Void)?
     @Published var statusItemCompact: Bool { didSet { prefsChanged() } }
     @Published var hasCompletedOnboarding: Bool { didSet { prefsChanged() } }
     @Published var hideDockIcon: Bool {

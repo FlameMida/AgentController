@@ -106,7 +106,7 @@ enum StatusIssue: Equatable {
         case .degraded:     return "事件注入通道失效，映射暂不生效。"
         case .disconnected: return "可以继续编辑映射，连上后即时生效。长按「主页 + 返回」进入配对。"
         case .paused:       return "按键与手势暂不生效，真实键盘不受影响。"
-        case .secureInput:  return "方向/OK/音量维持系统原生，功能键与 TV 控制层可执行宏，退出密码框后自动恢复。"
+        case .secureInput:  return "方向、确认与音量键维持系统原生，其余功能键与语音触发已暂停，退出密码框后自动恢复。"
         }
     }
 

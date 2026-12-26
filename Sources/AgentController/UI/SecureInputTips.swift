@@ -92,7 +92,25 @@ enum SecureInputTips {
         return parts.joined(separator: " · ")
     }
 
-    /// 安全输入基础态下的屏底非抢焦提示条：原生键说明 + 功能键动作/宏摘要 + App 控制层入口（按活跃型号动态适配）。
+    /// 安全输入保护态下的屏底非抢焦可用原生键提示条（仅展示 macOS 内核真实可用的原生键，严格零 Emoji）。
+    static func hintBarItems(model: RemoteModel) -> [HintBarCatalog.Hint] {
+        if model.isGoogleFamily {
+            return [
+                HintBarCatalog.Hint(keys: [.up, .down, .left, .right], text: "移动光标"),
+                HintBarCatalog.Hint(keys: [.ok], text: "确认"),
+                HintBarCatalog.Hint(keys: [.volUp, .volDown, .mute], text: "音量/静音"),
+                HintBarCatalog.Hint(keys: [], text: "安全输入中 · 其他键已暂停"),
+            ]
+        }
+        return [
+            HintBarCatalog.Hint(keys: [.up, .down, .left, .right], text: "移动光标"),
+            HintBarCatalog.Hint(keys: [.ok], text: "确认"),
+            HintBarCatalog.Hint(keys: [.volUp, .volDown], text: "调音量"),
+            HintBarCatalog.Hint(keys: [], text: "安全输入中 · 其他键已暂停"),
+        ]
+    }
+
+    /// 按连接/暂停态门控后返回安全输入屏底原生键提示条（未激活、未连接或已暂停返回空集）。
     static func hintBarItems(
         secureInput: Bool,
         connected: Bool,
@@ -101,37 +119,9 @@ enum SecureInputTips {
         profile: String,
         model: RemoteModel = .rc003
     ) -> [HintBarCatalog.Hint] {
+        _ = (config, profile)
         guard secureInput, connected, !suspended else { return [] }
-        var items: [HintBarCatalog.Hint] = [
-            HintBarCatalog.Hint(keys: [.up, .ok], text: "方向/OK 原生"),
-            HintBarCatalog.Hint(keys: [.back], text: "删除"),
-        ]
-        // 优先展示绑了宏的功能键，再补其他常用功能键，总数保持简洁不拥挤
-        let funcKeys: [RemoteKey] = model.isGoogleFamily
-            ? [.youtube, .netflix, .home, .power]
-            : [.menu, .home, .power]
-        var macroHints: [HintBarCatalog.Hint] = []
-        var otherHints: [HintBarCatalog.Hint] = []
-        for key in funcKeys {
-            guard let action = SlotResolver.binding(in: config, profile: profile, key: key)?.tap,
-                  action != .none else { continue }
-            let hint = HintBarCatalog.Hint(keys: [key], text: ActionSummary.describe(action))
-            if case .macro = action {
-                macroHints.append(hint)
-            } else {
-                otherHints.append(hint)
-            }
-        }
-        items.append(contentsOf: (macroHints + otherHints).prefix(2))
-        switch model {
-        case .g9n9n:
-            items.append(HintBarCatalog.Hint(keys: [.inputSource], text: "App 控制层（支持方向宏）"))
-        case .gy3le:
-            items.append(HintBarCatalog.Hint(keys: [.star], text: "App 控制层（支持方向宏）"))
-        default:
-            items.append(HintBarCatalog.Hint(keys: [.tv], text: "TV 层（支持方向宏）"))
-        }
-        return items
+        return hintBarItems(model: model)
     }
 
     /// 严格零 Emoji 校验（不误判 ASCII 数字/符号及 ⌘⌥⌃⇧⏎ 等 macOS 按键字形）。

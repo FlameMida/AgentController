@@ -45,7 +45,7 @@ enum GeneralPermissionsModel {
             makeRow(
                 kind: .inputMonitoring,
                 title: "输入监控",
-                subtitle: "监听蓝牙遥控器实体键事件与安全输入下的功能键",
+                subtitle: "监听蓝牙遥控器实体键事件、语音键与未通过中转的原生直读键",
                 icon: "keyboard",
                 isRequired: true,
                 state: inputMonitoring,
@@ -530,7 +530,7 @@ struct GeneralPage: View {
                 title: "Secure Input 混合安全接管与非抢焦提示",
                 badge: nil,
                 badgeTint: .secondary,
-                subtitle: "密码框与终端 sudo 下保留方向/OK 原生输入，功能键与 TV 专属模式经 IOHID 触发宏；关闭时安全输入期间全透传"
+                subtitle: "密码框与终端 sudo 下保留方向、确认与音量系统原生并暂停其余功能键和语音触发；关闭时仅静默语音键其余直通"
             ) {
                 Toggle("", isOn: $model.secureInputTakeoverEnabled)
                     .toggleStyle(.switch)

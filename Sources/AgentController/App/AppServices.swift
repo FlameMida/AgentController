@@ -1792,13 +1792,7 @@ final class IOHIDOnlyFilter: HIDEngineDelegate, @unchecked Sendable {
         switch mode {
         case .relay:
             return RemoteRegistry.iohidDirectKeys(for: model)
-        case .secureInputBase:
-            return Set(model.supportedKeys)
-                .subtracting(KeyRemapper.nativeInSecureInput)
-                .subtracting([.voice])
-        case .secureInputCaptured:
-            return Set(model.supportedKeys).subtracting([.voice])
-        case .secureInputPaused, .secureInputPassthrough:
+        case .secureInputBase, .secureInputPaused, .secureInputPassthrough:
             return []
         }
     }
@@ -2026,15 +2020,18 @@ final class AppServices {
             let hid = HIDEngine(delegate: filter)
             hid.setActiveModel(RemoteIdentity.activeModel)
             hid.setUsageOverrides(config.settings.remoteUsageOverrides)
-            // Secure Input 四态双向接线：引擎捕获态 -> TapEngine 形态 -> IOHIDOnlyFilter 动态路由
-            km.engine.onTapRouteChanged = { [weak tap] route in
-                tap?.setCaptured(KeyRemapper.isCaptured(route: route))
+            // Secure Input 四态接线：进入保护态退出非基础态；独立语音门控占位待 T07 完整消费
+            tap.onEnterSecureInputBase = { [weak km] in
+                km?.engine.exitNonBaseModes(reason: "进入安全输入保护态")
             }
             tap.onMappingModeChanged = { [weak filter] mode, suspended, model in
                 filter?.updateRouting(mode: mode, suspended: suspended, model: model)
             }
             tap.onSecureInputChanged = { [weak self] active in
                 self?.onSecureInputChanged?(active)
+            }
+            tap.onVoiceSecureBlockChanged = { _ in
+                // T07 接入 VoiceBridgeApp.secureInputBlocked 全链路门控
             }
             keyMapper = km
             tapEngine = tap
@@ -2047,7 +2044,7 @@ final class AppServices {
                 health?.setMappingInstalled(installed)
             }
             health.reinstallMapping = { [weak tap] in
-                tap?.reinstallMapping(reason: "周期健康检查发现映射缺失")
+                tap?.reinstallMapping(reason: "周期健康检查发现映射缺失", forceReinstall: true)
             }
             // 暂停遥控：引擎是唯一事实源，联动 TapEngine（映射保持在位、吞掉全部中转键）、
             // 语音链路（忽略新会话）与 HealthMonitor（暂停不算故障）。
@@ -2076,7 +2073,7 @@ final class AppServices {
             let wsnc = NSWorkspace.shared.notificationCenter
             workspaceObservers.append(wsnc.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak tap] _ in
-                tap?.reinstallMapping(reason: "系统唤醒")
+                tap?.reinstallMapping(reason: "系统唤醒", forceReinstall: true)
                 tap?.refreshSecureInputNow()
             })
             workspaceObservers.append(wsnc.addObserver(
@@ -2299,7 +2296,7 @@ final class AppServices {
     var isRemoteSuspended: Bool { keyMapper?.engine.isSuspended ?? false }
 
     func reinstallMapping() {
-        tapEngine?.reinstallMapping(reason: "体检修复")
+        tapEngine?.reinstallMapping(reason: "体检修复", forceReinstall: true)
     }
 
     func runRepair() -> RepairReport {

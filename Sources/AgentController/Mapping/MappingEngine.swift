@@ -302,10 +302,29 @@ final class MappingEngine: @unchecked Sendable {
         dispatch { [weak self] in self?._handle(event) }
     }
 
-    /// 复位全部输入运行态：作废在途定时器、清按键相位/瞬时层/OK 物理态，重发布快照。
+    /// 复位全部输入运行态：作废在途定时器、清按键相位/瞬时层，重发布快照。
     /// 设备移除、系统睡眠、tap 失效恢复等可能丢 keyUp 的场景调用，防止卡键/卡层。
     func resetInputState(reason: String) {
         dispatch { [weak self] in self?._resetInputState(reason) }
+    }
+
+    /// 退出所有非基础态（锁定层、瞬时层、鼠标模式与活跃浮层），用于进入安全输入保护态时收口。
+    func exitNonBaseModes(reason: String) {
+        dispatch { [weak self] in
+            guard let self else { return }
+            if self.lockedLayer != 0 {
+                self.lockedLayer = 0
+                self.invalidateLockedLayerIdleTimer()
+            }
+            if self.isMouseActive() {
+                self.deactivateMouse()
+            }
+            if self.overlayHandler != nil {
+                self.overlayHandler = nil
+                if let hook = self.onDismissOverlay { self.mainDispatch { hook() } }
+            }
+            self._resetInputState(reason)
+        }
     }
 
     /// M5 v2 浮层键捕获：handler 非 nil 时所有遥控键改喂浮层（主线程回调），

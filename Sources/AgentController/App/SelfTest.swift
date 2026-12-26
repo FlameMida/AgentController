@@ -3009,18 +3009,14 @@ enum SelfTest {
         // ===== T07: Secure Input 四态混合安全接管与 IOHIDOnlyFilter 动态路由 =====
         do {
             typealias KR = KeyRemapper
-            expect(KR.mappingMode(secureInput: false, suspended: false, captured: false) == .relay
-                   && KR.mappingMode(secureInput: false, suspended: true, captured: false) == .relay
-                   && KR.mappingMode(secureInput: false, suspended: false, captured: true) == .relay
-                   && KR.mappingMode(secureInput: false, suspended: true, captured: false, takeoverEnabled: false) == .relay
-                   && KR.mappingMode(secureInput: true, suspended: false, captured: false) == .secureInputBase
-                   && KR.mappingMode(secureInput: true, suspended: false, captured: true) == .secureInputCaptured
-                   && KR.mappingMode(secureInput: true, suspended: true, captured: false) == .secureInputPaused
-                   && KR.mappingMode(secureInput: true, suspended: true, captured: true) == .secureInputPaused
-                   && KR.mappingMode(secureInput: true, suspended: true, captured: false, takeoverEnabled: false) == .secureInputPaused
-                   && KR.mappingMode(secureInput: true, suspended: false, captured: false, takeoverEnabled: false) == .secureInputPassthrough
-                   && KR.mappingMode(secureInput: true, suspended: false, captured: true, takeoverEnabled: false) == .secureInputPassthrough,
-                   "关闭 Secure Input 混合接管切至 .secureInputPassthrough 且暂停态始终优先")
+            expect(KR.mappingMode(secureInput: false, suspended: false) == .relay
+                   && KR.mappingMode(secureInput: false, suspended: true) == .relay
+                   && KR.mappingMode(secureInput: false, suspended: true, takeoverEnabled: false) == .relay
+                   && KR.mappingMode(secureInput: true, suspended: false) == .secureInputBase
+                   && KR.mappingMode(secureInput: true, suspended: true) == .secureInputPaused
+                   && KR.mappingMode(secureInput: true, suspended: true, takeoverEnabled: false) == .secureInputPaused
+                   && KR.mappingMode(secureInput: true, suspended: false, takeoverEnabled: false) == .secureInputPassthrough,
+                   "关闭 Secure Input 防误触保护切至 .secureInputPassthrough 且暂停态始终优先")
 
             let passthroughPairs = KR.pairs(for: .secureInputPassthrough, model: .rc003)
             let silentOnly = Set(RemoteRegistry.silentUsages(for: .rc003).map(\.hidutilValue))
@@ -3041,30 +3037,21 @@ enum SelfTest {
                 expect(cancelCount == 2, "引擎重置与暂停触发高危确认取消回调", "count=\(cancelCount)")
             }
 
-            expect(!KR.isCaptured(route: TapRoute())
-                   && KR.isCaptured(route: TapRoute(effectiveLayer: 2))
-                   && KR.isCaptured(route: TapRoute(uiCapture: true))
-                   && KR.isCaptured(route: TapRoute(mouseCapture: true)),
-                   "KeyRemapper.isCaptured 识别层2 / 浮层捕获 / 鼠标模式")
-
             let relay = KR.pairs(for: .relay)
             let base = KR.pairs(for: .secureInputBase)
-            let captured = KR.pairs(for: .secureInputCaptured)
             let paused = KR.pairs(for: .secureInputPaused)
+            let passthrough = KR.pairs(for: .secureInputPassthrough)
             let nativeSrcs = Set(KR.nativeInSecureInput.compactMap { k in KR.table.first { $0.key == k }?.src })
             expect(base.allSatisfy { !nativeSrcs.contains($0.src) }
                    && Set(base.map(\.src)) == Set(relay.map(\.src)).subtracting(nativeSrcs)
                    && base.allSatisfy { $0.dst == KR.inertUsage },
-                   "Secure Input 基础态：方向/OK/音量回原生，Home/菜单/TV/电源/语音全映 F21 静默")
-            expect(Set(captured.map(\.src)) == Set(relay.map(\.src))
-                   && captured.allSatisfy { $0.dst == KR.inertUsage },
-                   "Secure Input 捕获态：全 11 主控键 + 语音全映 F21 静默")
+                   "Secure Input 保护态：方向/OK/音量回原生，Home/菜单/TV/电源/语音全映 F21 静默")
             expect(Set(paused.map(\.src)) == Set(relay.map(\.src))
                    && paused.allSatisfy { $0.dst == KR.inertUsage },
                    "Secure Input 暂停态：全部遥控键静默")
-            // 真键盘不受影响：所有形态只触碰本程序源键
+            // 真键盘不受影响：四态均只触碰本程序源键
             let ours = Set(relay.map(\.src))
-            expect([base, captured, paused].allSatisfy { Set($0.map(\.src)).isSubset(of: ours) },
+            expect([base, paused, passthrough].allSatisfy { Set($0.map(\.src)).isSubset(of: ours) },
                    "Secure Input 四态均不引入新源键（真键盘与残留清理口径不变）")
 
             let wide: ([(src: UInt32, dst: UInt32)]) -> [(src: UInt64, dst: UInt64)] = { ps in
@@ -3073,9 +3060,8 @@ enum SelfTest {
             expect(KR.mappingSatisfied(wide(base), mode: .secureInputBase)
                    && !KR.mappingSatisfied(wide(relay), mode: .secureInputBase)
                    && !KR.mappingSatisfied(wide(base), mode: .relay)
-                   && KR.mappingSatisfied(wide(captured), mode: .secureInputCaptured)
-                   && !KR.mappingSatisfied(wide(base), mode: .secureInputCaptured)
-                   && KR.mappingSatisfied(wide(paused), mode: .secureInputPaused),
+                   && KR.mappingSatisfied(wide(paused), mode: .secureInputPaused)
+                   && KR.mappingSatisfied(wide(passthrough), mode: .secureInputPassthrough),
                    "在位判据按四态严格校验")
 
             // 端到端接线：MappingEngine <-> TapEngine <-> IOHIDOnlyFilter
@@ -3127,9 +3113,8 @@ enum SelfTest {
             let filter = IOHIDOnlyFilter(forwarder)
             let tap = TapEngine(delegate: nil)
             tap.router = engine
-            engine.onTapRouteChanged = { route in
-                tap.setCaptured(KR.isCaptured(route: route))
-            }
+            tap.hidutilRunner = { _, _ in (true, "(\n)\n") }
+            tap.isTapActiveForTest = { true }
             engine.onSuspendChanged = { suspended in
                 tap.setSuspended(suspended)
             }
@@ -3149,11 +3134,11 @@ enum SelfTest {
                 filter.hidButton(ButtonEvent(key: key, isDown: false, timeNs: 10))
             }
 
-            // 校验 IOHIDOnlyFilter.allowedKeys 四态精确集合（默认 .rc003，安全输入基础态放行音量±以支持长按宏）
+            // 校验 IOHIDOnlyFilter.allowedKeys 四态精确集合（安全输入全部三态恒空，常规 .relay 仅直读键）
             expect(IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false) == [.back]
-                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false) == [.back, .home, .menu, .tv, .power, .volUp, .volDown]
-                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputCaptured, suspended: false) == Set(RemoteModel.rc003.supportedKeys).subtracting([.voice])
-                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false).isEmpty
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: false).isEmpty
+                   && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPassthrough, suspended: false).isEmpty
                    && IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty,
                    "IOHIDOnlyFilter.allowedKeys 四态与暂停态精确路由集合")
 
@@ -3176,38 +3161,28 @@ enum SelfTest {
                    "Secure Input 判定过滤解锁残留与后台泄露，切换前台 App 立即退出",
                    "off=\(siOff) loginUnl=\(siLoginUnlocked) loginLck=\(siLoginLocked) secAgent=\(siSecAgent) bg=\(siBgLeak) front=\(siFrontMatch) child=\(siChildMatch)")
 
-            // Scenario 1: 密码框基础态下原生回车与功能键触发宏并存
+            // Scenario 1: 层 2 切入安全输入保护态自动退回层 0，且 IOHID 不再放行任何键触发宏
+            engine.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+            engine.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+            let enteredL2BeforeSecure = engine.tapRoute.effectiveLayer == 2
             tap.applySecureInput(true)
             let modeAfterEnter = KR.mode
+            let exitedL2OnSecure = enteredL2BeforeSecure && engine.tapRoute.effectiveLayer == 0
             clickViaIOHID(.menu)
             clickViaIOHID(.ok)
+            clickViaIOHID(.back)
             expect(modeAfterEnter == .secureInputBase
+                   && exitedL2OnSecure
                    && secureChanges == [true]
-                   && runner.actions == [sudoMacro],
-                   "Scenario 1：密码框基础态下 .menu 触发宏而 .ok 被 IOHIDOnlyFilter 过滤留给内核原生回车",
-                   "mode=\(modeAfterEnter) actions=\(runner.actions) changes=\(secureChanges)")
-
-            // Scenario 2: Secure Input 期间切入层 2 使用方向键触发宏并退出还原
-            runner.actions.removeAll()
-            clickViaIOHID(.tv) // 进入层 2
-            let modeInLayer2 = KR.mode
-            clickViaIOHID(.up) // 触发层 2 宏 A
-            let actionsInLayer2 = runner.actions
-            runner.actions.removeAll()
-            clickViaIOHID(.tv) // 退出层 2
-            let modeAfterExitLayer2 = KR.mode
-            clickViaIOHID(.up) // 退回基础态后 .up 不再经 IOHID 放行
-            expect(modeInLayer2 == .secureInputCaptured
-                   && actionsInLayer2 == [macroA]
-                   && modeAfterExitLayer2 == .secureInputBase
+                   && forwarder.received.isEmpty
                    && runner.actions.isEmpty,
-                   "Scenario 2：Secure Input 切入层 2 自动升为 secureInputCaptured 放行方向宏，退出层 2 还原为 secureInputBase",
-                   "inL2=\(modeInLayer2) acts=\(actionsInLayer2) after=\(modeAfterExitLayer2) post=\(runner.actions)")
+                   "Scenario 1：安全输入保护态退出层 2 且 IOHID 零转发不虚构宏执行",
+                   "mode=\(modeAfterEnter) l2Exit=\(exitedL2OnSecure) recv=\(forwarder.received.count) changes=\(secureChanges)")
 
             // Scenario 3: 暂停遥控期间进入或处于 Secure Input 全键完全静默（仅依赖自动回调接线，无手动绕过）
             runner.actions.removeAll()
             forwarder.received.removeAll()
-            engine.setSuspended(true) // 自动经 onSuspendChanged -> tap.setSuspended(true) -> onMappingModeChanged -> filter.updateRouting
+            engine.setSuspended(true)
             clickViaIOHID(.ok); clickViaIOHID(.left); clickViaIOHID(.menu); clickViaIOHID(.back)
             let pausedSecureClean = KR.mode == .secureInputPaused
                 && forwarder.received.isEmpty
@@ -3229,26 +3204,25 @@ enum SelfTest {
                    "退出 Secure Input 恢复中转态并通知回调",
                    "mode=\(KR.mode) active=\(tap.isSecureInputActive) changes=\(secureChanges)")
 
-            // 审查回归测试：并发交错调用 applySecureInput / setCaptured / setSuspended 后映射形态与路由严格收敛一致
+            // 审查回归测试：并发交错调用 applySecureInput / setSuspended / setSecureInputTakeoverEnabled 后映射形态与路由严格收敛一致
             DispatchQueue.concurrentPerform(iterations: 60) { i in
                 switch i % 3 {
                 case 0: tap.applySecureInput(i % 2 == 0)
-                case 1: tap.setCaptured(i % 2 == 0)
+                case 1: tap.setSecureInputTakeoverEnabled(i % 2 == 0)
                 default: tap.setSuspended(i % 2 == 0)
                 }
             }
             // 收敛至「Secure Input + 暂停」并验证 IOHID 零转发；再收敛回干净 .relay
+            tap.setSecureInputTakeoverEnabled(true)
             tap.applySecureInput(true)
-            tap.setCaptured(true)
             tap.setSuspended(true)
             forwarder.received.removeAll()
             clickViaIOHID(.ok); clickViaIOHID(.menu); clickViaIOHID(.back)
             let afterStressPausedOK = KR.mode == .secureInputPaused && forwarder.received.isEmpty
             tap.setSuspended(false)
-            tap.setCaptured(false)
             tap.applySecureInput(false)
             expect(afterStressPausedOK && KR.mode == .relay,
-                   "TapEngine 跨线程并发切换 Secure Input / 捕获态 / 暂停态不发生状态错配与暂停泄漏",
+                   "TapEngine 跨线程并发切换 Secure Input / 防误触偏好 / 暂停态不发生状态错配与暂停泄漏",
                    "pausedOK=\(afterStressPausedOK) finalMode=\(KR.mode)")
         }
 
@@ -3400,8 +3374,8 @@ enum SelfTest {
             typealias KR = KeyRemapper
             let relayG9 = KR.pairs(for: .relay, model: .g9n9n)
             let baseG9 = KR.pairs(for: .secureInputBase, model: .g9n9n)
-            let capG9 = KR.pairs(for: .secureInputCaptured, model: .g9n9n)
             let pauseG9 = KR.pairs(for: .secureInputPaused, model: .g9n9n)
+            let passG9 = KR.pairs(for: .secureInputPassthrough, model: .g9n9n)
 
             let relayDict = Dictionary(uniqueKeysWithValues: relayG9.map { ($0.src, $0.dst) })
             let baseSrcs = Set(baseG9.map(\.src))
@@ -3412,32 +3386,31 @@ enum SelfTest {
                 && relayDict[0x700000052] == 0x70000006E             // up (0x07) -> F19
                 && relayDict[0xC00000042] == 0x70000006E             // up (0x0C) -> F19
             let baseG9OK = !baseSrcs.contains(0x700000052) && !baseSrcs.contains(0xC00000042)
-                && baseSrcs.contains(0xC000000E9) && baseSrcs.contains(0xC000000EA)
+                && !baseSrcs.contains(0xC000000E9) && !baseSrcs.contains(0xC000000EA)
                 && !baseSrcs.contains(0xC000000E2)
                 && baseSrcs.contains(0xC00000223) && baseSrcs.contains(0xC00000030)
                 && baseSrcs.contains(0xC000000CD) && baseSrcs.contains(0xC00000221)
                 && baseG9.allSatisfy { $0.dst == inert64 }
-            let capPauseOK = !capG9.isEmpty && Set(capG9.map(\.src)) == Set(relayG9.map(\.src))
-                && capG9.allSatisfy { $0.dst == inert64 }
-                && Set(pauseG9.map(\.src)) == Set(relayG9.map(\.src))
+            let pausePassOK = Set(pauseG9.map(\.src)) == Set(relayG9.map(\.src))
                 && pauseG9.allSatisfy { $0.dst == inert64 }
+                && Set(passG9.map(\.src)) == Set(RemoteRegistry.silentUsages(for: .g9n9n).map(\.hidutilValue))
+                && passG9.allSatisfy { $0.dst == inert64 }
 
             let ioRelayG9 = IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false, model: .g9n9n)
             let ioBaseG9 = IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false, model: .g9n9n)
-            let ioCapG9 = IOHIDOnlyFilter.allowedKeys(mode: .secureInputCaptured, suspended: false, model: .g9n9n)
             let ioPauseG9 = IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true, model: .g9n9n)
+            let ioPassG9 = IOHIDOnlyFilter.allowedKeys(mode: .secureInputPassthrough, suspended: false, model: .g9n9n)
             let ioRelayGY = IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false, model: .gy3le)
             let ioBaseGY = IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false, model: .gy3le)
-            expect(relayG9OK && baseG9OK && capPauseOK
+            expect(relayG9OK && baseG9OK && pausePassOK
                    && ioRelayG9 == [.back, .youtube, .netflix, .inputSource]
-                   && ioBaseG9 == [.back, .home, .power, .volUp, .volDown, .youtube, .netflix, .inputSource]
-                   && ioCapG9 == Set(RemoteModel.g9n9n.supportedKeys).subtracting([.voice])
-                   && ioCapG9.count == 14
+                   && ioBaseG9.isEmpty
                    && ioPauseG9.isEmpty
+                   && ioPassG9.isEmpty
                    && ioRelayGY == [.back, .youtube, .netflix, .star]
-                   && ioBaseGY == [.back, .home, .power, .volUp, .volDown, .youtube, .netflix, .star],
+                   && ioBaseGY.isEmpty,
                    "G9N9N 在 Secure Input 四态下的双页映射与 IOHID 分流完全正确",
-                   "relay=\(relayG9OK) base=\(baseG9OK) cap=\(capPauseOK) ioRelay=\(ioRelayG9.count) ioBase=\(ioBaseG9.count) ioCap=\(ioCapG9.count)")
+                   "relay=\(relayG9OK) base=\(baseG9OK) pausePass=\(pausePassOK) ioRelay=\(ioRelayG9.count) ioBase=\(ioBaseG9.count)")
 
             let f15GY = TapEngine.classifyRelayEvent(keycode: 113, userData: 0, suspended: false, model: .gy3le)
             let f16GY = TapEngine.classifyRelayEvent(keycode: 106, userData: 0, suspended: false, model: .gy3le)
@@ -3563,6 +3536,242 @@ enum SelfTest {
             expect(cleanRes == .cleaned(KR.expectedMappingPairs(for: .g9n9n).count) && g9ResidueCleaned,
                    "异常退出后 cleanResidualMapping 跨已知型号清理残留并保留第三方映射",
                    "res=\(cleanRes) g9Count=\(deviceTables[g9Match]?.count ?? -1)")
+        }
+
+        // ===== V1.2.1 T05: 安全输入四态映射、无 Tap 独立探测、收敛式三分支设备协调器与暂停优先级 =====
+        do {
+            typealias KR = KeyRemapper
+            // 1. 映射矩阵（Vol± 原生、其余中转+语音映 F21、oursSrcs 完整、allowedKeys == []）与无 Tap 独立探测
+            let models: [(RemoteModel, Int)] = [(.rc003, 1), (.g9n9n, 4), (.gy3le, 4)]
+            var matrixOK = true
+            for (rm, directCount) in models {
+                let relay = KR.pairs(for: .relay, model: rm)
+                let base = KR.pairs(for: .secureInputBase, model: rm)
+                let paused = KR.pairs(for: .secureInputPaused, model: rm)
+                let pass = KR.pairs(for: .secureInputPassthrough, model: rm)
+                let ours = Set(relay.map(\.src))
+                let baseSrcs = Set(base.map(\.src))
+                let nativeKeys = KR.nativeInSecureInput
+                let expectedNativeSrcs = Set(RemoteRegistry.relayTable(for: rm)
+                    .filter { nativeKeys.contains($0.key) }
+                    .flatMap { $0.sources.map(\.hidutilValue) })
+                let expectedBaseSrcs = ours.subtracting(expectedNativeSrcs)
+                let okModel = nativeKeys.contains(.volUp) && nativeKeys.contains(.volDown)
+                    && baseSrcs == expectedBaseSrcs
+                    && base.allSatisfy { $0.dst == KR.inertUsage64 }
+                    && Set(paused.map(\.src)) == ours && paused.allSatisfy { $0.dst == KR.inertUsage64 }
+                    && Set(pass.map(\.src)) == Set(RemoteRegistry.silentUsages(for: rm).map(\.hidutilValue))
+                    && [base, paused, pass].allSatisfy { Set($0.map(\.src)).isSubset(of: ours) }
+                    && IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: false, model: rm).count == directCount
+                    && IOHIDOnlyFilter.allowedKeys(mode: .secureInputBase, suspended: false, model: rm).isEmpty
+                    && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: false, model: rm).isEmpty
+                    && IOHIDOnlyFilter.allowedKeys(mode: .secureInputPassthrough, suspended: false, model: rm).isEmpty
+                if !okModel { matrixOK = false }
+            }
+            // 无 Tap 独立探测：makeTap() 失败时 TapEngine.start() 仍初次探测、推送 onVoiceSecureBlockChanged(true) 且 publishedSecureTip == false
+            var voiceBlocks: [Bool] = []
+            var tipsOnFailTap: [Bool] = []
+            let noTap = TapEngine(delegate: nil)
+            noTap.tapFactory = { nil }
+            noTap.hidutilRunner = { _, _ in (true, "(\n)\n") }
+            noTap.secureInputProbe = { true }
+            noTap.onVoiceSecureBlockChanged = { voiceBlocks.append($0) }
+            noTap.onSecureInputChanged = { tipsOnFailTap.append($0) }
+            noTap.start()
+            let noTapProbeOK = voiceBlocks == [true]
+                && noTap.isSecureTimerRunning
+                && !noTap.currentPublishedSecureTip
+                && tipsOnFailTap.isEmpty
+            noTap.stop()
+            expect(matrixOK && noTapProbeOK,
+                   "安全输入映射矩阵、无 Tap 独立探测与 oursSrcs 所有权完整",
+                   "matrix=\(matrixOK) noTap=\(noTapProbeOK) voiceBlocks=\(voiceBlocks) tips=\(tipsOnFailTap)")
+
+            // 2. 写前代际零写入拦截、forceReinstall 真实丢失修复、恢复失败防自旋、设备所有权保护与被迫卸载全清零
+            let devA = KR.DeviceIdentity(model: .rc003, vendorID: 0x2717, productID: 0x32B8)
+            let devB = KR.DeviceIdentity(model: .g9n9n, vendorID: 0x18D1, productID: 0x9450)
+            let matchA = devA.hidutilMatching
+            let matchB = devB.hidutilMatching
+            let foreignA: (src: UInt64, dst: UInt64) = (0x700000039, 0x7000000E0)
+            let foreignB: (src: UInt64, dst: UInt64) = (0x700000039, 0x7000000E1)
+            let tableLock = NSLock()
+            var tables: [String: [(src: UInt64, dst: UInt64)]] = [matchA: [foreignA], matchB: [foreignB]]
+            var writeLog: [String] = []
+            var failSetMatches: Set<String> = []
+            var midWriteHook: ((String) -> Void)? = nil
+
+            func fmtPlist(_ pairs: [(src: UInt64, dst: UInt64)]) -> String {
+                if pairs.isEmpty { return "(\n)\n" }
+                return "(\n" + pairs.map {
+                    "    {\n        HIDKeyboardModifierMappingDst = \($0.dst);\n        HIDKeyboardModifierMappingSrc = \($0.src);\n    }"
+                }.joined(separator: ",\n") + "\n)\n"
+            }
+            let simRunner: KR.HidutilRunner = { args, _ in
+                guard let mIdx = args.firstIndex(of: "--matching"), mIdx + 1 < args.count else { return (false, "") }
+                let m = args[mIdx + 1]
+                if args.contains("--get") {
+                    let cur = tableLock.withLock { tables[m] ?? [] }
+                    return (true, fmtPlist(cur))
+                }
+                if let sIdx = args.firstIndex(of: "--set"), sIdx + 1 < args.count {
+                    let hook = tableLock.withLock { () -> ((String) -> Void)? in
+                        writeLog.append(m)
+                        return midWriteHook
+                    }
+                    hook?(m)
+                    let shouldFail = tableLock.withLock { failSetMatches.contains(m) }
+                    if shouldFail { return (false, "") }
+                    let jsonText = args[sIdx + 1]
+                    guard let data = jsonText.data(using: .utf8),
+                          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let arr = obj["UserKeyMapping"] as? [[String: Any]] else { return (false, "") }
+                    let decoded: [(src: UInt64, dst: UInt64)] = arr.compactMap { item in
+                        guard let src = (item["HIDKeyboardModifierMappingSrc"] as? NSNumber)?.uint64Value,
+                              let dst = (item["HIDKeyboardModifierMappingDst"] as? NSNumber)?.uint64Value else { return nil }
+                        return (src, dst)
+                    }
+                    tableLock.withLock { tables[m] = decoded }
+                    return (true, "")
+                }
+                return (false, "")
+            }
+
+            defer {
+                RemoteIdentity.configure(vendorID: nil, productID: nil)
+                _ = KR.setModel(.rc003)
+                _ = KR.setMode(.relay)
+                _ = KR.uninstall(runner: simRunner)
+            }
+
+            // 案例 A（核心侧）：层 2 进入 .secureInputBase 自动退出层 2 + 屏底原生键无 Emoji
+            final class T05NullRunner: ActionRunning { func run(_ action: Action) {} }
+            let engA = MappingEngine(config: defaultConfig(), runner: T05NullRunner(), delegate: nil,
+                                     dispatch: { $0() }, scheduleAfter: { _, _ in }, mainDispatch: { $0() })
+            engA.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+            engA.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+            let wasLayer2 = engA.tapRoute.effectiveLayer == 2
+            let tapCoord = TapEngine(delegate: nil)
+            tapCoord.router = engA
+            tapCoord.hidutilRunner = simRunner
+            tapCoord.isTapActiveForTest = { true }
+            var tips: [Bool] = []
+            var reschedules: [(UInt64?, Bool)] = []
+            tapCoord.onSecureInputChanged = { tips.append($0) }
+            tapCoord.reconcileScheduler = { ep, f in reschedules.append((ep, f)) }
+
+            // 先安装 A 在 .relay
+            _ = KR.uninstall(runner: simRunner)
+            RemoteIdentity.activateDetected(DetectedRemote(model: .rc003, vendorID: devA.vendorID, productID: devA.productID, productName: nil))
+            _ = tapCoord.setTargetDeviceForReconcile(devA)
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: true)
+
+            // 案例 B ①：首次切入 .secureInputBase 安装失败不误发提示，重装成功后自动补发 onSecureInputChanged(true)
+            tableLock.withLock { failSetMatches = [matchA] }
+            tapCoord.applySecureInput(true)
+            let exitedL2 = wasLayer2 && engA.tapRoute.effectiveLayer == 0
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: false)
+            let failedNoTip = tips.isEmpty && !tapCoord.currentPublishedSecureTip
+                && tapCoord.currentInstalledMode == nil
+                && reschedules.isEmpty // 分支 2 绝不立即重调度
+            tableLock.withLock { failSetMatches = [] }
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: true)
+            let recoveredTip = tips == [true] && tapCoord.currentPublishedSecureTip
+                && tapCoord.currentInstalledMode == .secureInputBase
+                && tapCoord.currentInstalledDeviceIdentity == devA
+
+            // 案例 B ②：缓存 mappingInstalled == true 但系统实际丢失映射，有效 forceReinstall 穿透修复，过期 forceReinstall 零写入
+            tableLock.withLock { tables[matchA] = [foreignA]; writeLog.removeAll() }
+            let curEpoch = tapCoord.currentMappingStateEpoch
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: curEpoch &- 1, forceReinstall: true)
+            let staleForceZeroWrites = tableLock.withLock { writeLog.isEmpty }
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: curEpoch, forceReinstall: true)
+            let validForceRepaired = KR.mappingSatisfied(tableLock.withLock { tables[matchA] ?? [] }, mode: .secureInputBase, model: .rc003)
+
+            // 案例 C ①/②/③/④：设备 A/B 切换、过期零写、写中切目标再协调与恢复失败防自旋
+            let epochBeforeB = tapCoord.currentMappingStateEpoch
+            // 切至 B（先恢复 F_A 再存 F_B 并装 B）
+            tapCoord.setTargetDeviceForReconcile(devB)
+            let epochB = tapCoord.currentMappingStateEpoch
+            tableLock.withLock { writeLog.removeAll() }
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: epochB, forceReinstall: false)
+            let bCommitted = tapCoord.currentInstalledDeviceIdentity == devB
+                && tableLock.withLock { tables[matchA]?.count == 1 && tables[matchA]?.first?.src == foreignA.src && tables[matchA]?.first?.dst == foreignA.dst }
+                && KR.mappingSatisfied(tableLock.withLock { tables[matchB] ?? [] }, mode: .secureInputBase, model: .g9n9n)
+            // C ①：迟到的旧 epoch 任务零写入
+            tableLock.withLock { writeLog.removeAll() }
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: epochBeforeB, forceReinstall: false)
+            let lateZeroWrite = tableLock.withLock { writeLog.isEmpty }
+                && tapCoord.currentInstalledDeviceIdentity == devB
+
+            // C ③：写入中途目标再变（B -> A，写入 A 中途目标再切 B）触发分支 1 再协调一次
+            reschedules.removeAll()
+            tapCoord.setTargetDeviceForReconcile(devA)
+            let epochA = tapCoord.currentMappingStateEpoch
+            var switchedMidWrite = false
+            tableLock.withLock {
+                midWriteHook = { match in
+                    if match == matchA && !switchedMidWrite {
+                        switchedMidWrite = true
+                        tapCoord.setTargetDeviceForReconcile(devB)
+                    }
+                }
+            }
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: epochA, forceReinstall: false)
+            tableLock.withLock { midWriteHook = nil }
+            let branch1Rescheduled = switchedMidWrite && reschedules.count == 1
+                && tapCoord.currentInstalledDeviceIdentity == nil
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: false)
+            let convergedBackToB = tapCoord.currentInstalledDeviceIdentity == devB
+
+            // C ④：当前装在 B（有 F_B），目标切 A 但 B 恢复持续失败 → 保留 B 所有权与 F_B，清空缓存撤回提示，且不立即重调度
+            reschedules.removeAll()
+            tableLock.withLock { failSetMatches = [matchB]; writeLog.removeAll() }
+            tapCoord.setTargetDeviceForReconcile(devA)
+            let epochFailA = tapCoord.currentMappingStateEpoch
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: epochFailA, forceReinstall: false)
+            let noWriteToAOnBFail = !(tableLock.withLock { writeLog.contains(matchA) })
+            let noSpinOnBFail = reschedules.isEmpty
+                && tapCoord.currentInstalledDeviceIdentity == nil
+                && tapCoord.currentInstalledMode == nil
+                && !tapCoord.currentPublishedSecureTip
+                && tips.last == false
+            // 解除 B 故障后下一次协调成功恢复 F_B 并装 A（证明 F_B 未丢失）
+            tableLock.withLock { failSetMatches = [] }
+            tapCoord.reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: false)
+            let bRestoredLater = tapCoord.currentInstalledDeviceIdentity == devA
+                && tableLock.withLock { tables[matchB]?.count == 1 && tables[matchB]?.first?.dst == foreignB.dst }
+
+            // 案例 D：被迫卸载立即清空 installedMode/installedDeviceIdentity 并撤回 publishedSecureTip = false
+            let tipBeforeUnload = tapCoord.currentPublishedSecureTip
+            tapCoord.commitUninstallAndRevokeTipLocked()
+            let unloadClearedOK = tipBeforeUnload
+                && tapCoord.currentInstalledMode == nil
+                && tapCoord.currentInstalledDeviceIdentity == nil
+                && !tapCoord.currentPublishedSecureTip
+                && tips.last == false
+
+            expect(exitedL2 && failedNoTip && recoveredTip && staleForceZeroWrites && validForceRepaired
+                   && bCommitted && lateZeroWrite && branch1Rescheduled && convergedBackToB
+                   && noWriteToAOnBFail && noSpinOnBFail && bRestoredLater && unloadClearedOK,
+                   "写前代际零写入拦截、forceReinstall 真实丢失修复、恢复失败防自旋、设备所有权保护与被迫卸载全清零",
+                   "l2=\(exitedL2) fail=\(failedNoTip) rec=\(recoveredTip) staleF=\(staleForceZeroWrites) validF=\(validForceRepaired) bCom=\(bCommitted) late0=\(lateZeroWrite) b1=\(branch1Rescheduled) convB=\(convergedBackToB) noA=\(noWriteToAOnBFail) noSpin=\(noSpinOnBFail) bRest=\(bRestoredLater) unl=\(unloadClearedOK)")
+
+            // 3. 关闭保护与暂停态优先级符合防泄漏铁律
+            let passMode = KR.mappingMode(secureInput: true, suspended: false, takeoverEnabled: false)
+            let pauseWinsMode = KR.mappingMode(secureInput: true, suspended: true, takeoverEnabled: false)
+            let passPairs = KR.pairs(for: passMode, model: .rc003)
+            let pausePairs = KR.pairs(for: pauseWinsMode, model: .rc003)
+            let silentRC = Set(RemoteRegistry.silentUsages(for: .rc003).map(\.hidutilValue))
+            let allRC = Set(KR.pairs(for: .relay, model: .rc003).map(\.src))
+            let priorityOK = passMode == .secureInputPassthrough
+                && Set(passPairs.map(\.src)) == silentRC
+                && IOHIDOnlyFilter.allowedKeys(mode: passMode, suspended: false, model: .rc003).isEmpty
+                && pauseWinsMode == .secureInputPaused
+                && Set(pausePairs.map(\.src)) == allRC
+                && IOHIDOnlyFilter.allowedKeys(mode: pauseWinsMode, suspended: true, model: .rc003).isEmpty
+            expect(priorityOK,
+                   "关闭保护与暂停态优先级符合防泄漏铁律",
+                   "pass=\(passMode) pause=\(pauseWinsMode)")
         }
     }
 
@@ -3954,10 +4163,10 @@ enum SelfTest {
                    "菜单栏状态行在安全输入进入与退出时精确切换",
                    "on=\(statusOn) off=\(statusOff)")
 
-            expect(HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: true) == false
+            expect(HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: true) == true
                    && HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: false) == false
                    && HintBarCatalog.visible(overlayActive: false, layer: 2, secureInput: true) == true,
-                   "HintBarCatalog.visible 在安全输入基础态保持隐藏、仅在浮层或功能层激活时出现")
+                   "HintBarCatalog.visible 在浮层、功能层或安全输入保护态激活时显示")
 
             var cfg = defaultConfig()
             cfg.profiles["global"]?["menu"]?.tap = .macro(steps: [.text("sudo\n")])
@@ -3969,12 +4178,13 @@ enum SelfTest {
                 secureInput: false, connected: true, suspended: false,
                 config: cfg, profile: "global"
             )
-            let hasNative = hintsOn.contains { $0.text.contains("原生") }
-            let hasFuncMacro = hintsOn.contains { $0.keys.contains(.menu) }
-            let hasTV = hintsOn.contains { $0.keys.contains(.tv) }
-            expect(hasNative && hasFuncMacro && hasTV && hintsOff.isEmpty,
-                   "Secure Input 屏底提示条包含原生键、功能键宏摘要与 TV 入口，退出后为空",
-                   "count=\(hintsOn.count) native=\(hasNative) func=\(hasFuncMacro) tv=\(hasTV)")
+            let hasNativeCursor = hintsOn.contains { $0.keys == [.up, .down, .left, .right] && $0.text == "移动光标" }
+            let hasNativeOK = hintsOn.contains { $0.keys == [.ok] && $0.text == "确认" }
+            let hasNativeVol = hintsOn.contains { $0.keys == [.volUp, .volDown] && $0.text == "调音量" }
+            let hasPausedNotice = hintsOn.contains { $0.keys.isEmpty && $0.text == "安全输入中 · 其他键已暂停" }
+            expect(hasNativeCursor && hasNativeOK && hasNativeVol && hasPausedNotice && hintsOff.isEmpty,
+                   "Secure Input 屏底提示条仅展示真实可用原生键与暂停说明，退出后为空",
+                   "count=\(hintsOn.count) cursor=\(hasNativeCursor) ok=\(hasNativeOK) vol=\(hasNativeVol) notice=\(hasPausedNotice)")
 
             let issueOn = StatusIssue.current(degraded: false, missingPermission: nil,
                                               connected: true, suspended: false, secureInput: true)
@@ -4155,9 +4365,10 @@ enum SelfTest {
             let secGY = SecureInputTips.hintBarItems(
                 secureInput: true, connected: true, suspended: false,
                 config: defaultConfig(), profile: "global", model: .gy3le)
-            let secOK = secG9.contains { $0.keys.contains(.inputSource) }
-                && !secG9.contains { $0.keys.contains(.tv) }
-                && secGY.contains { $0.keys.contains(.star) }
+            let secOK = secG9.contains { $0.keys.contains(.mute) && $0.keys.contains(.volUp) }
+                && !secG9.contains { $0.keys.contains(.inputSource) || $0.keys.contains(.tv) }
+                && secGY.contains { $0.keys.contains(.mute) && $0.keys.contains(.volUp) }
+                && !secGY.contains { $0.keys.contains(.star) }
 
             expect(pickerOK && wheelOK && detailKeysOK && hintOK && extSymbolsOK && secOK,
                    "Google 扩展键在窗口选择器、App 轮盘与鼠标模式中闭环生效",
@@ -5300,6 +5511,43 @@ enum SelfTest {
             expect(caseAOK && caseBOK && caseCOK && caseDOK,
                    "层 2 禁用槽位过滤、详情来源与三处退出提示（含基础/锁定层 2/锁定层 3 + 瞬时层 2）",
                    "A=\(caseAOK) B=\(caseBOK)(\(exitB)) C=\(caseCOK)(\(exitCGlobal)/\(exitCAgy)) D=\(caseDOK)(\(exitD))")
+        }
+
+        // ===== V1.2.1 T05: 安全输入屏底真实可用原生键浮层与 showHintBar 即时显隐 =====
+        do {
+            let visOK = HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: true) == true
+                && HintBarCatalog.visible(overlayActive: false, layer: 0, secureInput: false) == false
+                && HintBarCatalog.visible(overlayActive: false, layer: 2, secureInput: false) == true
+                && HintBarCatalog.visible(overlayActive: true, layer: 0, secureInput: false) == true
+            let miItems = SecureInputTips.hintBarItems(model: .rc003)
+            let g9Items = SecureInputTips.hintBarItems(model: .g9n9n)
+            let miOK = miItems.count == 4
+                && miItems[0].keys == [.up, .down, .left, .right] && miItems[0].text == "移动光标"
+                && miItems[1].keys == [.ok] && miItems[1].text == "确认"
+                && miItems[2].keys == [.volUp, .volDown] && miItems[2].text == "调音量"
+                && miItems[3].keys.isEmpty && miItems[3].text == "安全输入中 · 其他键已暂停"
+                && miItems.allSatisfy { !SecureInputTips.containsEmoji($0.text) }
+            let g9OK = g9Items.count == 4
+                && g9Items[0].keys == [.up, .down, .left, .right] && g9Items[0].text == "移动光标"
+                && g9Items[1].keys == [.ok] && g9Items[1].text == "确认"
+                && g9Items[2].keys == [.volUp, .volDown, .mute] && g9Items[2].text == "音量/静音"
+                && g9Items[3].keys.isEmpty && g9Items[3].text == "安全输入中 · 其他键已暂停"
+                && g9Items.allSatisfy { !SecureInputTips.containsEmoji($0.text) }
+            let toggleOK = MainActor.assumeIsolated { () -> Bool in
+                let tmp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ac-t05-hintbar-\(UUID().uuidString).json")
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                let am = AppModel(configURL: tmp)
+                var refreshCalls = 0
+                am.onShowHintBarChanged = { _ in refreshCalls += 1 }
+                let orig = am.showHintBar
+                am.showHintBar = !orig
+                am.showHintBar = orig
+                return refreshCalls == 2
+            }
+            expect(visOK && miOK && g9OK && toggleOK,
+                   "安全输入屏底仅展示小米/Google 真实可用原生键（零 Emoji）且 showHintBar 开关即时联动",
+                   "vis=\(visOK) mi=\(miOK) g9=\(g9OK) toggle=\(toggleOK)")
         }
     }
 }

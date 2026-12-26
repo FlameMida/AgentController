@@ -293,35 +293,35 @@
   - `TapEngine.onVoiceSecureBlockChanged: ((Bool) -> Void)?`
   - `SecureInputTips.hintBarItems(model: RemoteModel) -> [HintBarCatalog.Hint]`
 
-- [ ] **步骤 1：写失败测试（直译 Spec 3 个 Scenario 的映射/协调器/浮层断言）**
+- [x] **步骤 1：写失败测试（直译 Spec 3 个 Scenario 的映射/协调器/浮层断言）**
 
   在 `SelfTest.swift`（`hid`、`health`、`ui` 套件）新增以下测试：
   1. 「安全输入映射矩阵、无 Tap 独立探测与 `oursSrcs` 所有权完整」（对应 Spec Scenario 1 案例 D/F）：测试小米 RC003（1 直读键）与 Google G9N9N/GY3LE（各 4 逻辑直读键）在 `.secureInputBase` 下方向/OK/音量±（及 Google 静音）原生、其余中转与语音键映 `F21`、源键全属 `.relay` `oursSrcs`、`IOHIDOnlyFilter.allowedKeys == []`、退出零残留；并验证 `makeTap()` 失败时 `TapEngine.start()` 仍执行初次探测、触发 `onVoiceSecureBlockChanged(true)` 且 `publishedSecureTip == false`。
   2. 「写前代际零写入拦截、`forceReinstall` 真实丢失修复、恢复失败防自旋、设备所有权保护与被迫卸载全清零」（对应 Spec Scenario 2）：案例 A 层 2 且 `showHintBar == true` 进入 `.secureInputBase` 自动退出层 2，屏底展示小米/Google 真实可用原生键（零 Emoji），开关 `showHintBar` 即时显隐；案例 B ① 首次安装失败后经 `healthCheck()`/`reinstallMapping` 成功自动补发 `onSecureInputChanged(true)`，② 缓存 `mappingInstalled == true` 但实际映射丢失（`mappingPresent() == false`）时，有效 `forceReinstall: true` 穿透重装成功，过期 `forceReinstall: true` 写前代际拦截零写入；案例 C 设备 A（保存 `F_A`）与设备 B（保存 `F_B`）：① `epoch = 11` B 先提交后 `epoch = 10` A 迟到执行对 A/B 均零写入，② 正常切 B 先恢复 `F_A` 再存 `F_B` 并装 B，③ A 写入中途目标切 B 自动再协调收敛至 B，④ 同代际 A 恢复持续失败保留 `F_A` 与所有权、清空缓存并撤回提示、且不触发立即再协调循环（重试调度次数 == 0）；案例 D `healthCheck()`、`recoverDisabledTap()` 被迫卸载或 `stop()` 立刻清空 `installedMode`/`installedDeviceIdentity` 并撤回 `publishedSecureTip = false`。
   3. 「关闭保护与暂停态优先级符合防泄漏铁律」（对应 Spec Scenario 3）：`secureInputTakeoverEnabled == false` 下，案例 A 未暂停进 `.secureInputPassthrough`（仅语音映 `F21`、`allowedKeys == []`、抑制屏底与菜单栏提示）；案例 B 已暂停仍最高优先进 `.secureInputPaused`（全部 `relayTable + silentUsages` 映 `F21`、`allowedKeys == []`）。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test hid health ui`
   预期：编译通过，上述测试在 `.secureInputBase` `Vol±` 仍被改映、`makeTap()` 失败未启探测、`forceReinstall`/过期任务拦截缺失、`HintBarCatalog.visible` 安全输入空闲返回 `false` 处失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 收口 `KeyRemapper.MappingMode` 为 4 态并更新 `nativeInSecureInput`（64 位与 32 位一致）；在 `hidutilLock` 内落地不可变 `(mode, device)` 参数与先恢复旧设备 `savedForeign` 再转移所有权的规则。
   2. 在 `TapEngine` 落地 `mappingStateEpoch`、写前代际校验（先于 `forceReinstall`）、三分支互斥收口协调器（分支 2 绝不立即重调度防自旋）、`commitUninstallAndRevokeTipLocked()`、`makeTap()` 失败仍独立启动 Secure Input 探测与 `onVoiceSecureBlockChanged`；将唤醒/`HealthMonitor`/手动重装统一传 `forceReinstall: true`。
   3. 更新 `IOHIDOnlyFilter.allowedKeys`、`.secureInputBase` 退出非基础态、`SecureInputTips.hintBarItems`、`HintBarCatalog.visible`、`showHintBar` 变动回调 `refreshIdleHintBar()` 以及 `GeneralPage`/`StatusIssue` 文案。
   4. 按 Spec §7 替换 `SelfTest.swift` 中旧 `.secureInputCaptured`、基础态全 F21、Google 安全输入音量改映与安全输入空闲 `HintBarCatalog.visible == false` 的过时断言，保留 `.secureInputPaused` 最高优先与 `oursSrcs` 第三方映射恢复回归。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test hid health ui`
   预期：全部通过（`SELF-TEST PASS`）。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T05): 收口安全输入四态映射、收敛式三分支设备协调器与屏底原生键提示条"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：安全输入四态映射矩阵/无 Tap 独立探测 + 写前代际/forceReinstall/三分支协调/所有权保护/被迫卸载 + 屏底真实原生键提示条与 showHintBar 联动 | 本地原生运行 2 组核心场景红（`matrix=false noTap=false`，协调器与所有权保护全红）；并发测 `midWriteHook` 时另发现并解耦 `modeStateLock` 与慢速 `hidutilLock` 避免状态切线程阻塞/重入死锁 | `feat(T05)`（本地原生核心校验 3/3 全绿 + 全仓非宏 `typecheck` 0 错误 + 零 Emoji）
 
 ---
 

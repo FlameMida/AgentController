@@ -1036,8 +1036,8 @@ final class OverlayCenter {
         }
     }
 
-    private func refreshIdleHintBar(overrideLayerState: MappingEngine.LayerState? = nil,
-                                    overrideSecureInput: Bool? = nil) {
+    func refreshIdleHintBar(overrideLayerState: MappingEngine.LayerState? = nil,
+                            overrideSecureInput: Bool? = nil) {
         guard active == nil else { return }
         guard let model else {
             hideHintBar()
@@ -1282,10 +1282,9 @@ enum HintBarCatalog {
         }
     }
 
-    /// 提示条出现时机：仅在浮层或功能层激活时展示；空闲安全输入状态仅由右下角精简胶囊提示，避免冗余遮挡。
+    /// 提示条出现时机：浮层、功能层或安全输入保护态激活时展示（遵守 model.showHintBar）。
     static func visible(overlayActive: Bool, layer: Int, secureInput: Bool = false) -> Bool {
-        _ = secureInput
-        return overlayActive || layer != 0
+        overlayActive || layer != 0 || secureInput
     }
 
     /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示，过滤 Action.none），数据与 HUD 同源。

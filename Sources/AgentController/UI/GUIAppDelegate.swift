@@ -328,6 +328,9 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.overlayCenter?.noteSecureInput(active)
             }
         }
+        model.onShowHintBarChanged = { [weak self] _ in
+            self?.overlayCenter?.refreshIdleHintBar()
+        }
         services.onActiveSceneChanged = { [weak self] scene in
             DispatchQueue.main.async {
                 self?.model.noteActiveScene(scene)

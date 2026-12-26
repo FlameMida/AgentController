@@ -60,41 +60,32 @@ enum KeyRemapper {
         table.map { ($0.src, $0.dst) } + silentTable
     }
 
-    /// hidutil 映射形态。relay = 正常中转表（tap 接管）；Secure Input 期间 tap 收不到事件，
-    /// 改用不依赖 tap 的形态，杜绝中转键直通前台。
-    enum MappingMode: Equatable {
+    /// hidutil 映射四态。relay = 正常中转表（tap 接管）；Secure Input 期间 tap 收不到事件，
+    /// 改用不依赖 tap 的安全形态，杜绝中转键直通前台。
+    enum MappingMode: Equatable, Sendable {
         case relay                  // 正常：全部中转，tap 吞键喂引擎
-        case secureInputBase        // Secure Input 基础态：方向/OK/音量回原生，其余功能键静默（经 IOHID 路由）
-        case secureInputCaptured    // Secure Input 捕获态（层2/浮层/鼠标模式）：全 11 主控键静默，非语音键经 IOHID 路由
-        case secureInputPaused      // Secure Input + 暂停遥控：遥控键全部静默（保持 D9 暂停语义）
-        case secureInputPassthrough // Secure Input + 关闭混合接管：仅保语音键静默防密码框泄漏 F5，其余键原生直通
+        case secureInputBase        // Secure Input 保护态：方向/OK/音量±（及 Google 静音）回原生，其余中转与语音映 F21 静默
+        case secureInputPaused      // Secure Input + 暂停遥控：遥控键全部静默（最高优先）
+        case secureInputPassthrough // Secure Input + 关闭防误触保护：仅保语音键静默防密码框泄漏 F5，其余原生直通
     }
 
     /// 无系统行为的静默目标：F21（macOS 无虚拟键码，系统不产键盘事件，见 silentTable）。
     static let inertUsage: UInt32 = 0x70
     static let inertUsage64: UInt64 = 0x700000070
 
-    /// Secure Input 基础态回到原生的键：方向/OK/静音维持系统原生语义，
-    /// 音量键与其他功能键一样改映 F21 并由 IOHID 监听接管（短按仍走 ActionRunner 调系统音量，
-    /// 长按/双击绑定的宏在安全输入中也可正常触发）。
-    static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .mute]
+    /// Secure Input 保护态维持系统原生的键：方向/OK/音量±（及 Google 静音）由 macOS 内核直接处理；
+    /// 其余功能键与语音键改映 F21 静默，杜绝中转键泄漏。
+    static let nativeInSecureInput: Set<RemoteKey> = [.up, .down, .left, .right, .ok, .volUp, .volDown, .mute]
 
-    /// 两层判定优先级：!secureInput 恒返回 .relay（常规暂停由 TapEngine 直接吞弃，不重装 hidutil）；
+    /// 四态判定优先级：!secureInput 恒返回 .relay（常规暂停由 TapEngine 直接吞弃，不重装 hidutil）；
     /// 仅在 secureInput == true 内按 suspended(.secureInputPaused) > !takeoverEnabled(.secureInputPassthrough)
-    /// > captured(.secureInputCaptured) > .secureInputBase 判定。
+    /// > .secureInputBase 判定。
     static func mappingMode(secureInput: Bool,
                             suspended: Bool,
-                            captured: Bool = false,
                             takeoverEnabled: Bool = true) -> MappingMode {
         guard secureInput else { return .relay }
         if suspended { return .secureInputPaused }
-        guard takeoverEnabled else { return .secureInputPassthrough }
-        return captured ? .secureInputCaptured : .secureInputBase
-    }
-
-    /// 分流快照是否处于非基础捕获态（锁定/瞬时层、浮层捕获、鼠标模式）。
-    static func isCaptured(route: TapRoute) -> Bool {
-        route.effectiveLayer != 0 || route.uiCapture || route.mouseCapture
+        return takeoverEnabled ? .secureInputBase : .secureInputPassthrough
     }
 
     /// 64 位双页 (src, dst) 映射对（按形态与活跃遥控器型号生成）。
@@ -111,7 +102,7 @@ enum KeyRemapper {
                 guard !nativeInSecureInput.contains(entry.key) else { return [] }
                 return entry.sources.map { ($0.hidutilValue, inertUsage64) }
             } + silent
-        case .secureInputCaptured, .secureInputPaused:
+        case .secureInputPaused:
             return relay.flatMap { entry in
                 entry.sources.map { ($0.hidutilValue, inertUsage64) }
             } + silent
@@ -134,45 +125,46 @@ enum KeyRemapper {
         case .secureInputBase:
             return table.compactMap { nativeInSecureInput.contains($0.key) ? nil : ($0.src, inertUsage) }
                 + silentTable
-        case .secureInputCaptured, .secureInputPaused:
+        case .secureInputPaused:
             return table.map { ($0.src, inertUsage) } + silentTable
         case .secureInputPassthrough:
             return silentTable
         }
     }
 
-    /// 当前映射形态与型号（hidutilLock 保护；install / mappingPresent 按它写入与校验）。
-    nonisolated(unsafe) private static var currentMode: MappingMode = .relay
-    nonisolated(unsafe) private static var currentModel: RemoteModel = .rc003
-    /// 当前已写入 hidutil 的设备 matching 串与型号（用于跨设备切换与断连后精准卸载）。
+    /// 当前映射形态与型号（独立于慢速 hidutil 子进程锁，避免状态切换线程被 hidutil I/O 阻塞）。
+    private static let modeStateLock = OSAllocatedUnfairLock(initialState: (mode: MappingMode.relay, model: RemoteModel.rc003))
+    /// 当前已写入 hidutil 的设备身份与形态（hidutilLock 保护，用于跨设备所有权保护与断连后精准卸载）。
     nonisolated(unsafe) private static var installedMatching: String?
     nonisolated(unsafe) private static var installedModel: RemoteModel = .rc003
+    nonisolated(unsafe) private static var installedDevice: DeviceIdentity?
+    nonisolated(unsafe) private static var installedMode: MappingMode = .relay
 
     /// 切换映射形态（只改目标，不写 hidutil；调用方随后按需 install）。返回是否有变化。
     @discardableResult
     static func setMode(_ mode: MappingMode) -> Bool {
-        hidutilLock.lock(); defer { hidutilLock.unlock() }
-        guard currentMode != mode else { return false }
-        currentMode = mode
-        return true
+        modeStateLock.withLock { st in
+            guard st.mode != mode else { return false }
+            st.mode = mode
+            return true
+        }
     }
 
     static var mode: MappingMode {
-        hidutilLock.lock(); defer { hidutilLock.unlock() }
-        return currentMode
+        modeStateLock.withLock { $0.mode }
     }
 
     @discardableResult
     static func setModel(_ model: RemoteModel) -> Bool {
-        hidutilLock.lock(); defer { hidutilLock.unlock() }
-        guard currentModel != model else { return false }
-        currentModel = model
-        return true
+        modeStateLock.withLock { st in
+            guard st.model != model else { return false }
+            st.model = model
+            return true
+        }
     }
 
     static var activeModel: RemoteModel {
-        hidutilLock.lock(); defer { hidutilLock.unlock() }
-        return currentModel
+        modeStateLock.withLock { $0.model }
     }
 
     /// 方向键 → 原生方向键 keycode（就地改写放行用）。
@@ -296,15 +288,17 @@ enum KeyRemapper {
         #"{"HIDKeyboardModifierMappingSrc":\#(src),"HIDKeyboardModifierMappingDst":\#(dst)}"#
     }
 
-    private static func installLocked(matching targetMatch: String,
-                                      model targetModel: RemoteModel,
+    private static func installLocked(mode: MappingMode,
+                                      device: DeviceIdentity,
                                       runner: HidutilRunner) -> Bool {
+        let targetMatch = device.hidutilMatching
+        let targetModel = device.model
         guard saveExistingMappingIfNeeded(matching: targetMatch, model: targetModel, runner: runner),
               let snap = savedForeign, snap.matching == targetMatch else {
             log?("hidutil 映射安装跳过：无法确认设备现有映射（健康检查会重试）")
             return false
         }
-        var entries = pairs(for: currentMode, model: targetModel).map {
+        var entries = pairs(for: mode, model: targetModel).map {
             entryJSON(src: $0.src, dst: $0.dst)
         }
         entries += snap.pairs.map { entryJSON(src: $0.src, dst: $0.dst) }
@@ -313,7 +307,12 @@ enum KeyRemapper {
         if ok {
             installedMatching = targetMatch
             installedModel = targetModel
-            currentModel = targetModel
+            installedDevice = device
+            installedMode = mode
+            modeStateLock.withLock { st in
+                st.mode = mode
+                st.model = targetModel
+            }
         } else {
             if installedMatching != targetMatch, savedForeign?.matching == targetMatch {
                 savedForeign = nil
@@ -332,7 +331,10 @@ enum KeyRemapper {
                              "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
             if ok {
                 savedForeign = nil
-                if installedMatching == targetMatch { installedMatching = nil }
+                if installedMatching == targetMatch {
+                    installedMatching = nil
+                    installedDevice = nil
+                }
             } else {
                 log?("hidutil 映射恢复失败")
             }
@@ -350,43 +352,97 @@ enum KeyRemapper {
         let ok = runner(["property", "--matching", targetMatch,
                          "--set", #"{"UserKeyMapping":[\#(entries.joined(separator: ","))]}"#], false).ok
         if ok {
-            if installedMatching == targetMatch { installedMatching = nil }
+            if installedMatching == targetMatch {
+                installedMatching = nil
+                installedDevice = nil
+            }
         } else {
             log?("hidutil 映射恢复失败")
         }
         return ok
     }
 
-    /// 安装重映射（幂等）。保留设备原有的第三方映射条目共存。
-    /// 快照未能建立（现有映射读不到）时拒绝安装——绝不在未知现状上整表覆盖。
-    @discardableResult
-    static func install(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool {
-        hidutilLock.lock(); defer { hidutilLock.unlock() }
-        let targetMatch = matching
-        let targetModel = RemoteIdentity.activeModel
-        return installLocked(matching: targetMatch, model: targetModel, runner: runner)
+    /// 设备身份值对象（供不可变安装与收敛式设备协调器使用）。
+    struct DeviceIdentity: Equatable, Sendable {
+        let model: RemoteModel
+        let vendorID: Int
+        let productID: Int
+
+        var hidutilMatching: String {
+            RemoteIdentity.hidutilMatching(vendorID: vendorID, productID: productID)
+        }
+
+        static var current: DeviceIdentity {
+            let snap = RemoteIdentity.snapshot()
+            return DeviceIdentity(model: snap.activeModel, vendorID: snap.vendorID, productID: snap.productID)
+        }
+
+        init(model: RemoteModel, vendorID: Int, productID: Int) {
+            self.model = model
+            self.vendorID = vendorID
+            self.productID = productID
+        }
+
+        init(detected: DetectedRemote) {
+            self.model = detected.model
+            self.vendorID = detected.vendorID
+            self.productID = detected.productID
+        }
     }
 
-    /// 跨设备切换：先对旧已安装设备恢复 savedForeign 并清快照，再切换活跃身份并对新设备安装 64 位双页映射。
+    /// 不可变目标安装入口（hidutilLock 内保护旧设备 savedForeign 所有权）：
+    /// 若当前已安装在另一设备上，必须先完整恢复旧设备 savedForeign 成功后再接管新设备；
+    /// 旧设备恢复失败时保留其 savedForeign 与所有权、对新设备零写入并返回 (false, installedMode, oldDevice)。
+    @discardableResult
+    static func install(mode: MappingMode,
+                        device: DeviceIdentity,
+                        runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> (installedOK: Bool, actualMode: MappingMode, actualDevice: DeviceIdentity) {
+        hidutilLock.lock(); defer { hidutilLock.unlock() }
+        let targetMatch = device.hidutilMatching
+        if let oldMatch = installedMatching, oldMatch != targetMatch {
+            let oldDev = installedDevice ?? DeviceIdentity(model: installedModel,
+                                                           vendorID: RemoteIdentity.vendorID,
+                                                           productID: RemoteIdentity.productID)
+            let restored = uninstallLocked(matching: oldMatch, model: installedModel, runner: runner)
+            guard restored else {
+                log?("旧设备 \(oldDev.model.modelCode) 映射恢复失败，保留其 savedForeign 与所有权，暂不写入新设备 \(device.model.modelCode)")
+                return (false, installedMode, oldDev)
+            }
+        }
+        RemoteIdentity.activateDetected(DetectedRemote(model: device.model,
+                                                       vendorID: device.vendorID,
+                                                       productID: device.productID,
+                                                       productName: nil))
+        let ok = installLocked(mode: mode, device: device, runner: runner)
+        if ok {
+            return (true, mode, device)
+        }
+        return (false, installedDevice != nil ? installedMode : mode, installedDevice ?? device)
+    }
+
+    /// 安装重映射（幂等，兼容旧调用方）。保留设备原有的第三方映射条目共存。
+    @discardableResult
+    static func install(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool {
+        install(mode: mode, device: DeviceIdentity.current, runner: runner).installedOK
+    }
+
+    /// 跨设备切换（显式不可变模式与设备参数）。
+    @discardableResult
+    static func switchDevice(to detected: DetectedRemote,
+                             mode: MappingMode,
+                             runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> (installedOK: Bool, actualMode: MappingMode, actualDevice: DeviceIdentity) {
+        install(mode: mode, device: DeviceIdentity(detected: detected), runner: runner)
+    }
+
+    /// 跨设备切换（兼容旧调用方）。
     @discardableResult
     static func switchDevice(vendorID: Int,
                              productID: Int,
                              model: RemoteModel,
                              runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool {
-        hidutilLock.lock(); defer { hidutilLock.unlock() }
-        let targetMatch = RemoteIdentity.hidutilMatching(vendorID: vendorID, productID: productID)
-        if let oldMatch = installedMatching, oldMatch != targetMatch || installedModel != model {
-            _ = uninstallLocked(matching: oldMatch, model: installedModel, runner: runner)
-            // 跨设备时旧快照仅属于旧设备；即使旧设备已断连导致还原失败，也绝不把旧快照写入新设备。
-            if oldMatch != targetMatch {
-                savedForeign = nil
-                installedMatching = nil
-            }
-        }
-        RemoteIdentity.activateDetected(DetectedRemote(model: model, vendorID: vendorID,
-                                                       productID: productID, productName: nil))
-        currentModel = model
-        return installLocked(matching: targetMatch, model: model, runner: runner)
+        install(mode: mode,
+                device: DeviceIdentity(model: model, vendorID: vendorID, productID: productID),
+                runner: runner).installedOK
     }
 
     // MARK: - 稳定性专项消费接口（HealthMonitor 用：只读查询 + 异常退出残留清理）
@@ -470,11 +526,13 @@ enum KeyRemapper {
     /// HealthMonitor 周期校验用，判据见 mappingSatisfied（缺失/错目标/重复即不在位）。
     static func mappingPresent(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool? {
         hidutilLock.lock(); defer { hidutilLock.unlock() }
+        let snap = modeStateLock.withLock { $0 }
         let targetMatch = installedMatching ?? matching
-        let targetModel = installedMatching != nil ? installedModel : currentModel
+        let targetModel = installedMatching != nil ? installedModel : snap.model
+        let expectedMode = installedMatching != nil ? installedMode : snap.mode
         let r = runner(["property", "--matching", targetMatch, "--get", "UserKeyMapping"], true)
         guard r.ok, let pairs = parseUserKeyMapping(r.output) else { return nil }
-        return mappingSatisfied(pairs, mode: currentMode, model: targetModel)
+        return mappingSatisfied(pairs, mode: expectedMode, model: targetModel)
     }
 
     /// 恢复设备原有映射。持有快照 → 写回快照，成功后清除（防服务重启恢复过期状态）；
@@ -482,8 +540,9 @@ enum KeyRemapper {
     @discardableResult
     static func uninstall(runner: HidutilRunner = KeyRemapper.defaultHidutilRunner) -> Bool {
         hidutilLock.lock(); defer { hidutilLock.unlock() }
+        let snap = modeStateLock.withLock { $0 }
         let targetMatch = installedMatching ?? matching
-        let targetModel = installedMatching != nil ? installedModel : currentModel
+        let targetModel = installedMatching != nil ? installedModel : snap.model
         return uninstallLocked(matching: targetMatch, model: targetModel, runner: runner)
     }
 }
@@ -504,14 +563,35 @@ final class TapEngine: @unchecked Sendable {
     var onMappingState: ((Bool) -> Void)?
     /// 映射形态、暂停态或活跃遥控器型号变化回调（IOHIDOnlyFilter 动态路由接线）。
     var onMappingModeChanged: ((KeyRemapper.MappingMode, Bool, RemoteModel) -> Void)?
-    /// Secure Input 激活态变化回调（UI Tips 接线）。
+    /// Secure Input 激活态变化回调（UI Tips 接线，仅在 .secureInputBase 实际安装提交后差量广播）。
     var onSecureInputChanged: ((Bool) -> Void)?
+    /// Secure Input 对语音全链路的独立门控回调（即使 makeTap() 失败仍独立探测推送）。
+    var onVoiceSecureBlockChanged: ((Bool) -> Void)?
+    /// 进入 .secureInputBase 时退出非基础态回调。
+    var onEnterSecureInputBase: (() -> Void)?
+    /// 可注入 hidutil 执行器（生产默认系统 hidutil，单测可注入模拟表）。
+    var hidutilRunner: KeyRemapper.HidutilRunner = KeyRemapper.defaultHidutilRunner
+    /// 可注入 tap 构造器（nil 走真实 makeTap；单测返回 nil 模拟无辅助功能权限）。
+    var tapFactory: (() -> (CFMachPort, CFRunLoopSource?)?)?
+    /// 单测注入 tap 存活态（nil 读取真实 tap != nil）。
+    var isTapActiveForTest: (() -> Bool)?
+    /// 单测观察再协调调度次数。
+    var onReconcileScheduled: ((UInt64?, Bool) -> Void)?
+    /// 可选再协调调度器（nil 走生产 healthQueue.async；单测可注入以确定性推进）。
+    var reconcileScheduler: ((UInt64?, Bool) -> Void)?
+
+    var currentMappingStateEpoch: UInt64 { stateLock.withLock { $0.mappingStateEpoch } }
+    var currentInstalledMode: KeyRemapper.MappingMode? { stateLock.withLock { $0.installedMode } }
+    var currentInstalledDeviceIdentity: KeyRemapper.DeviceIdentity? { stateLock.withLock { $0.installedDeviceIdentity } }
+    var currentPublishedSecureTip: Bool { stateLock.withLock { $0.publishedSecureTip } }
+    var isSecureTimerRunning: Bool { healthQueue.sync { secureTimer != nil } }
+
     /// tap 与 run-loop source：生命周期操作（start/stop/暂停/重装/健康检查）全部
     /// 串行在 healthQueue 上执行（start/stop 用 sync 投递），杜绝 stop 后残留重装。
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
-    /// 按压锁存（tap 回调线程写，健康检查/复位线程可能清空，锁保护）。
+    /// 按压锁存与收敛式协调器状态（严守锁序：modeTransitionLock -> stateLock -> hidutilLock）。
     private struct PressState {
         /// 当前按压走「原生改写放行」路径的方向键。
         var nativeHeld: Set<RemoteKey> = []
@@ -521,45 +601,230 @@ final class TapEngine: @unchecked Sendable {
         var suspended = false
         /// Secure Input 是否生效（轮询结果；期间 tap 收不到按键，映射切安全形态）。
         var secureInput = false
-        /// 引擎是否处于非基础捕获态（层2/浮层/鼠标模式）；Secure Input 期间用于热切全键静默。
-        var captured = false
-        /// 通用页「Secure Input 混合安全接管与非抢焦提示」开关；false 时退回纯原生直通（仅保语音键静默）。
+        /// 通用页「Secure Input 防误触保护与提示」开关；false 时退回纯原生直通（仅保语音键静默）。
         var takeoverEnabled = true
         /// 当前活跃遥控器型号（用于动态反查 F15/F16 与 IOHIDOnlyFilter 路由）。
         var model: RemoteModel = RemoteIdentity.activeModel
+        /// 收敛式设备协调器代际与目标/实装状态。
+        var mappingStateEpoch: UInt64 = 1
+        var targetMode: KeyRemapper.MappingMode = .relay
+        var targetDeviceIdentity: KeyRemapper.DeviceIdentity = .current
+        var installedMode: KeyRemapper.MappingMode? = nil
+        var installedDeviceIdentity: KeyRemapper.DeviceIdentity? = nil
+        var publishedSecureTip = false
+        var lastPublishedVoiceSecureBlock = false
     }
     private let stateLock = OSAllocatedUnfairLock(initialState: PressState())
     /// 串行化「PressState 更新 → KeyRemapper.setMode → onMappingModeChanged」的过渡锁：
-    /// 杜绝 mapping 队列（setSuspended/setCaptured）与 healthQueue（applySecureInput）跨线程交错导致
-    /// KeyRemapper.currentMode 与 IOHIDOnlyFilter 路由错配或暂停态泄漏。
     /// 严格锁序：modeTransitionLock -> stateLock -> KeyRemapper.hidutilLock -> IOHIDOnlyFilter.allowedLock。
+    /// 绝不持有 hidutilLock 后反向获取 stateLock。
     private let modeTransitionLock = NSLock()
 
-    /// 在 modeTransitionLock 保护下原子更新状态并同步 KeyRemapper.mode/model 与 IOHIDOnlyFilter 路由。
-    private func applyModeTransition(
-        _ mutate: (inout PressState) -> Bool
-    ) -> (changed: Bool, mode: KeyRemapper.MappingMode, suspended: Bool, secure: Bool, captured: Bool, effectiveSecureTip: Bool, model: RemoteModel, modeChanged: Bool) {
-        modeTransitionLock.lock()
-        defer { modeTransitionLock.unlock() }
-        let snap: (changed: Bool, secure: Bool, suspended: Bool, captured: Bool, takeover: Bool, model: RemoteModel) = stateLock.withLock { st in
-            let didChange = mutate(&st)
-            return (didChange, st.secureInput, st.suspended, st.captured, st.takeoverEnabled, st.model)
-        }
-        let newMode = KeyRemapper.mappingMode(secureInput: snap.secure,
-                                              suspended: snap.suspended,
-                                              captured: snap.captured,
-                                              takeoverEnabled: snap.takeover)
-        let effectiveTip = snap.secure && snap.takeover
-        guard snap.changed else {
-            return (false, newMode, snap.suspended, snap.secure, snap.captured, effectiveTip, snap.model, false)
-        }
-        let modeChanged = KeyRemapper.setMode(newMode)
-        _ = KeyRemapper.setModel(snap.model)
-        onMappingModeChanged?(newMode, snap.suspended, snap.model)
-        return (true, newMode, snap.suspended, snap.secure, snap.captured, effectiveTip, snap.model, modeChanged)
+    private struct ModeTransitionResult {
+        let changed: Bool
+        let targetChanged: Bool
+        let epoch: UInt64
+        let mode: KeyRemapper.MappingMode
+        let device: KeyRemapper.DeviceIdentity
+        let suspended: Bool
+        let secure: Bool
+        let voiceSecureBlockChange: Bool?
+        let enteredSecureBase: Bool
     }
 
-    /// 热更新 Secure Input 混合安全接管偏好：若当前正处于 Secure Input，即时切换 hidutil/IOHID 形态与提示可见性。
+    /// 在 modeTransitionLock 保护下原子更新状态、推进 mappingStateEpoch 并同步 IOHIDOnlyFilter 路由。
+    private func applyModeTransition(_ mutate: (inout PressState) -> Bool) -> ModeTransitionResult {
+        modeTransitionLock.lock()
+        let snap: ModeTransitionResult = stateLock.withLock { st in
+            let prevMode = st.targetMode
+            let prevDevice = st.targetDeviceIdentity
+            let didChange = mutate(&st)
+            let newMode = KeyRemapper.mappingMode(secureInput: st.secureInput,
+                                                  suspended: st.suspended,
+                                                  takeoverEnabled: st.takeoverEnabled)
+            st.targetMode = newMode
+            st.model = st.targetDeviceIdentity.model
+            let targetChanged = (newMode != prevMode) || (st.targetDeviceIdentity != prevDevice)
+            if targetChanged {
+                st.mappingStateEpoch &+= 1
+            }
+            let nextVoiceBlock = st.secureInput && st.takeoverEnabled
+            let voiceBlockChange: Bool?
+            if nextVoiceBlock != st.lastPublishedVoiceSecureBlock {
+                st.lastPublishedVoiceSecureBlock = nextVoiceBlock
+                voiceBlockChange = nextVoiceBlock
+            } else {
+                voiceBlockChange = nil
+            }
+            let enteredSecureBase = (newMode == .secureInputBase && prevMode != .secureInputBase)
+            return ModeTransitionResult(
+                changed: didChange || targetChanged,
+                targetChanged: targetChanged,
+                epoch: st.mappingStateEpoch,
+                mode: newMode,
+                device: st.targetDeviceIdentity,
+                suspended: st.suspended,
+                secure: st.secureInput,
+                voiceSecureBlockChange: voiceBlockChange,
+                enteredSecureBase: enteredSecureBase
+            )
+        }
+        if snap.changed {
+            _ = KeyRemapper.setMode(snap.mode)
+            _ = KeyRemapper.setModel(snap.device.model)
+            onMappingModeChanged?(snap.mode, snap.suspended, snap.device.model)
+        }
+        modeTransitionLock.unlock()
+
+        if let voiceBlock = snap.voiceSecureBlockChange {
+            onVoiceSecureBlockChanged?(voiceBlock)
+        }
+        if snap.enteredSecureBase {
+            router?.exitNonBaseModes(reason: "进入安全输入保护态")
+            onEnterSecureInputBase?()
+        }
+        return snap
+    }
+
+    private func scheduleReconcile(expectedEpoch: UInt64?, forceReinstall: Bool) {
+        onReconcileScheduled?(expectedEpoch, forceReinstall)
+        if let custom = reconcileScheduler {
+            custom(expectedEpoch, forceReinstall)
+            return
+        }
+        healthQueue.async { [weak self] in
+            self?.reconcileMappingOnHealthQueue(expectedEpoch: expectedEpoch, forceReinstall: forceReinstall)
+        }
+    }
+
+    /// 更新协调器目标设备（推进 mappingStateEpoch，但不直接调度写入，供 switchRemoteDevice 与确定性单测共用）。
+    @discardableResult
+    func setTargetDeviceForReconcile(_ device: KeyRemapper.DeviceIdentity) -> UInt64 {
+        let res = applyModeTransition { st in
+            guard st.targetDeviceIdentity != device else { return false }
+            st.targetDeviceIdentity = device
+            st.model = device.model
+            return true
+        }
+        return res.epoch
+    }
+
+    /// 收敛式串行设备协调器（在 healthQueue 上执行）：
+    /// Step 1 写前代际校验（先于 forceReinstall） → Step 2 锁外执行不可变目标写入 → Step 3 严格三分支互斥收口。
+    func reconcileMappingOnHealthQueue(expectedEpoch: UInt64?, forceReinstall: Bool) {
+        let tapActive = isTapActiveForTest?() ?? (tap != nil)
+        enum PreCheck {
+            case stale
+            case noTap
+            case alreadyConverged
+            case write(epoch: UInt64, mode: KeyRemapper.MappingMode, device: KeyRemapper.DeviceIdentity)
+        }
+        let pre: PreCheck = stateLock.withLock { st in
+            // 写前代际校验必须先于 forceReinstall 与任何 hidutil 写入，确保过期任务对任何设备零写入。
+            if let expectedEpoch, expectedEpoch != st.mappingStateEpoch {
+                return .stale
+            }
+            guard tapActive else {
+                return .noTap
+            }
+            if !forceReinstall,
+               st.mappingInstalled,
+               st.installedMode == st.targetMode,
+               st.installedDeviceIdentity == st.targetDeviceIdentity {
+                return .alreadyConverged
+            }
+            return .write(epoch: st.mappingStateEpoch, mode: st.targetMode, device: st.targetDeviceIdentity)
+        }
+
+        switch pre {
+        case .stale, .alreadyConverged:
+            return
+        case .noTap:
+            commitUninstallAndRevokeTipLocked()
+            return
+        case .write(let epoch, let mode, let device):
+            // Step 2：释放 stateLock 后执行不可变目标安装（hidutilLock 内先恢复旧设备 savedForeign 再切换）
+            let result = KeyRemapper.install(mode: mode, device: device, runner: hidutilRunner)
+
+            // Step 3：严格三分支互斥收口
+            enum PostDecision {
+                case epochDrifted(revokeTip: Bool)
+                case sameEpochFailed(revokeTip: Bool)
+                case sameEpochSucceeded(tipDelta: Bool?)
+            }
+            let decision: PostDecision = stateLock.withLock { st in
+                if epoch != st.mappingStateEpoch {
+                    // 分支 1：写入期间目标再变 → 清缓存、按需撤回提示并立即再调度一次收敛至最新目标
+                    st.installedMode = nil
+                    st.installedDeviceIdentity = nil
+                    st.mappingInstalled = false
+                    let revoke = st.publishedSecureTip
+                    if revoke { st.publishedSecureTip = false }
+                    return .epochDrifted(revokeTip: revoke)
+                }
+                if !result.installedOK
+                    || result.actualMode != st.targetMode
+                    || result.actualDevice != st.targetDeviceIdentity {
+                    // 分支 2：同代际安装或旧设备恢复失败 → 保留 KeyRemapper 内旧设备 savedForeign 与所有权，
+                    // 清本侧缓存并撤回提示，绝不立即再调度（交由既有 30s HealthMonitor 周期重试防自旋）。
+                    st.installedMode = nil
+                    st.installedDeviceIdentity = nil
+                    st.mappingInstalled = false
+                    let revoke = st.publishedSecureTip
+                    if revoke { st.publishedSecureTip = false }
+                    return .sameEpochFailed(revokeTip: revoke)
+                }
+                // 分支 3：同代际写入成功且实装目标完全一致 → 提交并按 .secureInputBase 差量广播安全提示
+                st.installedMode = result.actualMode
+                st.installedDeviceIdentity = result.actualDevice
+                st.mappingInstalled = true
+                let desiredTip = (result.actualMode == .secureInputBase)
+                let tipDelta: Bool?
+                if st.publishedSecureTip != desiredTip {
+                    st.publishedSecureTip = desiredTip
+                    tipDelta = desiredTip
+                } else {
+                    tipDelta = nil
+                }
+                return .sameEpochSucceeded(tipDelta: tipDelta)
+            }
+
+            switch decision {
+            case .epochDrifted(let revokeTip):
+                onMappingState?(false)
+                if revokeTip { onSecureInputChanged?(false) }
+                scheduleReconcile(expectedEpoch: nil, forceReinstall: false)
+            case .sameEpochFailed(let revokeTip):
+                onMappingState?(false)
+                if revokeTip { onSecureInputChanged?(false) }
+            case .sameEpochSucceeded(let tipDelta):
+                onMappingState?(true)
+                if let tipDelta { onSecureInputChanged?(tipDelta) }
+            }
+        }
+    }
+
+    /// 统一卸载/停止收尾（healthCheck / recoverDisabledTap 被迫卸载或 stop()）：
+    /// 同步清空 installedMode / installedDeviceIdentity / mappingInstalled 并立刻撤回 publishedSecureTip。
+    func commitUninstallAndRevokeTipLocked(skipHidutilUninstall: Bool = false) {
+        if !skipHidutilUninstall {
+            _ = KeyRemapper.uninstall(runner: hidutilRunner)
+        }
+        let revokeTip = stateLock.withLock { st -> Bool in
+            st.installedMode = nil
+            st.installedDeviceIdentity = nil
+            st.mappingInstalled = false
+            let wasTip = st.publishedSecureTip
+            st.publishedSecureTip = false
+            return wasTip
+        }
+        if revokeTip {
+            onSecureInputChanged?(false)
+        }
+        onMappingState?(false)
+    }
+
+    /// 热更新 Secure Input 防误触保护偏好：若当前正处于 Secure Input，即时经协调器切换映射形态与提示。
     func setSecureInputTakeoverEnabled(_ enabled: Bool) {
         let res = applyModeTransition { st in
             guard st.takeoverEnabled != enabled else { return false }
@@ -567,66 +832,56 @@ final class TapEngine: @unchecked Sendable {
             return true
         }
         guard res.changed else { return }
-        if res.secure {
-            onSecureInputChanged?(res.effectiveSecureTip)
-        }
-        guard res.modeChanged else { return }
-        healthQueue.async { [weak self] in
-            guard let self, self.tap != nil,
-                  self.stateLock.withLock({ $0.mappingInstalled }) else { return }
-            let ok = KeyRemapper.install()
-            self.stateLock.withLock { $0.mappingInstalled = ok }
-            self.onMappingState?(ok)
-            self.delegate?.hidLog(ok
-                ? "Secure Input 接管偏好同步完成（当前形态：\(KeyRemapper.mode)）"
-                : "Secure Input 接管偏好切换映射失败")
-        }
+        guard res.targetChanged else { return }
+        scheduleReconcile(expectedEpoch: res.epoch, forceReinstall: false)
     }
 
     /// 切换活跃遥控器型号并同步 TapEngine / KeyRemapper / IOHIDOnlyFilter。
     func setActiveModel(_ model: RemoteModel) {
         _ = applyModeTransition { st in
-            guard st.model != model else { return false }
+            guard st.model != model || st.targetDeviceIdentity.model != model else { return false }
             st.model = model
+            st.targetDeviceIdentity = KeyRemapper.DeviceIdentity(
+                model: model,
+                vendorID: st.targetDeviceIdentity.vendorID,
+                productID: st.targetDeviceIdentity.productID
+            )
             return true
         }
     }
 
-    /// 检测到设备接入/切换：在 healthQueue 上串行卸载旧设备快照并安装新设备双页映射。
+    /// 检测到设备接入/切换：更新目标设备与代际，在 healthQueue 上串行协调卸载旧设备快照并安装新设备双页映射。
     func switchRemoteDevice(_ detected: DetectedRemote, reason: String = "设备自动识别") {
-        setActiveModel(detected.model)
+        let targetDevice = KeyRemapper.DeviceIdentity(detected: detected)
+        let epoch = setTargetDeviceForReconcile(targetDevice)
         healthQueue.async { [weak self] in
             guard let self else { return }
             self.resetPressState()
-            if self.tap == nil {
+            let tapActive = self.isTapActiveForTest?() ?? (self.tap != nil)
+            if !tapActive {
                 RemoteIdentity.activateDetected(detected)
                 _ = KeyRemapper.setModel(detected.model)
                 return
             }
-            let ok = KeyRemapper.switchDevice(vendorID: detected.vendorID,
-                                              productID: detected.productID,
-                                              model: detected.model)
-            self.stateLock.withLock { $0.mappingInstalled = ok }
-            self.onMappingState?(ok)
+            self.reconcileMappingOnHealthQueue(expectedEpoch: epoch, forceReinstall: false)
+            let ok = self.stateLock.withLock { $0.mappingInstalled }
             self.delegate?.hidLog(ok ? "hidutil 已切换并安装 \(detected.model.modelCode) 双页映射（\(reason)）"
                                      : "hidutil 切换 \(detected.model.modelCode) 映射失败（\(reason)）")
         }
     }
 
-    /// TAP 就绪/重建时在 healthQueue 上统一探测 Secure Input、同步模式与路由、安装映射并启动轮询。
-    private func syncSecureStateOnTapReadyLocked() -> (installed: Bool, secure: Bool) {
+    /// TAP 就绪/重建时在 healthQueue 上统一探测 Secure Input、同步目标态、强制协调安装映射并启动轮询。
+    private func syncSecureStateOnTapReadyLocked() -> (installed: Bool, secureTip: Bool) {
         let secure = secureInputProbe()
-        let captured = router.map { KeyRemapper.isCaptured(route: $0.tapRoute) } ?? false
-        let res = applyModeTransition { st in
+        _ = applyModeTransition { st in
             st.secureInput = secure
-            st.captured = captured
+            st.targetDeviceIdentity = KeyRemapper.DeviceIdentity.current
             return true
         }
-        let ok = KeyRemapper.install()
-        stateLock.withLock { $0.mappingInstalled = ok }
+        reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: true)
         startHealthTimerOnce()
         startSecureTimerOnce()
-        return (ok, res.effectiveSecureTip)
+        return stateLock.withLock { ($0.mappingInstalled, $0.publishedSecureTip) }
     }
 
     /// 低频健康检查：tap 可能被系统静默禁用（辅助功能撤权等），每 30s 校验一次。
@@ -773,34 +1028,38 @@ final class TapEngine: @unchecked Sendable {
     }
 
     func start() {
-        guard let (tap, rls) = makeTap() else {
-            delegate?.hidLog("TAP 创建失败（需辅助功能权限），清理可能残留的 hidutil 映射")
-            // 上次异常退出可能残留映射；tap 起不来绝不留映射。
-            // uninstall 此时无快照——按现状只剔除本程序条目，不动第三方映射。
+        let created = tapFactory != nil ? tapFactory!() : makeTap()
+        guard let (tap, rls) = created else {
+            delegate?.hidLog("TAP 创建失败（需辅助功能权限），清理可能残留的 hidutil 映射并启动独立 Secure Input 探测")
+            // 即使无 tap 绝不安装 hidutil 且 publishedSecureTip 保持 false，仍须在 healthQueue.sync 内执行
+            // 初次 Secure Input 探测、驱动语音全链路门控并启动 250ms 轮询。
             healthQueue.sync {
-                _ = KeyRemapper.uninstall()
-                // tap 创建失败不代表引擎不该运行——起健康定时器，30s 后自动重试
-                // 重建 tap（否则「所有按键失灵」只能靠用户手动重启 App 才能恢复）。
+                _ = KeyRemapper.uninstall(runner: hidutilRunner)
+                let secure = secureInputProbe()
+                _ = applyModeTransition { st in
+                    st.secureInput = secure
+                    return true
+                }
+                commitUninstallAndRevokeTipLocked(skipHidutilUninstall: true)
                 startHealthTimerOnce()
+                startSecureTimerOnce()
             }
             delegate?.hidSeizeState(false)
             return
         }
-        let startResult: (installed: Bool, secure: Bool) = healthQueue.sync {
+        let startResult: (installed: Bool, secureTip: Bool) = healthQueue.sync {
             self.tap = tap
             self.runLoopSource = rls
             // 启动时就处于 Secure Input（如锁屏/密码框聚焦中启动）：直接装安全形态，不留中转窗口
             return syncSecureStateOnTapReadyLocked()
         }
-        if startResult.secure { onSecureInputChanged?(true) }
-        onMappingState?(startResult.installed)
         delegate?.hidSeizeState(true)
         delegate?.hidLog(startResult.installed ? "TAP 就绪，hidutil 中转映射已安装"
                                                : "TAP 就绪，但 hidutil 映射安装失败（中转键位不生效）")
     }
 
     func stop() {
-        let wasSecure: Bool = healthQueue.sync {
+        let clearVoiceBlock: Bool = healthQueue.sync {
             healthTimer?.cancel()
             healthTimer = nil
             secureTimer?.cancel()
@@ -814,25 +1073,26 @@ final class TapEngine: @unchecked Sendable {
             }
             tap = nil
             runLoopSource = nil
-            KeyRemapper.uninstall()
+            commitUninstallAndRevokeTipLocked()
             releaseNativeHeld()
             modeTransitionLock.lock()
-            let (prev, currentModel) = stateLock.withLock { st -> (Bool, RemoteModel) in
-                let p = st.secureInput && st.takeoverEnabled
+            let (hadVoiceBlock, currentModel) = stateLock.withLock { st -> (Bool, RemoteModel) in
+                let prevVoice = st.lastPublishedVoiceSecureBlock
                 let m = st.model
                 let takeover = st.takeoverEnabled
+                let nextEpoch = st.mappingStateEpoch &+ 1
                 st = PressState()
                 st.model = m
                 st.takeoverEnabled = takeover
-                return (p, m)
+                st.mappingStateEpoch = nextEpoch
+                return (prevVoice, m)
             }
             KeyRemapper.setMode(.relay)
             onMappingModeChanged?(.relay, false, currentModel)
             modeTransitionLock.unlock()
-            return prev
+            return hadVoiceBlock
         }
-        if wasSecure { onSecureInputChanged?(false) }
-        onMappingState?(false)
+        if clearVoiceBlock { onVoiceSecureBlockChanged?(false) }
     }
 
     /// 「tap 恢复后是否允许自动重装映射」的纯判据（healthCheck 用，self-test 直接测）：
@@ -884,28 +1144,25 @@ final class TapEngine: @unchecked Sendable {
                 // 已原生放行、仍按住的方向键补发 keyUp，防止系统卡键
                 self.releaseNativeHeld()
             }
-            var ok = self.stateLock.withLock { $0.mappingInstalled }
-            if self.tap != nil, !ok || res.modeChanged {
-                let installed = KeyRemapper.install()
-                self.stateLock.withLock { $0.mappingInstalled = installed }
-                self.onMappingState?(installed)
-                ok = installed
+            let tapActive = self.isTapActiveForTest?() ?? (self.tap != nil)
+            if tapActive {
+                self.reconcileMappingOnHealthQueue(expectedEpoch: res.epoch, forceReinstall: false)
             }
+            let ok = self.stateLock.withLock { $0.mappingInstalled }
             self.delegate?.hidLog(suspended
                 ? "遥控已暂停：遥控按键全部吞弃（hidutil 映射\(ok ? "在位" : "未在位")）"
                 : "遥控已恢复")
         }
     }
 
-    /// 幂等重装 hidutil 映射（蓝牙重连 / 系统唤醒后调用：设备服务重建后映射可能失效）。
-    /// 暂停期间同样重装（映射在位才能吞掉遥控键）。tap 已经死掉（创建失败/被系统摧毁且未恢复）时，先尝试重建 tap
-    /// 本身——否则「事件注入通道」整条链路死透，光重装 hidutil 映射毫无意义，
-    /// 体检页的「重建通道」按钮会变成按了没反应。
-    func reinstallMapping(reason: String) {
+    /// 幂等重装 hidutil 映射（蓝牙重连 / 系统唤醒 / 健康检查 / 手动体检修复统一传 forceReinstall: true 穿透缓存）。
+    func reinstallMapping(reason: String, forceReinstall: Bool = true) {
         healthQueue.async { [weak self] in
             guard let self else { return }
-            if self.tap == nil {
-                guard let (tap, rls) = self.makeTap() else {
+            let tapActive = self.isTapActiveForTest?() ?? (self.tap != nil)
+            if !tapActive {
+                let created = self.tapFactory != nil ? self.tapFactory!() : self.makeTap()
+                guard let (tap, rls) = created else {
                     self.delegate?.hidLog("映射重装失败：TAP 重建失败（\(reason)），请检查辅助功能权限或重新打开 App")
                     return
                 }
@@ -914,15 +1171,12 @@ final class TapEngine: @unchecked Sendable {
                 self.resetPressState()
                 self.router?.resetInputState(reason: "重装映射时重建 TAP")
                 let sync = self.syncSecureStateOnTapReadyLocked()
-                self.onSecureInputChanged?(sync.secure)
-                self.onMappingState?(sync.installed)
                 self.delegate?.hidSeizeState(true)
                 self.delegate?.hidLog("TAP 已重建（\(reason)），hidutil 映射\(sync.installed ? "已重装" : "安装失败")")
                 return
             }
-            let ok = KeyRemapper.install()
-            self.stateLock.withLock { $0.mappingInstalled = ok }
-            self.onMappingState?(ok)
+            self.reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: forceReinstall)
+            let ok = self.stateLock.withLock { $0.mappingInstalled }
             self.delegate?.hidLog(ok ? "hidutil 映射已重装（\(reason)）"
                                      : "hidutil 映射重装失败（\(reason)）")
         }
@@ -1021,9 +1275,9 @@ final class TapEngine: @unchecked Sendable {
     }
 
     /// Secure Input 状态迁移（healthQueue 上执行，与暂停/健康检查/stop 串行）。
-    /// 进入：映射切安全形态；已原生放行仍按住的方向键补 keyUp，引擎输入态复位（tap 看不到之后的 keyUp）。
+    /// 进入：映射切安全形态；已原生放行仍按住的方向键补 keyUp，进入 .secureInputBase 同步退出非基础态。
     /// 退出：切回中转表，引擎输入态复位（期间的按压引擎全没见过）。
-    /// 映射未在位（tap 死亡已卸载 / 安装失败）时只记录形态，等健康检查按新形态重装。
+    /// 仅当协调器实际安装提交 .secureInputBase 时由协调器差量广播 onSecureInputChanged(true)。
     func applySecureInput(_ secure: Bool) {
         let res = applyModeTransition { st in
             guard st.secureInput != secure else { return false }
@@ -1032,25 +1286,23 @@ final class TapEngine: @unchecked Sendable {
         }
         guard res.changed else { return }
         resetPressState()
-        router?.resetInputState(reason: secure ? "进入 Secure Input" : "退出 Secure Input")
-        onSecureInputChanged?(res.effectiveSecureTip)
-        guard tap != nil, stateLock.withLock({ $0.mappingInstalled }) else {
-            delegate?.hidLog(secure ? "Secure Input 开启（映射未在位，健康检查按安全形态重装）"
-                                    : "Secure Input 结束（映射未在位，健康检查按中转表重装）")
+        if !res.enteredSecureBase {
+            router?.resetInputState(reason: secure ? "进入 Secure Input" : "退出 Secure Input")
+        }
+        let tapActive = isTapActiveForTest?() ?? (tap != nil)
+        guard tapActive else {
+            delegate?.hidLog(secure ? "Secure Input 开启（无活动 TAP，已通过独立通道同步语音门控）"
+                                    : "Secure Input 结束（无活动 TAP）")
             return
         }
-        // KeyRemapper.install() 读取当前最新的 KeyRemapper.mode（含 resetInputState 可能触发的 setCaptured/setSuspended）
-        let ok = KeyRemapper.install()
-        stateLock.withLock { $0.mappingInstalled = ok }
-        onMappingState?(ok)
-        let latestMode = KeyRemapper.mode
+        reconcileMappingOnHealthQueue(expectedEpoch: res.epoch, forceReinstall: false)
+        let ok = stateLock.withLock { $0.mappingInstalled }
         if secure {
             let msg: String
-            switch latestMode {
+            switch res.mode {
             case .secureInputPaused:      msg = "Secure Input 开启：遥控键全部静默（已暂停）"
-            case .secureInputPassthrough: msg = "Secure Input 开启：混合接管已关闭，仅保语音键静默其余原生直通"
-            case .secureInputCaptured:    msg = "Secure Input 开启：捕获态全 11 键静默（经 IOHID 路由）"
-            default:                      msg = "Secure Input 开启：方向/OK/音量回原生，功能键经 IOHID 路由"
+            case .secureInputPassthrough: msg = "Secure Input 开启：防误触保护已关闭，仅保语音键静默其余原生直通"
+            default:                      msg = "Secure Input 开启：方向/OK/音量回原生，其余功能键与语音已暂停"
             }
             delegate?.hidLog(ok ? msg : "Secure Input 开启，但切换安全映射失败")
         } else {
@@ -1058,29 +1310,8 @@ final class TapEngine: @unchecked Sendable {
         }
     }
 
-    /// 捕获态变化入口（MappingEngine.onTapRouteChanged 接线）：
-    /// Secure Input 期间切入/退出层 2（或浮层/鼠标模式）自动热切全键静默与 IOHID 动态路由。
-    func setCaptured(_ captured: Bool) {
-        let res = applyModeTransition { st in
-            guard st.captured != captured else { return false }
-            st.captured = captured
-            return true
-        }
-        guard res.changed, res.modeChanged else { return }
-        healthQueue.async { [weak self] in
-            guard let self, self.tap != nil,
-                  self.stateLock.withLock({ $0.mappingInstalled }) else { return }
-            let ok = KeyRemapper.install()
-            self.stateLock.withLock { $0.mappingInstalled = ok }
-            self.onMappingState?(ok)
-            self.delegate?.hidLog(ok
-                ? "Secure Input 捕获态同步完成（当前形态：\(KeyRemapper.mode)）"
-                : "Secure Input 切换捕获态映射失败")
-        }
-    }
-
-    /// self-test 钩子：读当前有效 Secure Input 接管提示状态（混合接管关闭时返回 false）。
-    var isSecureInputActive: Bool { stateLock.withLock { $0.secureInput && $0.takeoverEnabled } }
+    /// self-test 钩子：读当前有效 Secure Input 保护提示状态（仅在 .secureInputBase 实际安装提交后为真）。
+    var isSecureInputActive: Bool { stateLock.withLock { $0.publishedSecureTip } }
 
     // MARK: - 失效安全
 
@@ -1097,9 +1328,8 @@ final class TapEngine: @unchecked Sendable {
 
     private func healthCheck() {
         guard let tap else {
-            // tap 从未建成或已彻底死亡（不是「被禁用」，是 CFMachPort 都不在）：
-            // 每 30s 重试重建，否则「事件注入通道」死透后只能靠用户手动重启 App。
-            guard let (newTap, rls) = makeTap() else {
+            let created = tapFactory != nil ? tapFactory!() : makeTap()
+            guard let (newTap, rls) = created else {
                 delegate?.hidLog("健康检查：TAP 重建失败，30s 后重试")
                 return
             }
@@ -1108,8 +1338,6 @@ final class TapEngine: @unchecked Sendable {
             resetPressState()
             router?.resetInputState(reason: "健康检查重建 TAP")
             let sync = syncSecureStateOnTapReadyLocked()
-            onSecureInputChanged?(sync.secure)
-            onMappingState?(sync.installed)
             delegate?.hidSeizeState(true)
             delegate?.hidLog(sync.installed ? "健康检查：TAP 已重建，hidutil 映射已重装"
                                             : "健康检查：TAP 已重建，但 hidutil 映射安装失败")
@@ -1117,12 +1345,12 @@ final class TapEngine: @unchecked Sendable {
         }
         let installed = stateLock.withLock { $0.mappingInstalled }
         if CGEvent.tapIsEnabled(tap: tap) {
-            // tap 健康。若此前因失效卸载过映射，恢复后自动重装。
-            if Self.shouldAutoReinstall(tapEnabled: true, mappingInstalled: installed),
-               KeyRemapper.install() {
-                stateLock.withLock { $0.mappingInstalled = true }
-                onMappingState?(true)
-                delegate?.hidLog("健康检查：TAP 已恢复，hidutil 映射已重装")
+            // tap 健康。若此前因失效或安装失败未在位，自动穿透协调重装。
+            if Self.shouldAutoReinstall(tapEnabled: true, mappingInstalled: installed) {
+                reconcileMappingOnHealthQueue(expectedEpoch: nil, forceReinstall: true)
+                if stateLock.withLock({ $0.mappingInstalled }) {
+                    delegate?.hidLog("健康检查：TAP 已恢复，hidutil 映射已重装")
+                }
             }
             return
         }
@@ -1134,9 +1362,7 @@ final class TapEngine: @unchecked Sendable {
             router?.resetInputState(reason: "健康检查恢复 tap")
             delegate?.hidSeizeState(true)   // 失效期间上报过 false，恢复必须对称上报
         } else if installed {
-            KeyRemapper.uninstall()
-            stateLock.withLock { $0.mappingInstalled = false }
-            onMappingState?(false)
+            commitUninstallAndRevokeTipLocked()
             resetPressState()
             router?.resetInputState(reason: "tap 失效")
             delegate?.hidLog("健康检查：TAP 无法恢复，已卸载 hidutil 映射防止中转键泄漏（恢复后自动重装）")
@@ -1145,8 +1371,7 @@ final class TapEngine: @unchecked Sendable {
     }
 
     /// tap 被系统禁用（超时/用户输入）后的恢复：重启成功则复位输入状态
-    /// （禁用期间可能丢 keyUp）；失败立即卸载映射。在 healthQueue 上执行
-    ///（与 stop/暂停/重装串行互斥；tap 回调线程只投递不直接操作生命周期）。
+    /// （禁用期间可能丢 keyUp）；失败立即卸载映射并清空安装缓存与安全提示。在 healthQueue 上执行。
     private func recoverDisabledTap(_ reason: String) {
         guard let tap else { return }
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -1157,9 +1382,7 @@ final class TapEngine: @unchecked Sendable {
             delegate?.hidSeizeState(true)
         } else {
             delegate?.hidLog("TAP 被禁用（\(reason)）且重启失败，卸载 hidutil 映射防止中转键泄漏")
-            KeyRemapper.uninstall()
-            stateLock.withLock { $0.mappingInstalled = false }
-            onMappingState?(false)
+            commitUninstallAndRevokeTipLocked()
             resetPressState()
             router?.resetInputState(reason: "tap 失效")
             delegate?.hidSeizeState(false)
