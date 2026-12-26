@@ -1903,6 +1903,269 @@ enum SelfTest {
                    "fbMenuDouble=\(fbMenuDouble) entry=\(String(describing: cfg.profiles[agy]?["menu"]))")
         }
 
+        // ===== V1.2.1 T04: 方向键长按/双击完整语义与跨外部应用同步取消 =====
+        do {
+            final class T04Runner: ActionRunning {
+                var actions: [Action] = []
+                func run(_ action: Action) { actions.append(action) }
+            }
+            final class T04Clock {
+                var now = 0
+                var pending: [(at: Int, work: () -> Void)] = []
+                func schedule(_ ms: Int, _ work: @escaping () -> Void) {
+                    pending.append((now + max(0, ms), work))
+                }
+                func advance(_ ms: Int) {
+                    let target = now + ms
+                    while let idx = pending.enumerated()
+                        .filter({ $0.element.at <= target })
+                        .min(by: { $0.element.at < $1.element.at })?.offset {
+                        let item = pending.remove(at: idx)
+                        now = item.at
+                        item.work()
+                    }
+                    now = target
+                }
+            }
+
+            // Scenario 1: effectiveAction 判空与动态 TapRoute.nativeDirections
+            do {
+                let scene = "com.example.scene"
+                let macroX = Action.macro(steps: [.text("x")])
+                let macroHello = Action.macro(steps: [.text("hello")])
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 100
+                cfg.settings.doubleMs = 250
+                cfg.profiles["global"] = [
+                    "left": KeyBinding(),
+                    "right": KeyBinding(hold: macroX),
+                    "up": KeyBinding(hold: macroHello),
+                ]
+                cfg.profiles[scene] = [
+                    "right": KeyBinding(hold: Action.none),
+                ]
+                let eng = MappingEngine(config: cfg, runner: T04Runner(), delegate: nil,
+                                        dispatch: { $0() }, scheduleAfter: { _, _ in }, mainDispatch: { $0() })
+                eng.setActiveProfile(scene)
+                let route = eng.tapRoute
+                let s1OK = route.nativeDirections.contains(.left)
+                    && route.nativeDirections.contains(.right)
+                    && !route.nativeDirections.contains(.up)
+                    && KeyRemapper.directionVerdict(key: .left, isRepeat: false, route: route) == .rewrite(123)
+                    && KeyRemapper.directionVerdict(key: .left, isRepeat: true, route: route) == .rewrite(123)
+                    && KeyRemapper.directionVerdict(key: .right, isRepeat: false, route: route) == .rewrite(124)
+                    && KeyRemapper.directionVerdict(key: .right, isRepeat: true, route: route) == .rewrite(124)
+                    && KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: route) == .engine
+                    && KeyRemapper.directionVerdict(key: .up, isRepeat: true, route: route) == .drop
+                expect(s1OK,
+                       "effectiveAction 正确处理 nil / Action.none / 真实动作并维持无绑定方向键原生直通",
+                       "native=\(route.nativeDirections)")
+            }
+
+            // Scenario 2: 方向键长按宏与仅双击宏（含 75ms 原生连发与 doubleMs == 0 回原生）
+            do {
+                let macroHello = Action.macro(steps: [.text("hello")])
+                let macroWorld = Action.macro(steps: [.text("world")])
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 100
+                cfg.settings.doubleMs = 250
+                cfg.profiles["global"] = [
+                    "up": KeyBinding(hold: macroHello),
+                    "down": KeyBinding(double: macroWorld),
+                ]
+                let clock = T04Clock()
+                let runner = T04Runner()
+                let eng = MappingEngine(config: cfg, runner: runner, delegate: nil,
+                                        dispatch: { $0() },
+                                        scheduleAfter: { ms, w in clock.schedule(ms, w) },
+                                        mainDispatch: { $0() })
+
+                // 案例 A: up.hold = macro("hello") 无 double → 短按零延迟发 up_arrow；长按仅触发 1 次 macro("hello")
+                eng.handle(ButtonEvent(key: .up, isDown: true, timeNs: 0))
+                clock.advance(20)
+                eng.handle(ButtonEvent(key: .up, isDown: false, timeNs: 0))
+                let upTapImmediate = runner.actions == [.keyStroke(key: "up_arrow", mods: [])]
+                runner.actions.removeAll()
+                eng.handle(ButtonEvent(key: .up, isDown: true, timeNs: 0))
+                clock.advance(110)
+                eng.handle(ButtonEvent(key: .up, isDown: false, timeNs: 0))
+                clock.advance(300)
+                let upHoldOnce = runner.actions == [macroHello]
+
+                // 案例 B: down.double = macro("world") 且 hold = nil / hold = Action.none
+                func verifyDownDoubleOnly(holdValue: Action?) -> Bool {
+                    var c = cfg
+                    c.profiles["global"]?["down"]?.hold = holdValue
+                    let clk = T04Clock()
+                    let r = T04Runner()
+                    let e = MappingEngine(config: c, runner: r, delegate: nil,
+                                          dispatch: { $0() },
+                                          scheduleAfter: { ms, w in clk.schedule(ms, w) },
+                                          mainDispatch: { $0() })
+                    // 1) 连按触发 macro("world")
+                    e.handle(ButtonEvent(key: .down, isDown: true, timeNs: 0))
+                    clk.advance(10)
+                    e.handle(ButtonEvent(key: .down, isDown: false, timeNs: 0))
+                    clk.advance(80)
+                    e.handle(ButtonEvent(key: .down, isDown: true, timeNs: 0))
+                    clk.advance(10)
+                    e.handle(ButtonEvent(key: .down, isDown: false, timeNs: 0))
+                    clk.advance(300)
+                    let dblOK = r.actions == [macroWorld]
+
+                    // 2) 单击超时发 down_arrow
+                    r.actions.removeAll()
+                    e.handle(ButtonEvent(key: .down, isDown: true, timeNs: 0))
+                    clk.advance(10)
+                    e.handle(ButtonEvent(key: .down, isDown: false, timeNs: 0))
+                    let notYet = r.actions.isEmpty
+                    clk.advance(250)
+                    let singleOK = notYet && r.actions == [.keyStroke(key: "down_arrow", mods: [])]
+
+                    // 3) 持续按住超 holdMs + 150ms：自 holdMs 起每 75ms 连发 down_arrow（100, 175, 250 = 3 次），松开不进双击等待
+                    r.actions.removeAll()
+                    e.handle(ButtonEvent(key: .down, isDown: true, timeNs: 0))
+                    clk.advance(100 + 150)
+                    let repeatOK = r.actions == [
+                        .keyStroke(key: "down_arrow", mods: []),
+                        .keyStroke(key: "down_arrow", mods: []),
+                        .keyStroke(key: "down_arrow", mods: []),
+                    ]
+                    e.handle(ButtonEvent(key: .down, isDown: false, timeNs: 0))
+                    clk.advance(300)
+                    let noExtraAfterRelease = r.actions.count == 3
+
+                    // 4) doubleMs = 0 后 .down 回到 nativeDirections
+                    c.settings.doubleMs = 0
+                    e.setConfig(c)
+                    let backToNative = e.tapRoute.nativeDirections.contains(.down)
+
+                    return dblOK && singleOK && repeatOK && noExtraAfterRelease && backToNative
+                }
+                let downNilOK = verifyDownDoubleOnly(holdValue: nil)
+                let downNoneOK = verifyDownDoubleOnly(holdValue: Action.none)
+                expect(upTapImmediate && upHoldOnce && downNilOK && downNoneOK,
+                       "方向键绑定长按宏与仅绑定双击宏时的短按/长按/双击完整语义",
+                       "upTap=\(upTapImmediate) upHold=\(upHoldOnce) downNil=\(downNilOK) downNone=\(downNoneOK)")
+            }
+
+            // Scenario 3: 跨外部应用同步取消（含已排队主线程动作、逃生定时器、同 global/继承宏、切层消双击）与零卡键
+            do {
+                let macroG = Action.macro(steps: [.text("G")])
+                let macroWorld = Action.macro(steps: [.text("world")])
+                var cfg = MappingConfig()
+                cfg.settings.holdMs = 100
+                cfg.settings.doubleMs = 250
+                cfg.profiles["global"] = [
+                    "up": KeyBinding(hold: macroG),
+                    "down": KeyBinding(double: macroWorld, layers: ["2": .system("mute")]),
+                    "tv": KeyBinding(tap: .layerToggle(2)),
+                ]
+                cfg.profiles["com.mitchellh.ghostty"] = [:]
+                cfg.profiles["com.cmuxterm.app"] = [:]
+
+                // 案例 A：两个均解析为 global（以及 Ghostty -> cmux 同继承 global）按住 up 未满 holdMs 时外部切换，零触发 macroG
+                let clkA = T04Clock()
+                let runA = T04Runner()
+                let engA = MappingEngine(config: cfg, runner: runA, delegate: nil,
+                                         dispatch: { $0() },
+                                         scheduleAfter: { ms, w in clkA.schedule(ms, w) },
+                                         mainDispatch: { $0() })
+                let ep0 = engA.currentActivationEpoch()
+                engA.handle(ButtonEvent(key: .up, isDown: true, timeNs: 0))
+                clkA.advance(50)
+                let ep1 = engA.switchActiveProfileForExternalActivation("com.apple.TextEdit")
+                clkA.advance(200)
+                engA.handle(ButtonEvent(key: .up, isDown: false, timeNs: 0))
+                let sameGlobalCancelled = ep1 > ep0 && runA.actions.isEmpty
+
+                engA.switchActiveProfileForExternalActivation("com.mitchellh.ghostty")
+                engA.handle(ButtonEvent(key: .up, isDown: true, timeNs: 0))
+                clkA.advance(50)
+                let ep2 = engA.switchActiveProfileForExternalActivation("com.cmuxterm.app")
+                clkA.advance(200)
+                engA.handle(ButtonEvent(key: .up, isDown: false, timeNs: 0))
+                let inheritedCancelled = ep2 > ep1 && runA.actions.isEmpty
+
+                // 案例 B：旧长按宏闭包已排队在主线程，外部切换递增 activationEpoch 后冲刷主线程队列 → 复检丢弃零执行
+                let clkB = T04Clock()
+                let runB = T04Runner()
+                var mainQueue: [() -> Void] = []
+                let engB = MappingEngine(config: cfg, runner: runB, delegate: nil,
+                                         dispatch: { $0() },
+                                         scheduleAfter: { ms, w in clkB.schedule(ms, w) },
+                                         mainDispatch: { mainQueue.append($0) })
+                engB.handle(ButtonEvent(key: .up, isDown: true, timeNs: 0))
+                clkB.advance(110) // 触发 hold，动作闭包进入 mainQueue（尚未执行）
+                let queuedCount = mainQueue.count
+                _ = engB.switchActiveProfileForExternalActivation("com.other.app")
+                let drained = mainQueue
+                mainQueue.removeAll()
+                drained.forEach { $0() }
+                let staleMainDropped = queuedCount == 1 && runB.actions.isEmpty
+
+                // 案例 C：锁定层 2 与浮层捕获（无键 .down）下按住逃生键 menu/youtube 后外部切换 → escapeSeq 作废不触发逃生
+                func verifyEscapeCancelled(inOverlay: Bool) -> Bool {
+                    let clkC = T04Clock()
+                    var escapeFires = 0
+                    let engC = MappingEngine(config: cfg, runner: T04Runner(), delegate: nil,
+                                             dispatch: { $0() },
+                                             scheduleAfter: { ms, w in clkC.schedule(ms, w) },
+                                             mainDispatch: { $0() })
+                    engC.onEscapeHatch = { escapeFires += 1 }
+                    if inOverlay {
+                        engC.setOverlayCapture { _ in }
+                    } else {
+                        engC.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+                        clkC.advance(10)
+                        engC.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+                    }
+                    let escKey: RemoteKey = inOverlay ? .youtube : .menu
+                    engC.handle(ButtonEvent(key: escKey, isDown: true, timeNs: 0))
+                    clkC.advance(800)
+                    _ = engC.switchActiveProfileForExternalActivation("com.other.app")
+                    clkC.advance(1000)
+                    engC.handle(ButtonEvent(key: escKey, isDown: false, timeNs: 0))
+                    return escapeFires == 0
+                }
+                let escapeL2Cancelled = verifyEscapeCancelled(inOverlay: false)
+                let escapeOverlayCancelled = verifyEscapeCancelled(inOverlay: true)
+
+                // 案例 D：单击绑有双击宏的 .down 进 waitingDouble 后切入层 2 → 取消双击等待不触发层 2 动作
+                let clkD = T04Clock()
+                let runD = T04Runner()
+                let engD = MappingEngine(config: cfg, runner: runD, delegate: nil,
+                                         dispatch: { $0() },
+                                         scheduleAfter: { ms, w in clkD.schedule(ms, w) },
+                                         mainDispatch: { $0() })
+                engD.handle(ButtonEvent(key: .down, isDown: true, timeNs: 0))
+                clkD.advance(10)
+                engD.handle(ButtonEvent(key: .down, isDown: false, timeNs: 0))
+                clkD.advance(40)
+                engD.handle(ButtonEvent(key: .tv, isDown: true, timeNs: 0))
+                clkD.advance(10)
+                engD.handle(ButtonEvent(key: .tv, isDown: false, timeNs: 0))
+                clkD.advance(300)
+                let layerCancelsDouble = engD.tapRoute.effectiveLayer == 2 && runD.actions.isEmpty
+
+                // 案例 E：.left 处于 TapEngine.nativeHeld 按住期间切窗/切层，仍配对送出原生 keyUp 零卡键
+                var nativeHeld: Set<RemoteKey> = []
+                let rBase = TapRoute(effectiveLayer: 0, nativeDirections: [.left])
+                let rLayer2 = TapRoute(effectiveLayer: 2, nativeDirections: [])
+                let vDown = TapEngine.resolveDirectionPress(key: .left, isDown: true, isRepeat: false, route: rBase, nativeHeld: &nativeHeld)
+                let heldAfterDown = nativeHeld.contains(.left)
+                let vUpAfterSwitch = TapEngine.resolveDirectionPress(key: .left, isDown: false, isRepeat: false, route: rLayer2, nativeHeld: &nativeHeld)
+                let nativeHeldPaired = vDown == .rewrite(123) && heldAfterDown
+                    && vUpAfterSwitch == .rewrite(123) && nativeHeld.isEmpty
+
+                expect(sameGlobalCancelled && inheritedCancelled && staleMainDropped
+                       && escapeL2Cancelled && escapeOverlayCancelled
+                       && layerCancelsDouble && nativeHeldPaired,
+                       "跨外部应用同步取消（含已排队主线程动作、逃生定时器与同 global/继承宏）且零卡键",
+                       "A=(\(sameGlobalCancelled),\(inheritedCancelled)) B=\(staleMainDropped) C=(\(escapeL2Cancelled),\(escapeOverlayCancelled)) D=\(layerCancelsDouble) E=\(nativeHeldPaired)")
+            }
+        }
+
         // FX-3. MRU 回切纯逻辑（P6）：压栈去重/截断 + 回切目标挑选。
         do {
             var s: [String] = []

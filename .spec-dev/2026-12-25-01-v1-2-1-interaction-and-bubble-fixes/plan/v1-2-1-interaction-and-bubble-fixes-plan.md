@@ -238,35 +238,35 @@
   - `MappingEngine.currentActivationEpoch() -> UInt64`
   - `MappingEngine.switchActiveProfileForExternalActivation(_ bundleID: String?) -> UInt64`
 
-- [ ] **步骤 1：写失败测试（直译 Spec 3 个 Scenario）**
+- [x] **步骤 1：写失败测试（直译 Spec 3 个 Scenario）**
 
   在 `SelfTest.swift`（`mapping` 套件）新增以下 3 组场景测试：
   1. 「`effectiveAction` 正确处理 nil / Action.none / 真实动作并维持无绑定方向键原生直通」：`.left`（`hold = nil, double = nil`）、`.right`（继承全局 `hold = macro("x")` 且当前场景 `hold = Action.none`）、`.up`（`hold = macro("hello")`），断言 `.left`/`.right` 留在 `TapRoute.nativeDirections` 且按下与重复 `directionVerdict == .rewrite`，`.up` 不在 `nativeDirections` 且按下 `.engine`、重复 `.drop`。
   2. 「方向键绑定长按宏与仅绑定双击宏时的短按/长按/双击完整语义」：案例 A `.up.hold = macro("hello")` 无 `double`，断言短按零延迟发 `up_arrow`、长按含 autorepeat 仅触发 1 次 `macro("hello")`；案例 B `.down.double = macro("world")` 且分别测试 `hold = nil` 与 `hold = Action.none`（`doubleMs = 250`），断言连按触发 `macro("world")`、单击超时发 `down_arrow`、持续按住超 `holdMs + 150ms` 自 `holdMs` 起每 `75ms` 连发 `down_arrow` 且松开不进双击等待、`doubleMs = 0` 后 `.down` 回到 `nativeDirections`。
   3. 「跨外部应用同步取消（含已排队主线程动作、逃生定时器与同 global/继承宏）且零卡键」：案例 A 两个均解析为 `"global"` 的 App（及 Ghostty 与 cmux 均继承全局 `.up.hold = macro("G")`）按住 `.up` 未满 `holdMs` 调 `switchActiveProfileForExternalActivation` 后推进定时器，断言零触发 `macro("G")`；案例 B 旧长按宏闭包已排入主线程队列，外部切换递增 `activationEpoch` 后冲刷主线程队列，断言旧闭包复检丢弃（零 `runner.run`）；案例 C 锁定层 2 与浮层捕获（无键 `.down`）两种非基础态下按住逃生键（`menu`/`youtube`）后外部切换，断言 `escapeSeq` 作废不触发 `fireEscapeHatch`；案例 D `.down` 进 `waitingDouble` 后切入层 2，断言取消双击等待不触发层 2 动作；案例 E `.left` 处于 `TapEngine.nativeHeld` 按住期间切窗/切层，断言仍配对送出原生 `keyUp` 零卡键。
 
-- [ ] **步骤 2：确认有效红**
+- [x] **步骤 2：确认有效红**
 
   运行：`./build.sh && .build/AgentController --self-test mapping`
   预期：编译通过，上述 3 组测试在方向键仍被固定归入原生直通、双击被屏蔽、缺少 `75ms` 连发、缺少同步 `activationEpoch`/`escapeSeq` 取消处明确失败。
 
-- [ ] **步骤 3：最小实现**
+- [x] **步骤 3：最小实现**
 
   1. 更新 `MappingEngine.publishTapRoute()`、`doubleAction(for:)` 与 `onHoldTimer`（含仅双击方向键 `75ms` 原生方向连发定时器，松开或状态取消时作废；非方向非返回键无有效 `hold` 不置 `holdFired`）。
   2. 在 `MappingEngine` 新增 `activationEpochLock: OSAllocatedUnfairLock<UInt64>`、`currentActivationEpoch() -> UInt64`、`switchActiveProfileForExternalActivation(_:) -> UInt64`（同步 `dispatchSync` 递增代际、无条件作废全部 `.waitingDouble`/`.down`/`escapeSeq` 并发布新 `tapRoute`；生产 `mainDispatch` 仅异步派发至主线程，绝不反向同步等主线程）。
   3. 在 `MappingEngine.runAction(_:)` 捕获 `epoch` 并在 `mainDispatch` 执行前复检 `currentActivationEpoch() == epoch`；在 `_setConfig`/`recomputeLayer`/同代际升级中取消全部 `.waitingDouble` 及有效绑定或层已变化的 `.down` 定时器；保持 `TapEngine.nativeHeld` 常规切窗不误清。
   4. 按 Spec §7 更新 `MappingEngine` 旧场景 B/C/D/E/E2/G 与 `tapRouteSelfCheck` 1–4/6–7 的旧方向键全原生断言，保留基础态方向/返回短按与返回长按保护回归。
 
-- [ ] **步骤 4：确认绿并跑快检**
+- [x] **步骤 4：确认绿并跑快检**
 
   运行：`./build.sh && .build/AgentController --self-test mapping`
   预期：全部通过（`SELF-TEST PASS`）。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
   `git commit -m "feat(T04): 修复基础态方向键长按/双击连发与跨外部应用同步取消机制"`
 
-红转绿记录：[执行时填写：测试名 | 红的原因 | 绿的提交]
+红转绿记录：动态 nativeDirections + 方向键长按/双击与 75ms 连发 + 跨外部应用同步 activationEpoch/escapeSeq 取消与零卡键 | 本地原生运行 3/3 目标断言红（`nativeDirections` 仍含 `.up`、双击与 75ms 连发失败、`a=b=c=d=false`） | `feat(T04)`（本地原生核心套件 94/94 通过 + 全仓非宏 `typecheck` 0 错误 + 零 Emoji，推送 `macos-26` CI 验证）
 
 ---
 

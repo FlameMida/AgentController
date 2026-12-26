@@ -120,8 +120,12 @@ final class MappingEngine: @unchecked Sendable {
     private static let escapeHoldMs = 1500
     /// 逃生定时器令牌：菜单键任何按下/松开都自增，作废在途回调（同 KeyState.seq 机制）。
     private var escapeSeq = 0
+    /// 外部应用激活代际（线程安全只读；跨外部应用切场景同步递增，用于主线程排队动作与语音短按复检）。
+    private let activationEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 1)
     /// 基础态返回键长按连续退格间隔（ms）。
     static let backRepeatIntervalMs = 75
+    /// 基础态仅绑双击无长按的方向键按住连发原生光标间隔（ms）。
+    static let arrowRepeatIntervalMs = 75
     /// UI 侧接线钩子（主线程回调）：逃生触发时关闭所有浮层/HUD（OverlayCenter 全收）。
     /// 引擎自身已清捕获态与层，未接线（CLI 模式）也能自愈；接线期设置，之后只读。
     var onEscapeHatch: (() -> Void)?
@@ -177,7 +181,15 @@ final class MappingEngine: @unchecked Sendable {
 
     /// 在引擎 queue 内重算并整体替换快照。调用时机：init、setConfig、setActiveProfile、生效层变化。
     private func publishTapRoute() {
-        let native: Set<RemoteKey> = [.up, .down, .left, .right]
+        var native: Set<RemoteKey> = []
+        for dir: RemoteKey in [.up, .down, .left, .right] {
+            let b = binding(for: dir)
+            let hasEffectiveHold = effectiveAction(b?.hold) != nil
+            let hasEffectiveDouble = config.settings.doubleMs > 0 && effectiveAction(b?.double) != nil
+            if !hasEffectiveHold && !hasEffectiveDouble {
+                native.insert(dir)
+            }
+        }
         let route = TapRoute(effectiveLayer: effectiveLayer,
                              nativeDirections: native,
                              uiCapture: overlayHandler != nil || keyLearnHandler != nil,
@@ -200,6 +212,8 @@ final class MappingEngine: @unchecked Sendable {
 
     /// 把工作投递到执行上下文（生产=串行 queue.async；测试=同步就地执行）。
     private let dispatch: (@escaping () -> Void) -> Void
+    /// 同步在执行上下文执行（生产=串行 queue.sync；测试=同步就地执行；仅向主线程异步派发，绝不反向同步等主线程）。
+    private let dispatchSync: (@escaping () -> Void) -> Void
     /// 延迟 ms 毫秒后在执行上下文回调（生产=queue.asyncAfter；测试=虚拟时钟登记）。
     private let scheduleAfter: (Int, @escaping () -> Void) -> Void
     /// 浮层回调投递到主线程（生产=DispatchQueue.main.async；测试=同步就地执行）。
@@ -218,6 +232,7 @@ final class MappingEngine: @unchecked Sendable {
                   runner: runner,
                   delegate: delegate,
                   dispatch: { work in queue.async(execute: work) },
+                  dispatchSync: { work in queue.sync(execute: work) },
                   scheduleAfter: { ms, work in
                       queue.asyncAfter(deadline: .now() + .milliseconds(max(0, ms)), execute: work)
                   },
@@ -229,6 +244,7 @@ final class MappingEngine: @unchecked Sendable {
          runner: ActionRunning,
          delegate: MappingEngineDelegate?,
          dispatch: @escaping (@escaping () -> Void) -> Void,
+         dispatchSync: ((@escaping () -> Void) -> Void)? = nil,
          scheduleAfter: @escaping (Int, @escaping () -> Void) -> Void,
          mainDispatch: @escaping (@escaping () -> Void) -> Void = { $0() },
          isMouseActive: @escaping () -> Bool = { MouseMode.shared.isActive },
@@ -238,6 +254,7 @@ final class MappingEngine: @unchecked Sendable {
         self.runner = runner
         self.delegate = delegate
         self.dispatch = dispatch
+        self.dispatchSync = dispatchSync ?? dispatch
         self.scheduleAfter = scheduleAfter
         self.mainDispatch = mainDispatch
         self.isMouseActive = isMouseActive
@@ -259,7 +276,23 @@ final class MappingEngine: @unchecked Sendable {
         dispatch { [weak self] in self?._setConfig(config) }
     }
 
-    /// 前台 app 变化时调用。解析该 bundle 的 overlay，找不到则纯用 global。
+    /// 当前外部激活代际（线程安全只读；跨外部应用切换递增，用于主线程排队动作与语音短按复检）。
+    func currentActivationEpoch() -> UInt64 {
+        activationEpochLock.withLock { $0 }
+    }
+
+    /// 跨外部应用激活同步切场景入口：经 dispatchSync 同步递增激活代际、无条件作废旧代际全部引擎定时器
+    ///（含 .waitingDouble、.down 与独立逃生定时器 escapeSeq）并发布新 TapRoute。
+    @discardableResult
+    func switchActiveProfileForExternalActivation(_ bundleID: String?) -> UInt64 {
+        var nextEpoch: UInt64 = 0
+        dispatchSync {
+            nextEpoch = self._switchActiveProfileForExternalActivation(bundleID)
+        }
+        return nextEpoch
+    }
+
+    /// 前台 app 变化时调用（同应用内升级或单测兼容路径）。解析该 bundle 的 overlay，找不到则纯用 global。
     func setActiveProfile(_ bundleID: String?) {
         dispatch { [weak self] in self?._setActiveProfile(bundleID) }
     }
@@ -306,20 +339,72 @@ final class MappingEngine: @unchecked Sendable {
 
     // MARK: - 对外 API 实现（均在执行上下文内）
 
-    private func _setConfig(_ config: MappingConfig) {
-        self.config = config
-        self.globalProfile = config.profiles["global"] ?? [:]
-        // overlay 随新配置重解析（同一 bundle 的绑定可能已改）。
-        if let b = activeBundleID, let p = config.profiles[b] {
-            activeOverlay = p
-        } else {
-            activeOverlay = nil
-        }
-        publishTapRoute()
-        log("CONFIG reloaded holdMs=\(config.settings.holdMs) doubleMs=\(config.settings.doubleMs)")
+    private struct EffectiveKeySnapshot: Equatable {
+        let layer: Int
+        let tap: Action?
+        let hold: Action?
+        let double: Action?
+        let layerAction: Action?
+        let doubleMs: Int
+        let deleteAllOnHold: Bool
     }
 
-    private func _setActiveProfile(_ bundleID: String?) {
+    private func effectiveKeySnapshot(for key: RemoteKey) -> EffectiveKeySnapshot {
+        let b = binding(for: key)
+        let layer = effectiveLayer
+        let tapAct: Action?
+        if layer == 0, key == .ok {
+            tapAct = effectiveAction(overlayDeclared(.ok)?.tap ?? .keyStroke(key: "return", mods: []))
+        } else {
+            tapAct = effectiveAction(b?.tap)
+        }
+        let layerAct = layer != 0 ? effectiveAction(b?.layers?["\(layer)"]) : nil
+        return EffectiveKeySnapshot(
+            layer: layer,
+            tap: tapAct,
+            hold: effectiveAction(b?.hold),
+            double: effectiveAction(b?.double),
+            layerAction: layerAct,
+            doubleMs: config.settings.doubleMs,
+            deleteAllOnHold: config.settings.deleteAllOnHold == true
+        )
+    }
+
+    private func snapshotDownKeys() -> [RemoteKey: EffectiveKeySnapshot] {
+        var snap: [RemoteKey: EffectiveKeySnapshot] = [:]
+        for (key, st) in states where st.phase == .down {
+            snap[key] = effectiveKeySnapshot(for: key)
+        }
+        return snap
+    }
+
+    /// 同应用内变化（配置热更新 / 切层 / 同代际子场景升级）：取消全部双击等待，并作废有效绑定或层已变化的按压定时器。
+    private func cancelPendingForIntraAppChange(before: [RemoteKey: EffectiveKeySnapshot]) {
+        for (key, var st) in states {
+            switch st.phase {
+            case .waitingDouble:
+                st.seq &+= 1
+                st.phase = .idle
+                st.holdFired = false
+                states[key] = st
+            case .down:
+                if before[key] != effectiveKeySnapshot(for: key) {
+                    // 刚触发当前瞬时层的持有键自身引起的层变化不作废，留待物理松开回落。
+                    if momentaryOwner == key && st.holdFired {
+                        continue
+                    }
+                    st.seq &+= 1
+                    st.phase = .consumed
+                    st.holdFired = false
+                    states[key] = st
+                }
+            case .idle, .consumed:
+                break
+            }
+        }
+    }
+
+    private func _applyProfile(_ bundleID: String?) {
         activeBundleID = bundleID
         if let b = bundleID, let p = config.profiles[b] {
             activeOverlay = p
@@ -328,6 +413,56 @@ final class MappingEngine: @unchecked Sendable {
             activeOverlay = nil
             log("PROFILE global (bundle=\(bundleID ?? "nil"))")
         }
+    }
+
+    private func _switchActiveProfileForExternalActivation(_ bundleID: String?) -> UInt64 {
+        let nextEpoch = activationEpochLock.withLock { ep -> UInt64 in
+            ep &+= 1
+            return ep
+        }
+        // 跨外部应用激活：无条件作废全部 .waitingDouble、.down 与独立逃生定时器 escapeSeq，
+        // 即使前后两应用同解析为 global、继承相同宏或处于浮层捕获（无键 .down）也彻底清零。
+        escapeSeq &+= 1
+        for (key, var st) in states {
+            switch st.phase {
+            case .waitingDouble:
+                st.seq &+= 1
+                st.phase = .idle
+                st.holdFired = false
+                states[key] = st
+            case .down:
+                st.seq &+= 1
+                st.phase = .consumed
+                st.holdFired = false
+                states[key] = st
+            case .idle, .consumed:
+                break
+            }
+        }
+        _applyProfile(bundleID)
+        publishTapRoute()
+        return nextEpoch
+    }
+
+    private func _setConfig(_ config: MappingConfig) {
+        let before = snapshotDownKeys()
+        self.config = config
+        self.globalProfile = config.profiles["global"] ?? [:]
+        // overlay 随新配置重解析（同一 bundle 的绑定可能已改）。
+        if let b = activeBundleID, let p = config.profiles[b] {
+            activeOverlay = p
+        } else {
+            activeOverlay = nil
+        }
+        cancelPendingForIntraAppChange(before: before)
+        publishTapRoute()
+        log("CONFIG reloaded holdMs=\(config.settings.holdMs) doubleMs=\(config.settings.doubleMs)")
+    }
+
+    private func _setActiveProfile(_ bundleID: String?) {
+        let before = snapshotDownKeys()
+        _applyProfile(bundleID)
+        cancelPendingForIntraAppChange(before: before)
         publishTapRoute()
     }
 
@@ -469,12 +604,43 @@ final class MappingEngine: @unchecked Sendable {
             log("HOLD \(key)")
             return
         }
-        // 无有效长按动作（nil 或 Action.none）时不置 holdFired，避免吞掉松手后的短按动作。
-        guard let holdAction = effectiveAction(binding(for: key)?.hold) else { return }
-        st.holdFired = true
-        states[key] = st
-        perform(holdAction, key: key, isHold: true)
-        log("HOLD \(key)")
+        // 有有效长按动作：触发长按并置 holdFired 抑制松开时的短按/双击。
+        if let holdAction = effectiveAction(binding(for: key)?.hold) {
+            st.holdFired = true
+            states[key] = st
+            perform(holdAction, key: key, isHold: true)
+            log("HOLD \(key)")
+            return
+        }
+        // 基础层仅绑双击（无有效长按，含 nil 与 Action.none）的方向键：自 holdMs 起每 75ms 连发原生方向键，
+        // 置 holdFired = true 确保松开时直接结束连发而不进入双击等待。
+        if effectiveLayer == 0, let arrowName = Self.nativeArrowName[key] {
+            st.holdFired = true
+            states[key] = st
+            runAction(.keyStroke(key: arrowName, mods: []))
+            scheduleAfter(Self.arrowRepeatIntervalMs) { [weak self] in
+                self?.onArrowRepeatTimer(key, token, arrowName: arrowName)
+            }
+            log("HOLD(arrow-repeat) \(key)")
+            return
+        }
+        // 非方向、非返回键无有效长按动作时不置 holdFired，松开仍正常走短按。
+    }
+
+    private func onArrowRepeatTimer(_ key: RemoteKey, _ token: Int, arrowName: String) {
+        guard !suspendedLock.withLock({ $0 }),
+              overlayHandler == nil,
+              keyLearnHandler == nil,
+              !isMouseActive(),
+              effectiveLayer == 0,
+              let st = states[key], st.seq == token, st.phase == .down, st.holdFired,
+              effectiveAction(binding(for: key)?.hold) == nil else {
+            return
+        }
+        runAction(.keyStroke(key: arrowName, mods: []))
+        scheduleAfter(Self.arrowRepeatIntervalMs) { [weak self] in
+            self?.onArrowRepeatTimer(key, token, arrowName: arrowName)
+        }
     }
 
     private func onBackRepeatTimer(_ token: Int) {
@@ -506,9 +672,13 @@ final class MappingEngine: @unchecked Sendable {
             return
 
         case .consumed:
-            // 双击第二次按压 / 被手势吞：松开只复位。
+            // 双击第二次按压 / 跨应用取消 / 被手势吞：松开只复位；若仍持有瞬时层则确保回落。
+            if momentaryOwner == key {
+                clearMomentary()
+            }
             st.seq &+= 1
             st.phase = .idle
+            st.holdFired = false
             states[key] = st
 
         case .down:
@@ -619,9 +789,17 @@ final class MappingEngine: @unchecked Sendable {
         }
     }
 
-    /// 统一在主线程调用 ActionRunning.run，兑现线程契约。
+    /// 统一在主线程调用 ActionRunning.run，兑现线程契约并按激活代际过滤过期排队动作。
     private func runAction(_ action: Action) {
-        mainDispatch { [runner] in runner.run(action) }
+        let capturedEpoch = currentActivationEpoch()
+        mainDispatch { [weak self, runner] in
+            guard let self else { return }
+            guard self.currentActivationEpoch() == capturedEpoch else {
+                self.log("DROPPED stale action \(action) (epoch=\(capturedEpoch) current=\(self.currentActivationEpoch()))")
+                return
+            }
+            runner.run(action)
+        }
     }
 
     // MARK: - 层管理
@@ -687,6 +865,24 @@ final class MappingEngine: @unchecked Sendable {
         lastNotifiedLayerState = nextState
         if effChanged {
             lastNotifiedLayer = nextState.effectiveLayer
+            // 生效层变化属于同应用内上下文切换：取消全部双击等待，并作废非当前瞬时持有键的在途按压定时器。
+            for (key, var st) in states {
+                switch st.phase {
+                case .waitingDouble:
+                    st.seq &+= 1
+                    st.phase = .idle
+                    st.holdFired = false
+                    states[key] = st
+                case .down:
+                    if momentaryOwner == key && st.holdFired { continue }
+                    st.seq &+= 1
+                    st.phase = .consumed
+                    st.holdFired = false
+                    states[key] = st
+                case .idle, .consumed:
+                    break
+                }
+            }
             publishTapRoute()
             delegate?.layerChanged(nextState.effectiveLayer)
             log("LAYER \(nextState.effectiveLayer)")
@@ -717,16 +913,11 @@ final class MappingEngine: @unchecked Sendable {
         return SlotResolver.merge(base: globalProfile[name], overlay: activeOverlay?[name])
     }
 
-    /// 基础文字输入态保护方向/返回不被双击覆写；OK 显式配置了双击时放行（与短按/长按区分）。
+    /// 基础文字输入态保护返回键不被双击覆写；方向键与 OK 显式配置有效双击时放行。
     private func doubleAction(for key: RemoteKey) -> Action? {
         guard let action = effectiveAction(binding(for: key)?.double) else { return nil }
         guard effectiveLayer == 0 else { return action }
-        switch key {
-        case .up, .down, .left, .right, .back:
-            return nil
-        default:
-            return action
-        }
+        return key == .back ? nil : action
     }
 
     private func isDirection(_ k: RemoteKey) -> Bool {
@@ -839,25 +1030,35 @@ extension MappingEngine {
             expect(r.actions == [.keyStroke(key: "delete", mods: [])], "A protected delete tap immediate")
         }
 
-        // 场景 B：基础方向即使 Profile 配了 double，也不等待窗口，立即保持光标移动。
+        // 场景 B：未绑双击的方向键（down）短按零延迟保持光标移动；绑了双击的方向键（up）单击超时后仍保持光标移动。
         do {
             let (e, r, _, c) = makeEngine()
+            down(e, .down); c.advance(10); up(e, .down)
+            expect(r.actions == [.keyStroke(key: "down_arrow", mods: [])], "B unbound arrow tap is immediate")
+            r.actions.removeAll()
             down(e, .up); c.advance(10); up(e, .up)
-            expect(r.actions == [.keyStroke(key: "up_arrow", mods: [])], "B protected arrow is immediate")
+            expect(r.actions.isEmpty, "B double-bound arrow waits double window")
             c.advance(80)
-            expect(r.actions == [.keyStroke(key: "up_arrow", mods: [])], "B no delayed extra action")
+            expect(r.actions == [.keyStroke(key: "up_arrow", mods: [])], "B double-bound arrow single tap emits cursor after window")
         }
 
-        // 场景 C：基础方向的两次点按就是两次光标移动，不能变成 Profile 双击动作。
+        // 场景 C：基础方向键配置双击时触发双击动作；返回键双击仍受保护保持两次 Delete。
         do {
             let (e, r, _, c) = makeEngine()
             down(e, .up); c.advance(10); up(e, .up)
             c.advance(40)                              // 窗口内
             down(e, .up); c.advance(10); up(e, .up)
             c.advance(100)
-            expect(r.actions == [.keyStroke(key: "up_arrow", mods: []),
-                                 .keyStroke(key: "up_arrow", mods: [])],
-                   "C double cannot replace base cursor movement")
+            expect(r.actions == [.keyStroke(key: "page_up", mods: [])],
+                   "C arrow double action fires in base layer")
+            r.actions.removeAll()
+            down(e, .back); c.advance(10); up(e, .back)
+            c.advance(40)
+            down(e, .back); c.advance(10); up(e, .back)
+            c.advance(100)
+            expect(r.actions == [.keyStroke(key: "delete", mods: []),
+                                 .keyStroke(key: "delete", mods: [])],
+                   "C back remains protected delete on double tap")
         }
 
         // 场景 D：ok 长按进瞬时层 3 → down 走模式覆盖(k) → 松开回落。
@@ -1038,18 +1239,18 @@ extension MappingEngine {
         func down(_ k: RemoteKey) { engine.handle(ButtonEvent(key: k, isDown: true, timeNs: 0)) }
         func up(_ k: RemoteKey)   { engine.handle(ButtonEvent(key: k, isDown: false, timeNs: 0)) }
 
-        // 1) 初始快照：基础层 0。
+        // 1) 初始快照：基础层 0，仅无有效 hold/double 的方向键（up/down/left）进原生直通，right 配有 double 走引擎。
         var r = engine.tapRoute
         expect(r.effectiveLayer == 0, "1 initial layer 0")
-        expect(r.nativeDirections == [.up, .down, .left, .right], "1 all directions native in text mode")
+        expect(r.nativeDirections == [.up, .down, .left], "1 dynamic nativeDirections excludes double-bound right")
 
-        // 2) 判定：纯原生方向 → 改写放行（含 autorepeat 也由 TapEngine 按压记录跟随）。
+        // 2) 判定：纯原生方向 → 改写放行；绑定有效 double 的 right → 走引擎，autorepeat 吞弃。
         expect(KeyRemapper.directionVerdict(key: .up, isRepeat: false, route: r) == .rewrite(126),
                "2 up → rewrite(126)")
-        expect(KeyRemapper.directionVerdict(key: .right, isRepeat: false, route: r) == .rewrite(124),
-               "2 right profile double ignored in text mode")
-        expect(KeyRemapper.directionVerdict(key: .right, isRepeat: true, route: r) == .rewrite(124),
-               "2 right autorepeat remains native")
+        expect(KeyRemapper.directionVerdict(key: .right, isRepeat: false, route: r) == .engine,
+               "2 right double-bound → engine")
+        expect(KeyRemapper.directionVerdict(key: .right, isRepeat: true, route: r) == .drop,
+               "2 right autorepeat → drop")
         expect(KeyRemapper.directionVerdict(key: .ok, isRepeat: false, route: r) == nil,
                "2 非方向键 → nil")
 
@@ -1068,17 +1269,17 @@ extension MappingEngine {
         down(.tv); clock.advance(100); up(.tv)
         expect(engine.tapRoute.effectiveLayer == 0, "5 unlocked")
 
-        // 6) setActiveProfile overlay：基础文字输入态仍保护四方向。
+        // 6) setActiveProfile overlay：com.example.app 给 down 绑了 hold，down 退出 nativeDirections；切回 global 恢复。
         engine.setActiveProfile("com.example.app")
-        expect(engine.tapRoute.nativeDirections == [.up, .down, .left, .right], "6 overlay cannot capture arrows")
+        expect(engine.tapRoute.nativeDirections == [.up, .left], "6 overlay hold captures down")
         engine.setActiveProfile(nil)
-        expect(engine.tapRoute.nativeDirections == [.up, .down, .left, .right], "6 global arrows remain native")
+        expect(engine.tapRoute.nativeDirections == [.up, .down, .left], "6 global restores down to native")
 
-        // 7) setConfig 热加载：即使 up 增加 hold，基础态仍不能接管。
+        // 7) setConfig 热加载：up 增加 hold 后动态退出 nativeDirections。
         var cfg2 = makeConfig()
         cfg2.profiles["global"]?["up"]?.hold = .system("mute")
         engine.setConfig(cfg2)
-        expect(engine.tapRoute.nativeDirections == [.up, .down, .left, .right], "7 config cannot capture base arrows")
+        expect(engine.tapRoute.nativeDirections == [.down, .left], "7 config hold captures up dynamically")
     }
 
     /// M5 v2 uiCapture 路由纯逻辑自测：浮层打开时事件全部转交 handler、快照置位、

@@ -935,6 +935,29 @@ final class TapEngine: @unchecked Sendable {
         releaseNativeHeld()
     }
 
+    /// 方向键按压路径判定与 nativeHeld 锁存纯逻辑（TapEngine.handle 与 self-test 共用，常规切窗/切层零卡键）。
+    static func resolveDirectionPress(key: RemoteKey,
+                                      isDown: Bool,
+                                      isRepeat: Bool,
+                                      route: TapRoute,
+                                      nativeHeld: inout Set<RemoteKey>) -> KeyRemapper.DirectionVerdict? {
+        guard let arrow = KeyRemapper.nativeArrowKeycode[key] else { return nil }
+        if isDown, !isRepeat {
+            let verdict = KeyRemapper.directionVerdict(key: key, isRepeat: false, route: route)!
+            if case .rewrite = verdict {
+                nativeHeld.insert(key)
+            } else {
+                nativeHeld.remove(key)
+            }
+            return verdict
+        }
+        let wasNative = nativeHeld.contains(key)
+        if !isDown {
+            nativeHeld.remove(key)
+        }
+        return wasNative ? .rewrite(arrow) : (isRepeat ? .drop : .engine)
+    }
+
     /// 锁内取出 nativeHeld 快照并清空，锁外为每个键合成原生 keyUp。
     private func releaseNativeHeld() {
         let held = stateLock.withLock { st -> Set<RemoteKey> in
@@ -1181,18 +1204,17 @@ final class TapEngine: @unchecked Sendable {
         // 分流只在首次 keyDown 时决定（层/纯原生判定读 MappingEngine 快照）；
         // autorepeat 与 keyUp 跟随该次按压记录的路径，避免按压中途层变化导致
         // 原生 down 配不上 up（系统卡住方向键）或引擎收到孤儿 up。
-        if let arrow = KeyRemapper.nativeArrowKeycode[key] {
+        if KeyRemapper.nativeArrowKeycode[key] != nil {
             let verdict: KeyRemapper.DirectionVerdict = stateLock.withLock { st in
-                if type == .keyDown, !isRepeat {
-                    var route = router?.tapRoute ?? TapRoute()
-                    route.mouseCapture = MouseMode.shared.isActive
-                    let v = KeyRemapper.directionVerdict(key: key, isRepeat: false, route: route)!
-                    if case .rewrite = v { st.nativeHeld.insert(key) } else { st.nativeHeld.remove(key) }
-                    return v
-                }
-                let wasNative = st.nativeHeld.contains(key)
-                if type == .keyUp { st.nativeHeld.remove(key) }
-                return wasNative ? .rewrite(arrow) : (isRepeat ? .drop : .engine)
+                var route = router?.tapRoute ?? TapRoute()
+                route.mouseCapture = MouseMode.shared.isActive
+                return Self.resolveDirectionPress(
+                    key: key,
+                    isDown: type == .keyDown,
+                    isRepeat: isRepeat,
+                    route: route,
+                    nativeHeld: &st.nativeHeld
+                )!
             }
             switch verdict {
             case .rewrite(let a):
