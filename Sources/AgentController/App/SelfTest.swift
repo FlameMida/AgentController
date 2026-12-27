@@ -3116,6 +3116,7 @@ enum SelfTest {
             tap.router = engine
             tap.hidutilRunner = { _, _ in (true, "(\n)\n") }
             tap.isTapActiveForTest = { true }
+            defer { tap.stop() }
             engine.onSuspendChanged = { suspended in
                 tap.setSuspended(suspended)
             }
@@ -3655,6 +3656,7 @@ enum SelfTest {
             tapCoord.router = engA
             tapCoord.hidutilRunner = simRunner
             tapCoord.isTapActiveForTest = { true }
+            defer { tapCoord.stop() }
             var tips: [Bool] = []
             var reschedules: [(UInt64?, Bool)] = []
             tapCoord.onSecureInputChanged = { tips.append($0) }

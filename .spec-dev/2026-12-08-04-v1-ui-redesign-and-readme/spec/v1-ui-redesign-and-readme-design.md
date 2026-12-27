@@ -2,7 +2,7 @@
 spec_dev:
   version: 1
   feature: v1-ui-redesign-and-readme
-  status: draft
+  status: active
   covers:
     - "Sources/AgentController/UI/**"
     - "Sources/AgentController/Mapping/BaseTapNote.swift"

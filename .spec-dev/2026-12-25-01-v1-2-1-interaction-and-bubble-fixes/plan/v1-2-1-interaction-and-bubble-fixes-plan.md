@@ -512,4 +512,4 @@
   - 高危 1 项（CLI 无 `--keys` 纯语音模式误用默认空快照覆写 `VoiceTrigger.config`）：先写复现红灯测试后修复转绿。
   - 中危 5 项（`KeyMapperApp.deliverScene` 外部激活切代并发竞态、`MappingEngine.effectiveKeySnapshot` 层 2 `Action.none`/`nil` 折叠、`TapEngine` 进入 `.secureInputBase` 双重 `exitNonBaseModes`、`FloatingBadgeController.panelFrameHistory` 生产无界增长、`GeneralPage` 残留「混合安全接管」旧标题）：全部核实成立并先补测试后修复转绿。
   - 低危 3 项（`applyRoutingSnapshot` 空闲分支 `fx.stopATVV == nil` 守卫、无用字段/死代码及过时 OK 组合注释清理、`resolveVoiceShortTapAction` 统一 `effectiveAction`）：一并清理。
-- 实际交付方式：[待用户在收尾询问门确认]
+- 实际交付方式：Pull Request（由远端 `macos-26` CI 执行全量 `./build.sh` 与 `--self-test` 回归并拉取 7 个套件原始结果验收，同步将受修订 Active Spec `v1-ui-redesign-and-readme-design.md` 翻回 `active`）
