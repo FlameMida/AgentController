@@ -36,13 +36,13 @@
 - **Secure Input 四态映射与 IOHID 联动路由**（用户明确决定混合安全接管）：`KeyRemapper.MappingMode` 定义为四态——
   - `.relay`：常规态，11 主控键映中转键、`voice` 映 `F21(0x70)`，`TapEngine` 接管，`IOHIDOnlyFilter` 仅放行 `[.back]`；
   - `.secureInputBase`：Secure Input 开启 + 未暂停 + 基础无捕获态（`effectiveLayer == 0 && !okDown && !uiCapture && !mouseCapture`），`方向/OK/音量±` 撤除中转保持内核原生，`Home/菜单/TV/电源/语音` 映 `F21` 静默，`IOHIDOnlyFilter` 放行 `[.back, .home, .menu, .tv, .power]` 进 `MappingEngine`；
-  - `.secureInputCaptured`：Secure Input 开启 + 未暂停 + 捕获态（进入层 2/3、按住瞬时层、打开浮层或鼠标模式），11 主控键与 `voice` 全映 `F21` 静默，`IOHIDOnlyFilter` 放行除 `.voice` 外的全部非语音键进 `MappingEngine`，退出捕获态回层 0 后自动切回 `.secureInputBase`；
+  - （V1.2.1 已移除原捕获态与经 IOHID 触发宏条款，收口为 `.relay` / `.secureInputBase` / `.secureInputPaused` / `.secureInputPassthrough` 四态，详见 `2026-12-25-01-v1-2-1-interaction-and-bubble-fixes`）；
   - `.secureInputPaused`：Secure Input 开启 + 已暂停，全部映 `F21` 静默且 `IOHIDOnlyFilter` 放行空集 `[]`（常规暂停态同样拦截 `.back`）。
 - **Secure Input 非抢焦 Tips**（用户明确要求，严格零 Emoji）：复用 `.nonactivatingPanel` + `ignoresMouseEvents = true` 点穿面板：(1) 活跃屏右下角 `FloatingBadgeController` 显示 `安全输入 · 方向/OK原生 · 功能键与TV层可执行宏`（叠层 2 时显示 `安全输入 · App 控制 · <App名>`）；(2) `showHintBar == true` 时屏底 `HintBarView` 显示当前安全输入可用键位与宏绑定摘要；(3) 菜单栏 `statusLine` 显示 `已连接 · 安全输入（支持宏）`；(4) 设置窗顶部展示 `StatusBanner(.info)`（SF Symbol `lock.shield`，零 Emoji）。
 - **宏文本双轨合成机制**（代理选择）：`MacroEngine.typeText` 对 ASCII 可打印字符（`0x20...0x7E`）及 `\n`/`\t` 按 ANSI 美式键盘表反查 `(CGKeyCode, needsShift)` 逐字符发送真实虚拟键码 `keyDown`/`keyUp`（附 `.maskShift` 与自签标记，间隔 `4ms`）；对非 ASCII Unicode 字符沿用不拆分 UTF-16 代理对的 `keyboardSetUnicodeString` 分段注入。
 - **单手盲操状态机与默认电源键重整**（用户明确决定）：
   - 单模态互斥：`uiCapture`、`MouseMode`、`lockedLayer`（层 2/3）三者互斥，进入新模态前自动退出活跃旧模态；`MouseMode` 边界扩展至全在线显示器桌面并集。
-  - 移除 `TransientSystemUI`：删除 20s 盲猜调度中心计时器与 `TapRoute.systemUICapture`；`Home` 单击仅切调度中心，切桌面统一走 `按住 OK + 左右`。
+  - 移除 `TransientSystemUI`：删除 20s 盲猜调度中心计时器与 `TapRoute.systemUICapture`；`Home` 单击仅切调度中心（V1.2.1 已彻底移除层 1 组合）。
   - 逃生键前置门控：`menu` 在 `keyDown` 瞬间检查是否已处于非基础态（`lockedLayer != 0 || uiCapture || mouseCapture`），仅成立时启动 `1.5s` 逃生定时器。
   - 电源键新默认与 `v9` 迁移：`MappingConfig.currentVersion = 9`，默认 `global.power.tap = .mouseMode`、`global.power.hold = .system("display_sleep")`；迁移仅覆盖未自定义的旧默认电源键。
   - 返回键长按连续退格：层 0 且 `deleteAllOnHold == false` 时，按住满 `holdThresholdMs` 后每 `75ms` 连发 `Delete` 直至松开或模式变化。
@@ -88,7 +88,7 @@
 
 - **GIVEN** 系统处于 Secure Input 开启状态、遥控器位于层 0 基础态，且层 2 的 `上` 方向键绑定了宏命令 A
 - **WHEN** 用户单击 `TV` 进入层 2、按下 `上` 方向键，随后再次单击 `TV` 退出层 2
-- **THEN** 进入层 2 时全部 11 个主控键切换为 `F21` 静默且 `上` 方向键经 `IOHIDManager` 触发宏命令 A（不发生双触发或原生上移），再次单击 `TV` 回到层 0 后 `方向 / OK / 音量±` 恢复为内核级原生映射
+- **THEN** （V1.2.1 已由 `.secureInputBase` 防误触收口取代，Secure Input 下不经 IOHID 触发宏，方向/OK/音量± 维持内核原生、其余中转键与语音键静默至 `F21`）
 
 #### Scenario: 暂停遥控期间进入或处于 Secure Input 全键完全静默
 

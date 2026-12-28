@@ -18,7 +18,7 @@
   - `.spec-dev/remote-references/` 中既有 13 个已追踪轻量文件不动，重型 `.blend`/`.glb`/`.usdz`/`photos/` 加入 `.gitignore` 保留本机。
   - 仅在 `Resources/RemoteModels/`、`Resources/RemoteArtwork/`、`tools/blender/` 入库运行时资产（共 25 项打包资产）。
 
-**架构与关键取舍**：详见 spec 关键决策 §1–§5。核心顺序：先在 T01 入库 25 项运行时 3D/2D 资产并打通 `RemoteAssetBundle` + 打包门禁；T02–T05 沿 HID/Config/Mapping/ATVV 依次落地多型号自动识别、双页 `0x07+0x0C` 与 Secure Input 四态、Google `v10` 键位与全链路闭环路由、ATVV DIS 与 `MIC_EXTEND`；T06–T07 构建原生 SceneKit `MDLAsset` 3D 舞台（共面 `SCNPlane` + 全屏 3D 预览）与 `hotspots.json` 2D 静态舞台；T08 接入主界面、退役手绘 `RC2ProDiagram.swift` 并经 `xcode-27` `--snapshot` 视觉自查。`AnnotationLayer` 枚举保持 `layer3` 兼容既有配置调用，但顶部工具栏仅暴露 3 项直白层标签（`stageCases = [.base, .layer1, .layer2]`：`日常直按`、`按住 OK+方向`、`TV 专属模式`）。
+**架构与关键取舍**：详见 spec 关键决策 §1–§5。核心顺序：先在 T01 入库 25 项运行时 3D/2D 资产并打通 `RemoteAssetBundle` + 打包门禁；T02–T05 沿 HID/Config/Mapping/ATVV 依次落地多型号自动识别、双页 `0x07+0x0C` 与 Secure Input 四态、Google `v10` 键位与全链路闭环路由、ATVV DIS 与 `MIC_EXTEND`；T06–T07 构建原生 SceneKit `MDLAsset` 3D 舞台（共面 `SCNPlane` + 全屏 3D 预览）与 `hotspots.json` 2D 静态舞台；T08 接入主界面、退役手绘 `RC2ProDiagram.swift` 并经 `xcode-27` `--snapshot` 视觉自查。`AnnotationLayer` 枚举保持 `layer3` 兼容既有配置调用，顶部工具栏仅暴露 2 项直白层标签（`stageCases = [.base, .layer2]`：`日常直按`、`TV 专属模式`，V1.2.1 移除层 1）。
 
 **界面定稿**：
 - 设计系统：`DESIGN.md`（`@google/design.md lint` 零错误零警告）
@@ -160,7 +160,7 @@
 - [x] **步骤 1：写失败测试**（测试名 = Scenario 名）
 
   在 `SelfTest.swift`（`hid` 套件）新增测试：
-  1. 「G9N9N 在 Secure Input 四态下的双页映射与 IOHID 分流完全正确」：校验 `.relay`/`.secureInputBase`/`.secureInputCaptured`/`.secureInputPaused` 的 64 位 `pairs` 与 `IOHIDOnlyFilter.allowedKeys`。
+  1. 「G9N9N 在 Secure Input 四态下的双页映射与 IOHID 分流完全正确」：校验 `.relay`/`.secureInputBase`/`.secureInputPaused`/`.secureInputPassthrough` 的 64 位 `pairs` 与 `IOHIDOnlyFilter.allowedKeys`（V1.2.1 收口）。
   2. 「Google 遥控器双页中转反查与自定义 usage 覆盖」：`TapEngine.classifyRelayEvent` 在 `.gy3le` 下 `113 -> .mute`, `106 -> .playPause`，在 `.rc003` 下 `113 -> .menu`, `106 -> .tv`；`HIDEngine.translate` 在 `overrides: ["star": "0x0C:0x0196", "bad": "invalid"]` 下精确翻译 `0x0C:0x0196 -> .star` 与 `0x0C:0x0042 -> .up` 并忽略非法覆盖。
   3. 「跨遥控器切换时完整卸载旧设备 hidutil 快照并安装新设备规则」：通过可注入 `hidutil` 执行器验证从 `0x2717:0x32B8`（持有 `savedForeign`）切至 `0x18D1:0x9450` 时先对旧设备写回 `savedForeign` 并清快照，再对新设备读取快照并写 Google 64 位表；模拟休眠断连后退出仍精准卸载 `0x18D1:0x9450`。
 
@@ -321,11 +321,11 @@
 
 ### 任务 7：静态正交 2D 立绘、多视图舞台与全屏 3D 交互预览叠层
 
-**交付与验证**：实现 `RemoteArtwork2DView`（严格不可拖拽、`@2x/@3x` 明暗 PNG + `hotspots.json` 奇偶多边形命中与高亮、`emphasized` 脉动支持、宽态 13–15 键 `leaderAnchors` 标注与统一配色原则）、`RemoteStageView`（3 项直白层标签 `日常直按`/`按住 OK+方向`/`TV 专属模式`、`3D`/`静态平面`/`G9N9N 侧键` 切换与 `全屏预览` 入口，`.generic` 回退矢量 `RemoteDiagram`）以及 `Fullscreen3DPreviewView`（深色玻璃全视口叠层、4 相机预设、标注过滤开关、底栏 4 槽摘要条与 `Esc` 退出）。对应 ADDED Requirement 6。
+**交付与验证**：实现 `RemoteArtwork2DView`（严格不可拖拽、`@2x/@3x` 明暗 PNG + `hotspots.json` 奇偶多边形命中与高亮、`emphasized` 脉动支持、宽态 13–15 键 `leaderAnchors` 标注与统一配色原则）、`RemoteStageView`（2 项直白层标签 `日常直按`/`TV 专属模式`、`3D`/`静态平面`/`G9N9N 侧键` 切换与 `全屏预览` 入口，`.generic` 回退矢量 `RemoteDiagram`）以及 `Fullscreen3DPreviewView`（深色玻璃全视口叠层、4 相机预设、标注过滤开关、底栏 3 槽摘要条与 `Esc` 退出）。对应 ADDED Requirement 6。
 
 **界面还原**：
 - 定稿屏与状态：`v1-design-v16/index.html` 静态平面模式、G9N9N 侧键视角、全屏 3D 预览叠层（`renderFullscreen3DOverlay`）。
-- 还原要点：静态平面严格零拖拽；仅 `G9N9N` 展示 `侧键` 按钮；全屏顶栏 4 视角（`立体 3/4`/`正面`/`侧视`/`背面`）+ `显示全部标注`/`仅显当前键` + `退出全屏 (Esc)`；全屏底栏 4 槽固定为 `日常直按`（`tap`）、`长按动作`（`hold`）、`TV 专属模式`（`layer(2)`）、`按住 OK+方向`（`layer(1)`）。
+- 还原要点：静态平面严格零拖拽；仅 `G9N9N` 展示 `侧键` 按钮；全屏顶栏 4 视角（`立体 3/4`/`正面`/`侧视`/`背面`）+ `显示全部标注`/`仅显当前键` + `退出全屏 (Esc)`；全屏底栏 3 槽固定为 `日常直按`（`tap`）、`长按动作`（`hold`）、`TV 专属模式`（`layer(2)`）（V1.2.1 移除层 1）。
 
 **文件**：
 - 创建：`Sources/AgentController/UI/RemoteArtwork2DView.swift`、`Sources/AgentController/UI/RemoteStageView.swift`、`Sources/AgentController/UI/Fullscreen3DPreviewView.swift`
@@ -343,7 +343,7 @@
 
   在 `SelfTest.swift`（`ui` 套件）新增测试：
   1. 「静态平面不可拖拽且 hotspots.json 精确命中与 G9N9N 专属侧键按钮」：验证 `RemoteStageView.availableViewModes(for: .g9n9n) == [.threeD, .flat2D, .sideKeys]`，而 `.rc003`/`.rc001`/`.gy3le` 仅返回 `[.threeD, .flat2D]`，`.generic` 仅返回 `[.flat2D]`；验证 `RemoteArtwork2DView` 静态标记 `allowsDrag == false` 且对 `g9n9n` `volUp`/`up` 的 `pressPoint` 精确命中。
-  2. 「全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、4 槽摘要与 Esc 退出」：验证 `Fullscreen3DPreviewView.slotSummary(config:profile:key:)` 返回 4 槽（`日常直按`/`长按动作`/`TV 专属模式`/`按住 OK+方向`）且 `cameraPresets == [.threeQuarter, .front, .side, .back]`；验证 `AnnotationLayer.stageCases` 精确为 3 项直白标题。
+  2. 「全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、3 槽摘要与 Esc 退出」：验证 `Fullscreen3DPreviewView.slotSummary(config:profile:key:)` 返回 3 槽（`日常直按`/`长按动作`/`TV 专属模式`）且 `cameraPresets == [.threeQuarter, .front, .side, .back]`；验证 `AnnotationLayer.stageCases` 精确为 2 项直白标题（V1.2.1 移除层 1）。
 
 - [x] **步骤 2：确认有效红**
 
@@ -351,7 +351,7 @@
 
 - [x] **步骤 3：最小实现**
 
-  1. 更新 `RemoteAnnotations.swift`：`AnnotationLayer.stageCases = [.base, .layer1, .layer2]`，标题更新为 `日常直按`、`按住 OK+方向`、`TV 专属模式`，适配 13–15 键键盘导航。
+  1. 更新 `RemoteAnnotations.swift`：`AnnotationLayer.stageCases = [.base, .layer2]`，标题更新为 `日常直按`、`TV 专属模式`（V1.2.1 移除层 1），适配 13–15 键键盘导航。
   2. 创建 `RemoteArtwork2DView.swift`、`RemoteStageView.swift`、`Fullscreen3DPreviewView.swift`（严格遵循 `DESIGN.md` 色值令牌、圆角与零 Emoji 约束）。
 
 - [x] **步骤 4：确认绿并跑快检**

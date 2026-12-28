@@ -3,15 +3,14 @@ import SwiftUI
 // MARK: - 标注层（「示意图显示」分段；只切换标注取哪一层的值，不改编辑对象）
 
 enum AnnotationLayer: Hashable, CaseIterable {
-    case base, layer1, layer2, layer3
+    case base, layer2, layer3
 
-    /// 3D/2D 舞台顶栏固定 3 项直白层标签。
-    static let stageCases: [AnnotationLayer] = [.base, .layer1, .layer2]
+    /// 3D/2D 舞台顶栏固定 2 项直白层标签。
+    static let stageCases: [AnnotationLayer] = [.base, .layer2]
 
     var stageTitle: String {
         switch self {
         case .base:   return "日常直按"
-        case .layer1: return "按住 OK 组合"
         case .layer2: return "TV 专属模式"
         case .layer3: return "App 导航"
         }
@@ -20,7 +19,6 @@ enum AnnotationLayer: Hashable, CaseIterable {
     var slot: MappingSlot {
         switch self {
         case .base:   return .tap
-        case .layer1: return .layer(1)
         case .layer2: return .layer(2)
         case .layer3: return .layer(3)
         }
@@ -29,7 +27,6 @@ enum AnnotationLayer: Hashable, CaseIterable {
     var title: String {
         switch self {
         case .base:   return "短按"
-        case .layer1: return "快捷控制"
         case .layer2: return "App 控制"
         case .layer3: return "App 导航"
         }
@@ -39,7 +36,6 @@ enum AnnotationLayer: Hashable, CaseIterable {
     var spokenName: String {
         switch self {
         case .base:   return "短按"
-        case .layer1: return modeDisplayName(1)
         case .layer2: return modeDisplayName(2)
         case .layer3: return modeDisplayName(3)
         }

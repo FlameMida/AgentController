@@ -42,7 +42,7 @@ XCTest/Swift Testing，所以测试是**编进二进制**、用 `--self-test` �
 
 ```
 按键：hidutil 内核重映射 → 中转键 → CGEventTap 捕获吞掉 → RemoteKey
-      → MappingEngine（层/tap/hold/double/手势/per-app） → Action → ActionRunner
+      → MappingEngine（层/tap/hold/double/per-app） → Action → ActionRunner
 语音：ATVVBridge（CoreBluetooth 状态机） → ADPCMDecoder → PCMSink
       → AudioBridge（AVAudioEngine） → BlackHole 2ch → 输入法出字
 ```
@@ -56,10 +56,10 @@ XCTest/Swift Testing，所以测试是**编进二进制**、用 `--self-test` �
    没有虚拟键码，映过去不产事件，不可用。
 3. **返回键 usage `0xF1` 不进 hidutil 表**（超出标准键盘 usage 范围，系统本来就忽略它），
    它始终走 `HIDEngine` 的 IOHID 监听通道直接读；`IOHIDOnlyFilter` 按当前映射形态动态切换放行集合
-   （常规 `.relay` 仅放行 `[.back]`，Secure Input 期间按 `.secureInputBase`/`.secureInputCaptured` 动态放行功能键或全部非语音键，暂停态为空集 `[]`）。
+   （常规 `.relay` 按机型放行直读键：小米 `[.back]`、Google 4 键；Secure Input 全部形态 `.secureInputBase` / `.secureInputPaused` / `.secureInputPassthrough` 与暂停态均为 `[]`）。
 
-方向键在 `TapEngine` 里按 `MappingEngine` 的快照三态分流：纯原生场景就地改写回方向键
-keycode 放行（保住系统 autorepeat 与零延迟），层/手势场景才吞掉喂引擎。
+方向键在 `TapEngine` 里按 `MappingEngine` 的快照三态分流：基础态无有效长按/双击时就地改写回方向键
+keycode 放行（保住系统 autorepeat 与零延迟），绑有有效长按/双击或处于层/浮层捕获态才吞掉喂引擎。
 
 进程退出必须清空 hidutil 映射，否则污染真键盘（`hidutil property --set '{"UserKeyMapping":[]}'` 可手动恢复）。
 
@@ -129,11 +129,11 @@ CI（`.github/workflows/ci.yml`，`xcode-27`）= 全分支触发，执行脚本�
 
 ## 已知限制
 
-- **Secure Input**：密码输入期间 CGEventTap 收不到按键。TapEngine 每 250ms 轮询
-  `IsSecureEventInputEnabled()`，按 `KeyRemapper.MappingMode` 四态管理：基础态 `.secureInputBase`
-  （方向/OK/音量回原生，Home/菜单/TV/电源映 F21 静默并由 `IOHIDOnlyFilter` 路由进引擎触发宏）、
-  捕获态 `.secureInputCaptured`（层 2/浮层/鼠标模式全 11 主控键映 F21 并由 IOHID 路由全键）、
-  暂停态 `.secureInputPaused`（全键静默且 IOHID 放行空集 `[]`），退出后切回 `.relay`；HealthMonitor 在位校验按当前四态判定。进入后约 250ms 内的按键仍可能走旧映射。
+- **Secure Input**：密码输入期间 macOS 内核禁止 `CGEventTap` 接收按键，且本应用遵守零 IOHID Seize 铁律。TapEngine 每 250ms 轮询
+  `IsSecureEventInputEnabled()`（连续 2 次防抖），按 `KeyRemapper.MappingMode` 四态管理：保护态 `.secureInputBase`
+  （方向/OK/音量± 及 Google 静音保持内核原生，其余中转键与语音键映 F21 静默，`IOHIDOnlyFilter` 放行空集 `[]`，同步退出非基础态、阻断语音全链路并在屏底提示真实可用原生键）、
+  暂停态 `.secureInputPaused`（全键映 F21 静默且最高优先，语音全链路阻断）、
+  直通态 `.secureInputPassthrough`（关闭保护时仅语音键映 F21，其余原生透传且 `IOHIDOnlyFilter` 放行 `[]`），退出后切回 `.relay`；HealthMonitor 在位校验按当前四态判定。进入后约 250–500ms 内的按键仍可能走旧映射。
 - 未做 Apple 公证：首次打开需右键 → 打开；Release 用固定自签证书签名，升级后权限保留。
 - 官方「小米遥控器助手」与本程序不能同时运行（抢 ATVV / HID）。
 - BlackHole / 豆包输入法 / 具体 App 缺失时对应功能自动降级，按键映射不受影响。

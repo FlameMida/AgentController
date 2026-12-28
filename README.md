@@ -68,8 +68,8 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="宽窗 1160×744 按键映射页：浮动液态玻璃侧栏、同平面 3D 标注与固定 4 槽零跳动检查器。">
-      <p align="center"><sub><strong>宽窗 3D 按键映射页（1160×744）</strong><br>硬件自动识别护照、两行场景模式卡、同平面 3D 标注与固定 4 槽检查器</sub></p>
+      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="宽窗 1160×744 按键映射页：浮动液态玻璃侧栏、同平面 3D 标注与固定 3 槽零跳动检查器。">
+      <p align="center"><sub><strong>宽窗 3D 按键映射页（1160×744）</strong><br>硬件自动识别护照、两行场景模式卡、同平面 3D 标注与固定 3 槽检查器</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/screenshots/mapping-narrow-dark.png" width="100%" alt="窄窗 800×816 映射页：左侧 172px 3D 底座与右侧 2 列 13 键零滚动全键矩阵。">
@@ -78,7 +78,7 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="全屏 3D 交互预览：恒暗黑曜毛玻璃幕布、360 度旋转、4 视角预设与 4 槽底栏。">
+      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="全屏 3D 交互预览：恒暗黑曜毛玻璃幕布、360 度旋转、4 视角预设与 3 槽底栏。">
       <p align="center"><sub><strong>全屏 3D 交互预览</strong><br>恒暗毛玻璃幕布、178px 宽标注、4 视角预设、空白短点或 Esc 快速退出</sub></p>
     </td>
     <td width="50%" valign="top">
@@ -204,7 +204,7 @@ open /Applications/AgentController.app
   <img src="./assets/brand-e/readme/zh-CN/ble-channels.svg" width="100%" alt="双 BLE 通道架构图：上方 HID 按键通道经 hidutil 与 CGEventTap 到 MappingEngine，下方 ATVV 语音通道经 16kHz IMA ADPCM 与 AudioBridge 精确写入 BlackHole2ch_UID。">
 </p>
 
-- **按键**：BLE HID（`0x07` + `0x0C`）→ `hidutil` 重映射 → `CGEventTap` / 安全输入混合接管 → `MappingEngine` → 前台应用的操作。
+- **按键**：BLE HID（`0x07` + `0x0C`）→ `hidutil` 重映射 → `CGEventTap` / 安全输入原生保护 → `MappingEngine` → 前台应用的操作。
 - **语音**：ATVV GATT（`AB5E000x`）→ `16 kHz IMA ADPCM` 解码 → `AudioBridge` → `BlackHole 2ch v0.7.1` → 语音输入。`AudioBridge` 精确绑定 `BlackHole2ch_UID`，驱动缺失或切回 Mac 麦时立即停转，绝不回退扬声器外放。
 
 ### 4.2 自动跟随场景与独立语音工作台
@@ -216,8 +216,8 @@ open /Applications/AgentController.app
 | 能力维度 | V1 实装能力说明 |
 | --- | --- |
 | **14 套内置智能场景** | 7 款 AI Agent（Claude Code、Codex CLI、Antigravity、Antigravity CLI、Claude Desktop、ChatGPT、Pi Agent）+ 4 款音乐播放器（Spotify、YouTube Music、QQ 音乐、网易云音乐）+ Chrome / 飞书 + 全局基线。终端内前台进程（如 `claude`、`codex`）实时自动匹配，切离自动恢复。 |
-| **四槽单手防误触模型** | 每个按键固定展示「日常直按 / 长按动作 / TV 专属模式 / 按住 OK+方向」四个主槽位，搭配暖琥珀 `6px` 实心点精准标识当前场景覆盖；默认单手操作防误触，非生效场景可在 `970×642` 独立弹窗编辑且不打断当前前台映射。 |
-| **Secure Input 混合安全接管** | 密码框或终端 `sudo` 进入系统安全输入态时，`CGEventTap` 保持透传以保护方向键与确认键原生输入，功能键与 TV 专属模式经 `IOHIDManager` 触发宏，同时在屏底弹出非抢焦保护提示；可在通用页一键切换。 |
+| **三槽单手防误触模型** | 每个按键固定展示「日常直按 / 长按动作 / TV 专属模式」三个主槽位，搭配暖琥珀 `6px` 实心点精准标识当前场景覆盖；生效场景支持一键显式禁用继承槽位或直达全局编辑，非生效场景可在 `970×642` 独立弹窗编辑且不打断当前前台映射。 |
+| **Secure Input 安全防误触保护** | 密码框或终端 `sudo` 触发 macOS 内核安全输入时，保留方向键、OK 与音量±（Google 遥控器含静音）原生可用，其余中转键与语音键自动静默防泄漏、同步退出非基础态并阻断语音触发，同时在屏底弹出非抢焦可用键提示条；可在通用页一键切换。 |
 | **ATVV 长语音自动保活** | 支持 `MIC_EXTEND` 每 10 秒向遥控器续期，避免 15–30 秒强制断麦，单次最长 5 分钟安全自动停麦；自动探测腾讯 Chatterfly、豆包输入法、网易叭哥说与系统听写本地快捷键配置。 |
 | **AI Agent Hooks 审批联动** | 内置本地 Unix Domain Socket（`events.sock`），支持按需写入 `~/.claude/settings.json` Hooks 在工具等待审批时角落非抢焦提醒，同时服务多实例单键唤窗；绝不在启动时偷偷改写用户外部配置。 |
 | **四套同向动效系统浮层** | 窗口选择器（`matchedGeometryEffect` 焦点滑移 + 授权屏幕录制后 `ScreenCaptureKit` 无缝升级实图）、App 控制模式顶部灵动岛三件套、系统功能菜单（3×3 + 高危 `3.0s` 向上红底填满确认，蓝牙断连/休眠即刻取消）与 8 节点悬浮液态玻璃 App 轮盘。 |

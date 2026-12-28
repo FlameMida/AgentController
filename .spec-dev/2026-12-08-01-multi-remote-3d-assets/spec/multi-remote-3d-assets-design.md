@@ -96,10 +96,10 @@
       - `suspended == true` 或 `.secureInputPaused`：恒为空集 `[]`。
       - `.relay`：返回 `RemoteRegistry.iohidDirectKeys(for: model)`（小米/通用=`[.back]`；`G9N9N`=`[.back, .youtube, .netflix, .inputSource]`；`GY3LE`=`[.back, .youtube, .netflix, .star]`）。
       - `.secureInputBase`：返回 `Set(model.supportedKeys).subtracting(nativeInSecureInput).subtracting([.voice])`（小米=`[.back, .home, .menu, .tv, .power]`；`G9N9N`=`[.back, .home, .power, .youtube, .netflix, .inputSource]`；`GY3LE`=`[.back, .home, .power, .youtube, .netflix, .star]`，均支持基础态直接触发宏与切入层 2）。
-      - `.secureInputCaptured`：返回 `Set(model.supportedKeys).subtracting([.voice])`（捕获态全非语音键经 IOHID 路由）。
+      - （V1.2.1 已移除安全输入捕获态，全部安全输入模式均返回空集 `[]`）。
 - **Google 默认键位、配置迁移与全链路功能等价路由（用户明确决定）**：
   - `MappingConfig.currentVersion` 升至 `10`，在 `Settings` 新增 `remoteUsageOverrides: [String: String]?` 与 `micExtendKeepAlive: Bool?`（均可选，向后兼容旧 JSON）。
-  - `v9 -> v10` 迁移仅在 `global` 对应键为空位时补齐：`inputSource` / `star`（`tap=.layerToggle(2)`, `hold=.overlay("app_wheel")`, `layers["1"]=.system("app_expose")`）、`youtube`（`tap=.overlay("window_picker")`, `hold=.overlay("system_menu")`, `layers["1"]=.system("next_app")`）、`netflix`（`tap=.focusInput`, `hold=.system("app_mru_back")`）、`mute`（`tap=.system("mute")`）、`playPause`（`tap=.system("play_pause")`），绝不覆盖用户已有自定义绑定。
+  - `v9 -> v10` 迁移仅在 `global` 对应键为空位时补齐：`inputSource` / `star`（`tap=.layerToggle(2)`, `hold=.overlay("app_wheel")`）、`youtube`（`tap=.overlay("window_picker")`, `hold=.overlay("system_menu")`）、`netflix`（`tap=.focusInput`, `hold=.system("app_mru_back")`）、`mute`（`tap=.system("mute")`）、`playPause`（`tap=.system("play_pause")`），绝不覆盖用户已有自定义绑定（V1.2.1 v15 迁移已清除层 1）。
   - 端到端闭环路由（不改浮层视觉）：
     - `MappingEngine` 非基础态 1.5s 硬编码逃生键集合扩展为 `[.menu, .youtube]`（按实际触发键复位 `states[key]`）。
     - `OverlayCenter`：窗口选择器扩范围/系统菜单关闭/教程关闭同时接受 `.menu` 与 `.youtube`；App 轮盘确认同时接受 `.ok`、`.tv`、`.inputSource`、`.star`；`HintBarCatalog` 按当前 `RemoteModel.supportedKeys` 过滤展示键位并补齐 6 个扩展键图标。
@@ -125,8 +125,8 @@
   - **交互分工**：内嵌 `Remote3DSceneView` 仅响应鼠标左键拖拽 3D 旋转与点击选键，**不拦截滚轮缩放事件**（避免抢占 `MappingPage` `ScrollView` 滚动）；全屏预览 `Fullscreen3DPreviewView` 启用 360° 自由拖拽旋转 + 滚轮/捏合缩放。
 - **静态正交 2D 模式（`RemoteArtwork2DView`）与 `RemoteStageView`**：
   - `RemoteArtwork2DView` 接收 `model: RemoteModel`, `selected: Binding<RemoteKey>`, `flashing: RemoteKey?`, `emphasized: Set<RemoteKey> = []`, `interactive: Bool = true`：加载 `Resources/RemoteArtwork/<dir>/{light|dark}@{2x|3x}.png` 与 `hotspots.json`，严格静态不可拖拽，采用 `hitPaths` 奇偶多边形进行精确命中测试与系统蓝高亮描绘（含 `G9N9N` 右侧 6° 音量键与小米方向环扇区）；宽态基于 `hotspots.json` 的 `leaderAnchors.left/right` 绘制 13–15 键动态左右折线标注（遵循统一配色原则），窄态（`annotated == false`）仅显示紧凑遥控器底座。
-  - `RemoteStageView` 顶部工具栏提供 3 项直白层标签（`日常直按` | `按住 OK+方向` | `TV 专属模式`）与视图切换（`3D` | `静态平面` | 仅 `G9N9N` 显示的 `侧键` 视角按钮）及 `全屏预览` 按钮；连接 `.generic` 设备时自动隐藏 3D/全屏/侧键控件并回退原矢量 `RemoteDiagram`。
-  - `Fullscreen3DPreviewView`（全视口深色玻璃叠层 `#161923`）：顶栏含型号名/型号码/尺寸徽标、3 项层标签、4 组视角预设（`立体 3/4`、`正面`、`侧视`、`背面`）、`显示全部标注 / 仅显当前键` 切换与 `退出全屏 (Esc)`；底栏展示当前选中键徽标、名称、HID usage、`Key_<id>` 网格标签及 4 槽摘要胶囊（`日常直按` `tap`、`长按动作` `hold`、`TV 专属模式` `layer(2)`、`按住 OK+方向` `layer(1)`）。
+  - `RemoteStageView` 顶部工具栏提供 2 项直白层标签（`日常直按` | `TV 专属模式`，V1.2.1 移除层 1）与视图切换（`3D` | `静态平面` | 仅 `G9N9N` 显示的 `侧键` 视角按钮）及 `全屏预览` 按钮；连接 `.generic` 设备时自动隐藏 3D/全屏/侧键控件并回退原矢量 `RemoteDiagram`。
+  - `Fullscreen3DPreviewView`（全视口深色玻璃叠层 `#161923`）：顶栏含型号名/型号码/尺寸徽标、2 项层标签、4 组视角预设（`立体 3/4`、`正面`、`侧视`、`背面`）、`显示全部标注 / 仅显当前键` 切换与 `退出全屏 (Esc)`；底栏展示当前选中键徽标、名称、HID usage、`Key_<id>` 网格标签及 3 槽摘要胶囊（`日常直按` `tap`、`长按动作` `hold`、`TV 专属模式` `layer(2)`）。
 - **与既有 Active Spec 的局部取代及自测更新说明**：
   - 本 spec 局部更新 `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` 的 3 条既有需求（`MI RC 2 Pro 专用遥控器示意图`、`按键映射页`、`首次引导三步`）与 `.spec-dev/2026-12-07-02-agentcontroller-v1-core/spec/agentcontroller-v1-core-design.md` 的 3 条既有需求（`Secure Input 混合安全接管`、`单模态互斥/逃生键/电源键`、`打包门禁`）；全窗重设计完成后由子项目 #5 正式整体取代旧 UI spec。
   - 既有手绘 `RC2ProDiagram.swift`（`RC2ProCanvas` / `RC2ProGeometry`）随新 2D/3D 资产管线退役移除；对应旧自测断言（`RemoteModel.selfCheck` 断连回退 `.generic` 与旧名 `"MI RC 2 Pro"`、`RemoteAnnotationLayout` 固定 13 键蓝色覆写、`MappingConfig.currentVersion == 9`、`IOHIDOnlyFilter` 单型号签名）按本 spec 新契约合法升级。
@@ -228,7 +228,7 @@
 
 - **GIVEN** 用户点击 `全屏预览` 打开 `Fullscreen3DPreviewView`
 - **WHEN** 切换视角至 `背面` 与 `立体 3/4`、滚动滚轮缩放、切换 `仅显当前键`、点击 `.power` 后按 `Esc`
-- **THEN** 背面隐藏正面标注、3/4 恢复标注并支持缩放；`仅显当前键` 仅渲染 `.power` 卡片；底部 4 槽摘要条准确显示 `.power` 的 `日常直按`/`长按动作`/`TV 专属模式`/`按住 OK+方向` 绑定；按 `Esc` 关闭叠层并保持主界面 `.power` 选中同步
+- **THEN** 背面隐藏正面标注、3/4 恢复标注并支持缩放；`仅显当前键` 仅渲染 `.power` 卡片；底部 3 槽摘要条准确显示 `.power` 的 `日常直按`/`长按动作`/`TV 专属模式` 绑定；按 `Esc` 关闭叠层并保持主界面 `.power` 选中同步
 
 ## MODIFIED Requirements
 
@@ -248,7 +248,7 @@
 
 > 局部更新 `.spec-dev/2026-10-29-01-settings-ui-redesign/spec/settings-ui-redesign-design.md` 同名需求。
 
-`MappingPage` 遥控器面板 SHALL 嵌入 `RemoteStageView`（默认 `3D` 模式，顶部 3 项直白层标签 `日常直按` | `按住 OK+方向` | `TV 专属模式`，支持 13–15 键动态标注、统一配色原则、键盘方向键切键与 0.3 秒实时按键回显 `flashingKey`），`KeyLearnSheet` 同步使用 `RemoteArtwork2DView` 展示当前识别型号的按键定位。
+`MappingPage` 遥控器面板 SHALL 嵌入 `RemoteStageView`（默认 `3D` 模式，顶部 2 项直白层标签 `日常直按` | `TV 专属模式`，支持 13–15 键动态标注、统一配色原则、键盘方向键切键与 0.3 秒实时按键回显 `flashingKey`），`KeyLearnSheet` 同步使用 `RemoteArtwork2DView` 展示当前识别型号的按键定位。
 
 #### Scenario: 3D 与 2D 舞台响应实时按键回显且页内选键零整页闪烁
 
@@ -272,13 +272,13 @@
 
 > 局部更新 `.spec-dev/2026-12-07-02-agentcontroller-v1-core/spec/agentcontroller-v1-core-design.md` 同名需求。
 
-系统 SHALL 按当前活跃 `RemoteModel` 为 `.relay`、`.secureInputBase`、`.secureInputCaptured` 与 `.secureInputPaused` 四态生成对应的 `0x07 + 0x0C` 64 位 `hidutil` 映射与 `IOHIDOnlyFilter` 放行集：在 `.secureInputBase` 下保持方向/OK/音量/静音内核原生、将功能键映 `F21` 并经 IOHID 放行；在 `.secureInputCaptured` 下将全部中转键映 `F21` 并经 IOHID 放行当前型号全部非语音键；在 `.secureInputPaused` 或暂停态下全键静默且 IOHID 放行空集 `[]`。
+系统 SHALL 按当前活跃 `RemoteModel` 为 `.relay`、`.secureInputBase`、`.secureInputPaused` 与 `.secureInputPassthrough` 四态（V1.2.1 收口）生成对应的 `0x07 + 0x0C` 64 位 `hidutil` 映射与 `IOHIDOnlyFilter` 放行集：在 `.secureInputBase` 下保持方向/OK/音量/静音内核原生、将功能键与语音键映 `F21` 且 IOHID 放行 `[]`；在 `.secureInputPaused` 或暂停态下全键静默且 IOHID 放行空集 `[]`。
 
 #### Scenario: G9N9N 在 Secure Input 四态下的双页映射与 IOHID 分流完全正确
 
 - **GIVEN** 活跃型号为 `G9N9N`（`0x18D1:0x9450`）
-- **WHEN** 依次评估 `.relay`、`.secureInputBase`、`.secureInputCaptured` 与 `.secureInputPaused` 四态的 `KeyRemapper.pairs(for:model:)` 与 `IOHIDOnlyFilter.allowedKeys(mode:suspended:model:)`
-- **THEN** `.relay` 中 `volUp(0xC000000E9)`/`mute(0xC000000E2)` 等走中转键、`voice(0xC00000221)` 走 `F21`、IOHID 放行 `[.back, .youtube, .netflix, .inputSource]`；`.secureInputBase` 撤除方向/OK/音量/静音中转、将 `home`/`power`/`playPause`/`voice` 映 `F21`、IOHID 放行 `[.back, .home, .power, .youtube, .netflix, .inputSource]`；`.secureInputCaptured` 全中转键映 `F21` 且 IOHID 放行全部 14 个非语音键；`.secureInputPaused` 全映 `F21` 且 IOHID 放行 `[]`
+- **WHEN** 依次评估 `.relay`、`.secureInputBase`、`.secureInputPaused` 与 `.secureInputPassthrough` 四态的 `KeyRemapper.pairs(for:model:)` 与 `IOHIDOnlyFilter.allowedKeys(mode:suspended:model:)`
+- **THEN** `.relay` 中 `volUp(0xC000000E9)`/`mute(0xC000000E2)` 等走中转键、`voice(0xC00000221)` 走 `F21`、IOHID 放行 `[.back, .youtube, .netflix, .inputSource]`；`.secureInputBase` 撤除方向/OK/音量/静音中转、将 `home`/`power`/`playPause`/`voice` 映 `F21`、IOHID 放行 `[]`；`.secureInputPaused` 全映 `F21` 且 IOHID 放行 `[]`
 
 ### Requirement: 单模态互斥、逃生键门控与电源键默认映射（改：v9 至 v10 Google 扩展键默认补齐与 youtube 逃生键）
 

@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 // M5 v2 浮层体系（DESIGN §3.1b「UI 模态路由」）：
@@ -172,6 +173,23 @@ enum AppWheelRotation {
     }
 }
 
+/// 菜单栏气泡与屏底 HintBar 共享的 4 态可见性生命周期。
+enum OverlayVisibilityPhase: Equatable, Sendable {
+    case hidden
+    case showing
+    case visible
+    case hiding
+}
+
+/// 整窗级淡入淡出动画请求（生产走 NSAnimationContext.runAnimationGroup，单测可注入拦截完成回调）。
+struct WindowFadeAnimationRequest {
+    let panel: NSPanel
+    let targetAlpha: CGFloat
+    let duration: TimeInterval
+    let timingName: CAMediaTimingFunctionName
+    let completion: @MainActor () -> Void
+}
+
 // MARK: - 浮层视图状态（持久 HostingView 的唯一数据源）
 
 /// 选中移动 = @Published 变化驱动的连续动画；视图树只在浮层打开时创建一次，不随按键重建。
@@ -201,28 +219,17 @@ final class ControlModeHUDState: ObservableObject {
     @Published var profileID: String = "global"
     @Published var sceneName: String = "当前 App"
     @Published var exitKeyLabel: String = "TV"
+    @Published var exitHintText: String = "再按 TV 退出"
     @Published var rows: [(key: RemoteKey, label: String)] = []
     @Published var transitionDirection: Int = 1
     @Published var sceneRevision: Int = 0
 }
 
-/// 屏底按键提示条持久数据源（.move(edge: .bottom) 同向进退场）。
-@MainActor
-final class HintBarUIState: ObservableObject {
-    @Published var isVisible = false
-    @Published var items: [HintBarCatalog.Hint] = []
-    @Published var maxWidth: CGFloat = 1024
-}
-
-/// 按住 OK 组合提示浮层持久数据源（非捕获、可点穿，按住 OK 达阈值时弹出，松开即收起）。
-@MainActor
-final class OKComboHintHUDState: ObservableObject {
-    @Published var isVisible = false
-    @Published var profileID: String = "global"
-    @Published var sceneName: String = "全局默认"
-    @Published var okHoldLabel: String? = nil
-    @Published var rows: [(key: RemoteKey, label: String)] = []
-    @Published var triggeredKey: RemoteKey? = nil
+/// 屏底提示条渲染快照（供 4 态机无操作去重）。
+private struct HintBarRenderSnapshot: Equatable {
+    let items: [HintBarCatalog.Hint]
+    let maxWidth: CGFloat
+    let screenFrame: CGRect?
 }
 
 /// 窗口选择器的菜单键三段流程：全局跨桌面 → 当前 App → 关闭。
@@ -294,16 +301,14 @@ final class OverlayCenter {
     private let hudState = ControlModeHUDState()
     private var hudGeneration: UInt64 = 0
     private var lastHUDSceneID: String?
-    // 按键提示条（gamepad-ux B1：持久宿主 + .move(edge: .bottom)）
+    private var currentLayerState: MappingEngine.LayerState = .base
+    // 按键提示条（4 态机 + 常驻值类型内容视图 + 独立离屏测宽 + 整窗 alphaValue 同步淡入淡出）
     private var hintPanel: NSPanel?
-    private var hintHost: NSHostingView<HintBarHostView>?
-    private let hintState = HintBarUIState()
-    private var hintGeneration: UInt64 = 0
-    // 按住 OK 组合提示浮层（非捕获、松开即收起）
-    private var okComboPanel: NSPanel?
-    private var okComboHost: NSHostingView<OKComboHintIslandHost>?
-    private let okComboState = OKComboHintHUDState()
-    private var okComboGeneration: UInt64 = 0
+    private var hintHost: NSHostingView<HintBarContentView>?
+    private var hintMeasureHost: NSHostingView<HintBarContentView>?
+    private(set) var hintBarPhase: OverlayVisibilityPhase = .hidden
+    private(set) var hintBarAnimationGeneration: UInt64 = 0
+    private var lastHintRenderSnapshot: HintBarRenderSnapshot?
     // 列表导航按住加速（gamepad-ux D3）：400ms 起连发，1.5s 后提速
     private var repeatKey: RemoteKey?
     nonisolated(unsafe) private var repeatTimer: Timer?
@@ -319,6 +324,13 @@ final class OverlayCenter {
     /// 供自测核验：当前是否正处于高危 3.0s 确认中 / 10s 空闲计时是否运行。
     var isConfirmingDanger: Bool { confirmingIndex != nil }
     var isOverlayIdleTimerRunning: Bool { overlayIdleTimer != nil }
+    // T06 HintBar 4 态机检查与注入接口
+    var hintBarPanelAlpha: CGFloat { hintPanel?.alphaValue ?? 0 }
+    var isHintBarOrderedIn: Bool { hintPanel?.isVisible ?? false }
+    var hintScreenOverride: CGRect?
+    var hintReduceMotionOverride: Bool?
+    var hintMeasureSizeOverride: (() -> CGSize?)?
+    var hintFadeAnimator: ((WindowFadeAnimationRequest) -> Void)?
 
     init(model: AppModel, services: AppServices?) {
         self.model = model
@@ -450,8 +462,7 @@ final class OverlayCenter {
     /// 菜单栏/角标随 onLayerChanged 回到全局态。
     func escapeHatch() {
         close()
-        noteLayer(0)
-        noteOKComboHint(visible: false, triggeredKey: nil)
+        noteLayerState(.base)
     }
 
     /// 真键盘 Esc 关闭（浮层不抢焦点，收不到 keyDown，用全局监听兜底；需输入监控权限，已具备）。
@@ -899,8 +910,8 @@ final class OverlayCenter {
 
         let orderedKeys: [RemoteKey]
         if profile != "global", let overrides = config.profiles[profile] {
-            let sceneSpecific = candidateOrder.filter { overrides[$0.rawValue]?.layers?["2"] != nil }
-            let inherited = candidateOrder.filter { overrides[$0.rawValue]?.layers?["2"] == nil }
+            let sceneSpecific = candidateOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?["2"]) != nil }
+            let inherited = candidateOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?["2"]) == nil }
             orderedKeys = sceneSpecific + inherited
         } else {
             orderedKeys = candidateOrder
@@ -910,7 +921,7 @@ final class OverlayCenter {
         for key in orderedKeys {
             guard out.count < maxCount,
                   let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
-                  let action = binding.layers?["2"] else { continue }
+                  let action = effectiveAction(binding.layers?["2"]) else { continue }
             out.append((key, ActionSummary.describe(action)))
         }
         return out
@@ -938,11 +949,18 @@ final class OverlayCenter {
         return (p, host)
     }
 
-    /// 层变化钩子（GUIAppDelegate 接线）。进层 2 → 顶部居中灵动岛弹入展示当前场景 4 键速查条；
-    /// 回层 0 或切至其他层 → 平滑回顶收起。
+    /// 层变化钩子（兼容仅传层号的调用，如快照注入）：按锁定该层构造结构化 LayerState 转发。
     func noteLayer(_ layer: Int) {
-        refreshIdleHintBar(overrideLayer: layer)
-        guard layer == 2 else {
+        let state = MappingEngine.LayerState(effectiveLayer: layer, lockedLayer: layer, momentaryLayer: nil, momentaryOwner: nil)
+        noteLayerState(state)
+    }
+
+    /// 结构化层状态变化钩子（GUIAppDelegate 订阅 MappingEngine.onLayerStateChanged）：
+    /// 统一驱动顶部控制模式 HUD 与屏底提示条的精准退出提示（含瞬时层叠加锁定层场景）。
+    func noteLayerState(_ state: MappingEngine.LayerState) {
+        currentLayerState = state
+        refreshIdleHintBar(overrideLayerState: state)
+        guard state.effectiveLayer == 2 else {
             hideControlModeIsland()
             return
         }
@@ -953,6 +971,12 @@ final class OverlayCenter {
                                              profile: sceneProfile,
                                              model: model.displayRemoteModel,
                                              maxCount: 4)
+        let exitDetail = ControlModeExitHint.resolveDetail(
+            config: model.config,
+            profile: sceneProfile,
+            model: model.displayRemoteModel,
+            layerState: state
+        )
         let (panel, host) = ensureHUDPanel()
         if let prev = lastHUDSceneID, prev != sceneProfile {
             hudState.transitionDirection = prev < sceneProfile ? 1 : -1
@@ -961,10 +985,11 @@ final class OverlayCenter {
         lastHUDSceneID = sceneProfile
         hudState.profileID = sceneProfile
         hudState.sceneName = activeSceneDisplayName
-        let exitKey: RemoteKey = model.displayRemoteModel == .g9n9n
+        let defaultExitKey: RemoteKey = model.displayRemoteModel == .g9n9n
             ? .inputSource
             : (model.displayRemoteModel == .gy3le ? .star : .tv)
-        hudState.exitKeyLabel = KeyDisplay.badge(exitKey)
+        hudState.exitKeyLabel = KeyDisplay.badge(defaultExitKey)
+        hudState.exitHintText = exitDetail.text
         hudState.rows = rows.map { (key: $0.0, label: $0.1) }
         hudState.isVisible = true
 
@@ -990,10 +1015,13 @@ final class OverlayCenter {
         }
     }
 
-    /// 当前 App 控制模式（层2）键位表：实际生效绑定（global+overlay 合并），按活跃遥控器型号过滤键位与退出徽标。纯函数可测。
-    nonisolated static func controlModeRows(config: MappingConfig,
-                                            profile: String,
-                                            model: RemoteModel = .rc003) -> [(String, String)] {
+    /// 当前 App 控制模式（层2）键位表：实际生效绑定（global+overlay 合并，过滤 Action.none），按活跃遥控器型号与结构化 LayerState 生成一致退出行。
+    nonisolated static func controlModeRows(
+        config: MappingConfig,
+        profile: String,
+        model: RemoteModel = .rc003,
+        layerState: MappingEngine.LayerState = MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: nil, momentaryOwner: nil)
+    ) -> [(String, String)] {
         let supported = Set(model.supportedKeys)
         let order: [RemoteKey] = [.ok, .back, .up, .down, .left, .right,
                                   .volUp, .volDown, .mute, .playPause,
@@ -1001,113 +1029,18 @@ final class OverlayCenter {
         var rows: [(String, String)] = []
         for key in order where supported.contains(key) {
             guard let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
-                  let action = binding.layers?["2"] else { continue }
+                  let action = effectiveAction(binding.layers?["2"]) else { continue }
             rows.append((KeyDisplay.badge(key), ActionSummary.describe(action)))
         }
-        let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
-        rows.append((KeyDisplay.badge(exitKey), "退出控制模式"))
+        let exitDetail = ControlModeExitHint.resolveDetail(
+            config: config,
+            profile: profile,
+            model: model,
+            layerState: layerState
+        )
+        rows.append((KeyDisplay.badge(exitDetail.key),
+                     exitDetail.isDefaultToggleExit ? "退出控制模式" : exitDetail.text))
         return rows
-    }
-
-    /// 当前场景下已绑定的「按住 OK 组合」键表（剔除 OK 自身，复用 SlotResolver 继承合并）。纯函数可测。
-    nonisolated static func okComboRows(config: MappingConfig,
-                                        profile: String,
-                                        model: RemoteModel = .rc003) -> [(RemoteKey, String)] {
-        let supported = Set(model.supportedKeys)
-        let order: [RemoteKey] = [
-            .up, .down, .left, .right,
-            .back, .home, .menu, .tv,
-            .volUp, .volDown, .power, .voice,
-            .mute, .playPause, .inputSource, .youtube, .netflix, .star,
-        ].filter { $0 != .ok && supported.contains($0) }
-        var out: [(RemoteKey, String)] = []
-        for key in order {
-            guard let action = MappingDetailResolver.binding(in: config, profile: profile, key: key)?.layers?["1"],
-                  action != .none else { continue }
-            out.append((key, ActionSummary.describe(action)))
-        }
-        return out
-    }
-
-    private func ensureOKComboPanel() -> (NSPanel, NSHostingView<OKComboHintIslandHost>) {
-        if let okComboPanel, let okComboHost { return (okComboPanel, okComboHost) }
-        let host = NSHostingView(rootView: OKComboHintIslandHost(state: okComboState))
-        host.appearance = NSAppearance(named: .darkAqua)
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor.clear.cgColor
-        let p = NSPanel(contentRect: .zero,
-                        styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
-        p.level = .statusBar
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = false
-        p.isReleasedWhenClosed = false
-        p.ignoresMouseEvents = true
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = host
-        okComboPanel = p
-        okComboHost = host
-        return (p, host)
-    }
-
-    /// 按住 OK 组合提示浮层钩子（MappingEngine.onOKComboHintChanged 接线）：
-    /// 按住 OK 满阈值弹出展示所有已绑定组合键及操作，按下对应组合键时即时高亮，松开 OK 平滑收起。
-    func noteOKComboHint(visible: Bool, triggeredKey: RemoteKey?) {
-        guard visible else {
-            hideOKComboHint()
-            return
-        }
-        guard let model else { return }
-        let sceneProfile = activeSceneProfileID
-        let rows = Self.okComboRows(config: model.config,
-                                    profile: sceneProfile,
-                                    model: model.displayRemoteModel)
-        guard !rows.isEmpty else {
-            hideOKComboHint()
-            return
-        }
-        okComboGeneration &+= 1
-        let (panel, host) = ensureOKComboPanel()
-        okComboState.profileID = sceneProfile
-        okComboState.sceneName = activeSceneDisplayName
-        let okHold = MappingDetailResolver.binding(in: model.config, profile: sceneProfile, key: .ok)?.hold
-        if let okHold, okHold != .none {
-            if case .layerMomentary = okHold {
-                okComboState.okHoldLabel = nil
-            } else {
-                okComboState.okHoldLabel = ActionSummary.describe(okHold)
-            }
-        } else {
-            okComboState.okHoldLabel = nil
-        }
-        okComboState.rows = rows.map { (key: $0.0, label: $0.1) }
-        okComboState.triggeredKey = triggeredKey
-        okComboState.isVisible = true
-
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        if let screen = currentDisplayScreen() {
-            let f = screen.visibleFrame
-            let bottomOffset: CGFloat = (model.activeLayer != 0 && model.showHintBar) ? 74 : 20
-            let y = (f.minY + bottomOffset - OKComboHintIslandHost.bottomPadding).rounded()
-            panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
-                                  y: y,
-                                  width: size.width, height: size.height), display: true)
-        }
-        panel.orderFrontRegardless()
-    }
-
-    private func hideOKComboHint() {
-        guard let panel = okComboPanel, okComboState.isVisible else { return }
-        okComboGeneration &+= 1
-        let expectedGen = okComboGeneration
-        okComboState.isVisible = false
-        okComboState.triggeredKey = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
-            guard let self, self.okComboGeneration == expectedGen, !self.okComboState.isVisible else { return }
-            panel.orderOut(nil)
-        }
     }
 
     /// Secure Input 状态变化钩子（GUIAppDelegate 接线）：进入安全输入且无浮层时展示非抢焦屏底提示条，
@@ -1119,25 +1052,33 @@ final class OverlayCenter {
     /// 权威生效场景变化钩子：层 2 HUD 或屏底提示条正在显示时即时刷新为新场景键位与名称。
     func noteActiveScene(_ scene: ResolvedScene) {
         guard let model else { return }
-        if model.activeLayer == 2 {
-            noteLayer(2)
+        if currentLayerState.effectiveLayer == 2 || model.activeLayer == 2 {
+            let state = currentLayerState.effectiveLayer == 2
+                ? currentLayerState
+                : MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: nil, momentaryOwner: nil)
+            noteLayerState(state)
         } else {
             refreshIdleHintBar()
         }
     }
 
-    private func refreshIdleHintBar(overrideLayer: Int? = nil, overrideSecureInput: Bool? = nil) {
+    func refreshIdleHintBar(overrideLayerState: MappingEngine.LayerState? = nil,
+                            overrideSecureInput: Bool? = nil) {
         guard active == nil else { return }
         guard let model else {
             hideHintBar()
             return
         }
-        let layer = overrideLayer ?? model.activeLayer
+        let layerState = overrideLayerState ?? (currentLayerState.effectiveLayer == model.activeLayer
+            ? currentLayerState
+            : MappingEngine.LayerState(effectiveLayer: model.activeLayer, lockedLayer: model.activeLayer, momentaryLayer: nil, momentaryOwner: nil))
+        let layer = layerState.effectiveLayer
         let profile = activeSceneProfileID
         if layer != 0 {
             if HintBarCatalog.visible(overlayActive: false, layer: layer) {
                 showHintBar(HintBarCatalog.hints(forLayer: layer, config: model.config,
-                                                 profile: profile, model: model.displayRemoteModel))
+                                                 profile: profile, model: model.displayRemoteModel,
+                                                 layerState: layerState))
             } else {
                 hideHintBar()
             }
@@ -1160,11 +1101,19 @@ final class OverlayCenter {
         }
     }
 
-    // MARK: 按键提示条面板（持久宿主 + 恒暗黑曜玻璃 + .move(edge: .bottom)）
+    // MARK: 按键提示条面板（常驻值类型内容视图 + 独立离屏有效测宽 + 4 态整窗同步淡入淡出）
 
-    private func ensureHintPanel() -> (NSPanel, NSHostingView<HintBarHostView>) {
+    private func ensureHintMeasureHost(initialView: HintBarContentView) -> NSHostingView<HintBarContentView> {
+        if let hintMeasureHost { return hintMeasureHost }
+        let m = NSHostingView(rootView: initialView)
+        m.appearance = NSAppearance(named: .darkAqua)
+        self.hintMeasureHost = m
+        return m
+    }
+
+    private func ensureHintPanel(initialView: HintBarContentView) -> (NSPanel, NSHostingView<HintBarContentView>) {
         if let hintPanel, let hintHost { return (hintPanel, hintHost) }
-        let host = NSHostingView(rootView: HintBarHostView(state: hintState))
+        let host = NSHostingView(rootView: initialView)
         host.appearance = NSAppearance(named: .darkAqua)
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
@@ -1184,39 +1133,125 @@ final class OverlayCenter {
         return (p, host)
     }
 
-    private func showHintBar(_ items: [HintBarCatalog.Hint]) {
+    private func effectiveHintReduceMotion() -> Bool {
+        hintReduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func runHintFade(panel: NSPanel,
+                             targetAlpha: CGFloat,
+                             duration: TimeInterval,
+                             timingName: CAMediaTimingFunctionName,
+                             completion: @escaping @MainActor () -> Void) {
+        let req = WindowFadeAnimationRequest(
+            panel: panel,
+            targetAlpha: targetAlpha,
+            duration: duration,
+            timingName: timingName,
+            completion: completion
+        )
+        if let hintFadeAnimator {
+            hintFadeAnimator(req)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: timingName)
+            panel.animator().alphaValue = targetAlpha
+        }, completionHandler: {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { completion() }
+            } else {
+                DispatchQueue.main.async { completion() }
+            }
+        })
+    }
+
+    func showHintBar(_ items: [HintBarCatalog.Hint]) {
         guard model?.showHintBar != false, !items.isEmpty else {
             hideHintBar()
             return
         }
-        hintGeneration &+= 1
-        let activeScreen = currentDisplayScreen()
-        let maxWidth = max(320, (activeScreen?.visibleFrame.width ?? 1024) - 48)
-        let (panel, host) = ensureHintPanel()
-        hintState.items = items
-        hintState.maxWidth = maxWidth
-        hintState.isVisible = true
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        if let screen = activeScreen {
-            let f = screen.visibleFrame
-            // 补偿底部透明阴影留白，避免投影被 NSPanel 裁成灰/黑矩形框，同时保持提示条贴合屏底视觉边距。
-            let y = (f.minY + 14 - HintBarHostView.bottomPadding).rounded()
-            panel.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(),
-                                  y: y,
-                                  width: size.width, height: size.height), display: true)
+        let screenFrame = hintScreenOverride ?? currentDisplayScreen()?.visibleFrame
+        let maxWidth = max(320, (screenFrame?.width ?? 1024) - 48)
+        let snapshot = HintBarRenderSnapshot(items: items, maxWidth: maxWidth, screenFrame: screenFrame)
+
+        // 1) 无操作去重最先执行（在递增 hintBarAnimationGeneration 之前）
+        if (hintBarPhase == .visible || hintBarPhase == .showing), lastHintRenderSnapshot == snapshot {
+            return
         }
-        panel.orderFrontRegardless()
+
+        // 2) 独立离屏同步测宽并校验有效非零尺寸；退化尺寸直接放弃且不递增代际
+        let contentView = HintBarContentView(items: items, maxWidth: maxWidth)
+        let insets = HintBarContentView.insets
+        let measured: CGSize
+        if let overrideSize = hintMeasureSizeOverride?() {
+            measured = overrideSize
+        } else {
+            let mHost = ensureHintMeasureHost(initialView: contentView)
+            mHost.rootView = contentView
+            mHost.layoutSubtreeIfNeeded()
+            measured = mHost.fittingSize
+        }
+        guard measured.width > insets.leading + insets.trailing,
+              measured.height > insets.top + insets.bottom else {
+            return
+        }
+
+        // 3) 同步更新内容并在 CATransaction(disableActions: true) 内原子提交最终窗口帧
+        let (panel, host) = ensureHintPanel(initialView: contentView)
+        host.rootView = contentView
+        host.layoutSubtreeIfNeeded()
+        if let f = screenFrame {
+            // 补偿底部透明阴影留白，避免投影被 NSPanel 裁成灰/黑矩形框，同时保持提示条贴合屏底视觉边距。
+            let y = (f.minY + 14 - HintBarContentView.bottomPadding).rounded()
+            let frame = NSRect(x: (f.midX - measured.width / 2).rounded(),
+                               y: y,
+                               width: measured.width.rounded(),
+                               height: measured.height.rounded())
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            panel.setFrame(frame, display: true)
+            CATransaction.commit()
+        }
+        lastHintRenderSnapshot = snapshot
+
+        // 4) 4 态机迁移 + 整窗级 NSAnimationContext alphaValue 同步淡入
+        let showDuration: TimeInterval = effectiveHintReduceMotion() ? 0.08 : 0.16
+        switch hintBarPhase {
+        case .hidden:
+            hintBarAnimationGeneration &+= 1
+            let gen = hintBarAnimationGeneration
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            hintBarPhase = .showing
+            runHintFade(panel: panel, targetAlpha: 1.0, duration: showDuration, timingName: .easeOut) { [weak self] in
+                guard let self, self.hintBarAnimationGeneration == gen else { return }
+                self.hintBarPhase = .visible
+            }
+        case .hiding, .showing:
+            hintBarAnimationGeneration &+= 1
+            let gen = hintBarAnimationGeneration
+            hintBarPhase = .showing
+            runHintFade(panel: panel, targetAlpha: 1.0, duration: showDuration, timingName: .easeOut) { [weak self] in
+                guard let self, self.hintBarAnimationGeneration == gen else { return }
+                self.hintBarPhase = .visible
+            }
+        case .visible:
+            panel.alphaValue = 1.0
+        }
     }
 
-    private func hideHintBar() {
-        guard let panel = hintPanel, hintState.isVisible else { return }
-        hintGeneration &+= 1
-        let expectedGen = hintGeneration
-        hintState.isVisible = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
-            guard let self, self.hintGeneration == expectedGen, !self.hintState.isVisible else { return }
-            panel.orderOut(nil)
+    func hideHintBar() {
+        guard hintBarPhase == .visible || hintBarPhase == .showing, let panel = hintPanel else { return }
+        hintBarAnimationGeneration &+= 1
+        let gen = hintBarAnimationGeneration
+        lastHintRenderSnapshot = nil
+        hintBarPhase = .hiding
+        let hideDuration: TimeInterval = effectiveHintReduceMotion() ? 0.08 : 0.18
+        runHintFade(panel: panel, targetAlpha: 0.0, duration: hideDuration, timingName: .easeIn) { [weak self, weak panel] in
+            guard let self, self.hintBarAnimationGeneration == gen else { return }
+            panel?.orderOut(nil)
+            self.hintBarPhase = .hidden
         }
     }
 
@@ -1285,10 +1320,53 @@ final class OverlayCenter {
     }
 }
 
+/// 层 2 退出提示单一纯解析器（供 controlModeRows / 顶部控制模式 HUD / 屏底 HintBar 共同复用）。
+enum ControlModeExitHint {
+    struct ResolvedHint: Equatable, Sendable {
+        let key: RemoteKey
+        let text: String
+        let isDefaultToggleExit: Bool
+    }
+
+    static func resolveDetail(config: MappingConfig,
+                              profile: String,
+                              model: RemoteModel,
+                              layerState: MappingEngine.LayerState) -> ResolvedHint {
+        // 仅当松开瞬时层持有键会真正离开层 2（回到层 0 或锁定层 3）时提示「松开退出/回导航模式」；
+        // 若本身已锁定在层 2，松开后仍停留在层 2，必须按锁定层 2 的真实退出方式提示。
+        if layerState.momentaryLayer == 2,
+           let owner = layerState.momentaryOwner,
+           layerState.lockedLayer != 2 {
+            let ownerName = KeyDisplay.name(owner)
+            if layerState.lockedLayer == 3 {
+                return ResolvedHint(key: owner, text: "松开\(ownerName)回导航模式", isDefaultToggleExit: false)
+            }
+            return ResolvedHint(key: owner, text: "松开\(ownerName)退出", isDefaultToggleExit: false)
+        }
+        let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
+        let merged = SlotResolver.binding(in: config, profile: profile, key: exitKey)
+        // 若 layers["2"] 显式设为 Action.none，?? 不会回退到 tap，effectiveAction 返回 nil → 落入逃生键提示。
+        let resolvedExitAction = merged?.layers?["2"] ?? merged?.tap
+        if effectiveAction(resolvedExitAction) == .layerToggle(2) {
+            return ResolvedHint(key: exitKey, text: "再按 \(KeyDisplay.badge(exitKey)) 退出", isDefaultToggleExit: true)
+        }
+        let escapeKey: RemoteKey = model.isGoogleFamily ? .youtube : .menu
+        let escapeName = model.isGoogleFamily ? "YouTube" : "菜单"
+        return ResolvedHint(key: escapeKey, text: "长按 \(escapeName) 退出", isDefaultToggleExit: false)
+    }
+
+    static func resolve(config: MappingConfig,
+                        profile: String,
+                        model: RemoteModel,
+                        layerState: MappingEngine.LayerState) -> String {
+        resolveDetail(config: config, profile: profile, model: model, layerState: layerState).text
+    }
+}
+
 // MARK: - 按键提示条（gamepad-ux B1：PS5 glyph bar 范式）
 
 enum HintBarCatalog {
-    struct Hint {
+    struct Hint: Equatable {
         let keys: [RemoteKey]
         let text: String
     }
@@ -1324,14 +1402,17 @@ enum HintBarCatalog {
         }
     }
 
-    /// 提示条出现时机：仅在浮层或功能层激活时展示；空闲安全输入状态仅由右下角精简胶囊提示，避免冗余遮挡。
+    /// 提示条出现时机：浮层、功能层或安全输入保护态激活时展示（遵守 model.showHintBar）。
     static func visible(overlayActive: Bool, layer: Int, secureInput: Bool = false) -> Bool {
-        _ = secureInput
-        return overlayActive || layer != 0
+        overlayActive || layer != 0 || secureInput
     }
 
-    /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示），数据与 HUD 同源。
-    static func hints(forLayer layer: Int, config: MappingConfig, profile: String, model: RemoteModel = .rc003) -> [Hint] {
+    /// 层键表：该层每个键的绑定摘要（最多 5 条 + 退出提示，过滤 Action.none），数据与 HUD 同源。
+    static func hints(forLayer layer: Int,
+                      config: MappingConfig,
+                      profile: String,
+                      model: RemoteModel = .rc003,
+                      layerState: MappingEngine.LayerState? = nil) -> [Hint] {
         let supported = Set(model.supportedKeys)
         let candidateOrder: [RemoteKey] = [
             .ok, .back, .up, .down, .left, .right, .menu, .home,
@@ -1341,9 +1422,9 @@ enum HintBarCatalog {
         let layerKey = "\(layer)"
         let order: [RemoteKey]
         if profile != "global", let overrides = config.profiles[profile] {
-            // 非全局场景优先展示该场景显式覆盖的层绑定（如 Claude Code 的 ⇧Tab / ⌃O），其余槽位再由全局继承补齐。
-            let sceneSpecific = baseOrder.filter { overrides[$0.rawValue]?.layers?[layerKey] != nil }
-            let inherited = baseOrder.filter { overrides[$0.rawValue]?.layers?[layerKey] == nil }
+            // 非全局场景优先展示该场景显式覆盖的有效层绑定（过滤 Action.none），其余槽位再由全局继承补齐。
+            let sceneSpecific = baseOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?[layerKey]) != nil }
+            let inherited = baseOrder.filter { effectiveAction(overrides[$0.rawValue]?.layers?[layerKey]) == nil }
             order = sceneSpecific + inherited
         } else {
             order = baseOrder
@@ -1352,15 +1433,21 @@ enum HintBarCatalog {
         for key in order {
             guard result.count < 5,
                   let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key),
-                  let action = binding.layers?[layerKey] else { continue }
+                  let action = effectiveAction(binding.layers?[layerKey]) else { continue }
             // 全文显示，不截断：提示条按内容自动加宽，超出屏宽时换行（HintBarView）
             result.append(Hint(keys: [key], text: ActionSummary.describe(action)))
         }
         if layer == 2 {
-            let exitKey: RemoteKey = model == .g9n9n ? .inputSource : (model == .gy3le ? .star : .tv)
-            result.append(Hint(keys: [exitKey], text: "退出"))
+            let state = layerState ?? MappingEngine.LayerState(effectiveLayer: 2, lockedLayer: 2, momentaryLayer: nil, momentaryOwner: nil)
+            let exitDetail = ControlModeExitHint.resolveDetail(
+                config: config,
+                profile: profile,
+                model: model,
+                layerState: state
+            )
+            result.append(Hint(keys: [exitDetail.key], text: exitDetail.text))
         } else {
-            result.append(Hint(keys: [], text: layer == 1 ? "松开 OK 退出" : "再触发一次退出"))
+            result.append(Hint(keys: [], text: "再触发一次退出"))
         }
         return result
     }
@@ -1439,30 +1526,27 @@ struct HintBarView: View {
     }
 }
 
-/// 持久屏底提示条宿主：负责 .move(edge: .bottom) 进退场动画。
-private struct HintBarHostView: View {
-    @ObservedObject var state: HintBarUIState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// 屏底提示条常驻值类型内容视图：无 isVisible 条件分支、无内部 .transition/.animation，
+/// 进退场全部由 NSPanel 整窗级 NSAnimationContext alphaValue 同步驱动。
+struct HintBarContentView: View {
+    let items: [HintBarCatalog.Hint]
+    let maxWidth: CGFloat
 
     static let horizontalPadding: CGFloat = 38
     static let topPadding: CGFloat = 26
     static let bottomPadding: CGFloat = 40
+    static let insets = EdgeInsets(top: topPadding,
+                                   leading: horizontalPadding,
+                                   bottom: bottomPadding,
+                                   trailing: horizontalPadding)
 
     var body: some View {
-        ZStack {
-            if state.isVisible && !state.items.isEmpty {
-                HintBarView(items: state.items, maxWidth: state.maxWidth)
-                    .transition(reduceMotion
-                                ? .opacity
-                                : .move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        // 阴影外扩约 2*radius+y=33pt，四周留足透明缓冲杜绝 NSPanel 边线裁出灰色矩形底框。
-        .padding(.horizontal, Self.horizontalPadding)
-        .padding(.top, Self.topPadding)
-        .padding(.bottom, Self.bottomPadding)
-        .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: state.isVisible)
+        HintBarView(items: items, maxWidth: maxWidth)
+            // 阴影外扩约 2*radius+y=33pt，四周留足透明缓冲杜绝 NSPanel 边线裁出灰色矩形底框。
+            .padding(.horizontal, Self.horizontalPadding)
+            .padding(.top, Self.topPadding)
+            .padding(.bottom, Self.bottomPadding)
+            .preferredColorScheme(.dark)
     }
 }
 
@@ -2349,6 +2433,7 @@ private struct ControlModeIslandHost: View {
                     profileID: state.profileID,
                     sceneName: state.sceneName,
                     exitKeyLabel: state.exitKeyLabel,
+                    exitHintText: state.exitHintText,
                     rows: state.rows,
                     sceneRevision: state.sceneRevision,
                     transitionDirection: state.transitionDirection
@@ -2374,6 +2459,7 @@ struct ControlModeIslandView: View {
     let profileID: String
     let sceneName: String
     var exitKeyLabel: String = "TV"
+    var exitHintText: String? = nil
     let rows: [(key: RemoteKey, label: String)]
     var sceneRevision: Int = 0
     var transitionDirection: Int = 1
@@ -2399,7 +2485,7 @@ struct ControlModeIslandView: View {
                             .background(Palette.success(.dark).opacity(0.16), in: Capsule())
                             .noWrap()
                     }
-                    Text("切换前台 App 自动套用其专属按键，切回后自动恢复 · 再按 \(exitKeyLabel) 键退出")
+                    Text("切换前台 App 自动套用其专属按键，切回后自动恢复 · \(exitHintText ?? "再按 \(exitKeyLabel) 退出")")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.white.opacity(0.68))
                         .lineLimit(1)
@@ -2441,126 +2527,6 @@ struct ControlModeIslandView: View {
                         removal: .move(edge: transitionDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
                     ))
         .animation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0.04), value: sceneRevision)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .fixedSize()
-        .glassSurface(.darkOverlay, in: shape)
-        .glassOverlayShadow(color: .black.opacity(0.32), radius: 22, y: 10)
-        .preferredColorScheme(.dark)
-    }
-}
-
-/// 按住 OK 组合提示浮层宿主（非捕获、可点穿，充足透明阴影缓冲杜绝矩形裁切）。
-private struct OKComboHintIslandHost: View {
-    @ObservedObject var state: OKComboHintHUDState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static let horizontalPadding: CGFloat = 40
-    static let topPadding: CGFloat = 28
-    static let bottomPadding: CGFloat = 44
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            if state.isVisible && !state.rows.isEmpty {
-                OKComboHintView(
-                    profileID: state.profileID,
-                    sceneName: state.sceneName,
-                    okHoldLabel: state.okHoldLabel,
-                    rows: state.rows,
-                    triggeredKey: state.triggeredKey
-                )
-                .transition(reduceMotion
-                            ? .opacity
-                            : .move(edge: .bottom)
-                                .combined(with: .scale(scale: 0.95, anchor: .bottom))
-                                .combined(with: .opacity))
-            }
-        }
-        .padding(.horizontal, Self.horizontalPadding)
-        .padding(.top, Self.topPadding)
-        .padding(.bottom, Self.bottomPadding)
-        .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: state.isVisible)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: state.triggeredKey)
-    }
-}
-
-/// 按住 OK 组合速查卡片：展示当前场景下所有「按住 OK + 某键」的绑定，按下对应键实时高亮。
-struct OKComboHintView: View {
-    let profileID: String
-    let sceneName: String
-    let okHoldLabel: String?
-    let rows: [(key: RemoteKey, label: String)]
-    var triggeredKey: RemoteKey? = nil
-
-    private var columnCount: Int {
-        min(max(rows.count, 1), 4)
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let columns = Array(repeating: GridItem(.fixed(158), spacing: 8), count: columnCount)
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                KeyCapView(key: .ok)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 7) {
-                        Text("按住 OK 组合")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .noWrap()
-                        Text(sceneName)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.58, green: 0.77, blue: 0.99))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Palette.primary(.dark).opacity(0.20), in: Capsule())
-                            .noWrap()
-                    }
-                    Text(okHoldLabel.map { "按下方任意键触发组合 · 直接松开 OK 执行长按（\($0)）" }
-                         ?? "保持按住 OK，按下以下任意键即可触发对应操作")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-            }
-
-            Divider().overlay(Color.white.opacity(0.12))
-
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
-                    let active = triggeredKey == item.key
-                    HStack(spacing: 8) {
-                        KeyCapView(key: item.key)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(KeyDisplay.name(item.key))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(active ? .white : Color.white.opacity(0.62))
-                                .lineLimit(1)
-                            Text(item.label)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        (active ? Palette.primary(.dark).opacity(0.32) : Color.white.opacity(0.08)),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(active ? Palette.primary(.dark) : Color.white.opacity(0.12),
-                                    lineWidth: active ? 1.5 : 0.75)
-                    )
-                }
-            }
-        }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
         .fixedSize()

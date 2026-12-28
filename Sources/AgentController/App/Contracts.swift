@@ -102,6 +102,33 @@ struct ButtonEvent {
     let key: RemoteKey
     let isDown: Bool
     let timeNs: UInt64   // DispatchTime.now().uptimeNanoseconds
+    /// 来源 HID 设备实例令牌（生产 HIDEngine 恒传非 nil，旧单测默认 nil）。
+    let sourceDeviceID: UInt64?
+
+    init(key: RemoteKey, isDown: Bool, timeNs: UInt64, sourceDeviceID: UInt64? = nil) {
+        self.key = key
+        self.isDown = isDown
+        self.timeNs = timeNs
+        self.sourceDeviceID = sourceDeviceID
+    }
+}
+
+/// 不可变语音路由快照：在 AppServices.voiceRoutingLock 下原子构造，单向提交至 VoiceBridgeApp.sessionQueue。
+struct VoiceRoutingSnapshot: Equatable, Sendable {
+    let policy: VoiceKeyTriggerPolicy
+    let shortTapAction: Action?
+    let triggerConfig: VoiceTriggerConfig
+    let activationEpoch: UInt64
+
+    init(policy: VoiceKeyTriggerPolicy = .immediate,
+         shortTapAction: Action? = nil,
+         triggerConfig: VoiceTriggerConfig = VoiceTriggerConfig(),
+         activationEpoch: UInt64 = 0) {
+        self.policy = policy
+        self.shortTapAction = shortTapAction
+        self.triggerConfig = triggerConfig
+        self.activationEpoch = activationEpoch
+    }
 }
 
 protocol HIDEngineDelegate: AnyObject {
@@ -112,7 +139,13 @@ protocol HIDEngineDelegate: AnyObject {
 }
 
 /// 动作（配置 JSON 的 Codable 模型）。type 字段区分。
-enum Action: Codable, Equatable {
+/// 统一有效动作判空，杜绝在 Action? 上误写 `!= .none` 导致 Swift 将 `.none` 解释为 Optional.none。
+func effectiveAction(_ action: Action?) -> Action? {
+    guard let action, action != Action.none else { return nil }
+    return action
+}
+
+enum Action: Codable, Equatable, Sendable {
     case keyStroke(key: String, mods: [String])   // key=键名(如"return","right_arrow","k")
     case system(String)                           // volume_up/volume_down/mute/play_pause/mission_control/launchpad/display_sleep/lock_screen
     case openApp(String)                          // bundle id
@@ -184,7 +217,7 @@ enum Action: Codable, Equatable {
 
 /// 宏步骤：任意动作 / 延时 / 文本输入。JSON 里 delay/text 用专属 type，其余按 Action 解析。
 ///   {"type":"delay","ms":100}  {"type":"text","value":"hello"}  {"type":"key_stroke","key":"return"}
-enum MacroStep: Codable, Equatable {
+enum MacroStep: Codable, Equatable, Sendable {
     case action(Action)
     case delay(ms: Int)
     case text(String)
@@ -221,13 +254,12 @@ enum MacroStep: Codable, Equatable {
     }
 }
 
-/// 单键绑定：五个动作位（均可省略）
+/// 单键绑定：四个动作位（均可省略；实机单键上报不支持按住 OK 组合，V1.2.1 已移除 gesture 与层 1）
 struct KeyBinding: Codable, Equatable {
     var tap: Action?
     var hold: Action?
     var double: Action?
-    var gesture: [String: Action]?    // "up"/"down"/"left"/"right"（仅 OK 键生效）
-    var layers: [String: Action]?     // "1" → 层1 激活时的 tap 替代
+    var layers: [String: Action]?     // "2" / "3" → 功能层激活时的 tap 替代
 }
 
 /// 遥控器开始传音频时，要向当前 App 发送的语音工具快捷键。
@@ -263,9 +295,9 @@ struct VoiceTriggerRule: Codable, Equatable, Sendable {
     }
 }
 
-struct MappingConfig: Codable {
-    static let currentVersion = 14  // v14 = 新增 cmux/iTerm2 场景、Ghostty 升级官方场景，全 25 个内置场景补全高频 TV 模式预设，默认长按阈值调优为 300ms
-    struct Settings: Codable {
+struct MappingConfig: Codable, Equatable {
+    static let currentVersion = 15  // v15 = 彻底移除实机不支持的 OK 组合键与层 1 引用，归一化空 layers 字典与空键条目
+    struct Settings: Codable, Equatable {
         /// 默认长按判定阈值（300ms）：在蓝牙遥控器实体键行程与防误触之间取折中，兼顾跟手与日常轻按容错。
         var holdMs: Int = 300
         /// 双击判定窗口。默认配置存在双击绑定（如 Zoom 预设 TV 双击=摄像头），故必须 >0；
@@ -288,7 +320,7 @@ struct MappingConfig: Codable {
         var remoteUsageOverrides: [String: String]? = nil
         /// ATVV 长语音 10 秒保活（MIC_EXTEND），nil 视为开启。
         var micExtendKeepAlive: Bool? = nil
-        /// Secure Input 混合安全接管与非抢焦提示开关，nil 视为开启；关闭时退回纯原生直通（仅保语音键静默）。
+        /// Secure Input 安全防误触保护与提示开关，nil 视为开启；关闭时退回纯原生直通（仅保语音键静默）。
         var secureInputTakeoverEnabled: Bool? = nil
         /// AI Agent Hooks 审批联动开关（events.sock 事件处理），nil 视为开启；关闭不停 socket，保留 .showUI 唤窗。
         var agentHooksEnabled: Bool? = nil
@@ -319,7 +351,14 @@ protocol ATVVBridgeDelegate: AnyObject {
     func atvvConnected(deviceName: String)
     func atvvDisconnected(error: String?)
     func atvvVoiceStarted()                            // 收到 0x04 流开始
+    func atvvVoiceStarted(streamGeneration: UInt64)    // 收到非重入 0x04 流开始（带 BLE 流代际）
     func atvvVoiceStopped()                            // 收到 0x00 流结束
     /// 一帧完整 ADPCM 数据（已按帧长切好，未解码）；sync 非 nil 表示先用它重置解码器
     func atvvAudioFrame(_ frame: Data, sync: (predictor: Int16, stepIndex: Int)?)
+}
+
+extension ATVVBridgeDelegate {
+    func atvvVoiceStarted(streamGeneration: UInt64) {
+        atvvVoiceStarted()
+    }
 }

@@ -328,6 +328,9 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.overlayCenter?.noteSecureInput(active)
             }
         }
+        model.onShowHintBarChanged = { [weak self] _ in
+            self?.overlayCenter?.refreshIdleHintBar()
+        }
         services.onActiveSceneChanged = { [weak self] scene in
             DispatchQueue.main.async {
                 self?.model.noteActiveScene(scene)
@@ -343,11 +346,14 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 同步挂接 KeyMapper / MappingEngine / IOHIDOnlyFilter 回调（必须在 services.start() 之后调用）。
     private func wireKeyMapperCallbacks(services: AppServices) {
         guard let km = services.keyMapper, let filter = services.hidFilter else { return }
-        model.noteActiveScene(km.activeScene)
-        km.onLayerChanged = { [weak self] layer in
+        // 若启动首刻前台为复合宿主且仍在等待首轮探测定型，交由 onActiveSceneChanged 定型后一次性推送，避免抢发宿主气泡。
+        if km.currentProbePhase == .settled {
+            model.noteActiveScene(km.activeScene)
+        }
+        km.engine.onLayerStateChanged = { [weak self] state in
             DispatchQueue.main.async {
-                self?.model.noteLayer(layer)
-                self?.overlayCenter?.noteLayer(layer)   // 层2=App 控制模式 HUD
+                self?.model.noteLayerState(state)
+                self?.overlayCenter?.noteLayerState(state)
             }
         }
         // 全局逃生键（长按菜单 1.5s）：引擎已自清层态与捕获态，主线程回调；
@@ -362,12 +368,6 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 安全取消：蓝牙断连、系统睡眠、遥控暂停等场景立即终止进行中的高危 3.0s 确认计时。
         km.engine.onCancelOverlayConfirm = { [weak self] in
             MainActor.assumeIsolated { self?.overlayCenter?.cancelActiveConfirmForSafety() }
-        }
-        // 按住 OK 达阈值时弹出当前场景已绑定的 OK 组合按键提示浮层，松开即收起。
-        km.engine.onOKComboHintChanged = { [weak self] visible, triggeredKey in
-            MainActor.assumeIsolated {
-                self?.overlayCenter?.noteOKComboHint(visible: visible, triggeredKey: triggeredKey)
-            }
         }
         km.onButtonEvent = { [weak self] ev in
             DispatchQueue.main.async { self?.model.noteButton(ev) }

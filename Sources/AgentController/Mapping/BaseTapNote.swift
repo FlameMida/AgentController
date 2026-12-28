@@ -34,6 +34,9 @@ enum BaseTapNote {
             if profile == "global" {
                 return "基础状态下 OK 短按是回车（Return），全局默认不能改写；只有 App 场景里明确设置的短按会替代回车。" + layerTail
             }
+            if ownTap == Action.none {
+                return "本场景已禁用 OK 短按，基础状态下按下确认键不会执行动作；恢复继承后回到默认回车（Return）。"
+            }
             if ownTap != nil {
                 return "本场景明确设置了 OK 短按，基础状态下会替代默认的回车（Return）。"
             }
@@ -89,6 +92,13 @@ enum BaseTapNote {
                     detail: "全局默认下日常直按锁定原生回车（Return）；请在具体场景中覆盖发送键，或配在「TV 专属模式」。"
                 )
             }
+            if ownTap == Action.none {
+                return InspectorGuidance(
+                    isProtected: false,
+                    title: "本场景已禁用确认键",
+                    detail: "日常直按已在本场景显式禁用（无动作）；点右侧恢复图标即可回到原生回车（Return）。"
+                )
+            }
             if ownTap != nil {
                 return InspectorGuidance(
                     isProtected: false,
@@ -105,7 +115,7 @@ enum BaseTapNote {
         return InspectorGuidance(
             isProtected: false,
             title: "自由映射键位",
-            detail: "日常直按、长按动作、TV 专属模式与按住 OK 组合均支持独立覆盖，未设置槽位自动继承全局默认。"
+            detail: "日常直按、长按动作与 TV 专属模式均支持独立覆盖，未设置槽位自动继承全局默认。"
         )
     }
 

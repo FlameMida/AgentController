@@ -50,7 +50,7 @@ spec_dev_roadmap:
 - **关键裁决**：
   - 全程使用 GitHub Actions CI（`runs-on: xcode-27`）编译、自检、打包校验与快照导出，本地不安装 Xcode。
   - 品牌与标识切换为 **AgentController `v1.0.0`**、Bundle ID **`com.agentcontroller.app`**、固定自签证书 **`AgentController Dev`**、二进制名 `AgentController`（CLI 兼容或统一构建输出），保持固定证书 DR 锚定策略不破坏 TCC 授权；解除上游 GitHub 关联并清理旧版 MiRemote 遗留文档与宣传物料（保留 `DESIGN.md`、`Architecture.md`、`.spec-dev/` 与必要工程脚本）。
-  - 保留底层三条按键接管铁律；Secure Input 采用四态混合安全接管（`.relay` / `.secureInputBase` / `.secureInputCaptured` / `.secureInputPaused`）+ ANSI 键码宏双轨合成 + 四处非抢焦 Tips。
+  - 保留底层三条按键接管铁律；Secure Input 在 V1.2.1 收口为四态安全防误触保护（`.relay` / `.secureInputBase` / `.secureInputPaused` / `.secureInputPassthrough`）+ ANSI 键码宏双轨合成 + 非抢焦屏底原生键提示。
   - 单手盲操彻底重整：浮层/鼠标模式/锁定层单模态互斥；移除 `TransientSystemUI` 20s 盲猜计时器；`1.5s` 菜单逃生键仅在按压起始已处于非基础态时生效；默认电源键重整为「短按=鼠标模式、长按=熄屏」（`MappingConfig.currentVersion = 9` 平滑迁移）；基础态长按返回键每 `75ms` 连续退格；窗口选择器默认定位上一窗口（`index = 1`）；全浮层与鼠标模式支持多显示器活跃屏跟随与跨屏移动；预留多遥控器扩展 `RemoteKey` 枚举项（`mute`、`playPause`、`inputSource`、`youtube`、`netflix`、`star`）。
   - 进程合成事件自签（`SyntheticEventMarker` 防 `F13–F20` 自环）、`ActionRunner` 统一主线程执行、`FocusInput` `0.25s/400ms` 超时且移除几何中心点击兜底、`SlotResolver` 单点收口。
 - **探索指针**：
@@ -87,7 +87,7 @@ spec_dev_roadmap:
 ### #5 全窗体 SwiftUI UI/UX 重设计、4 套同向动效浮层与 V1 README
 
 - **关键裁决**：
-  - 100% 遵循 `DESIGN.md` 与定稿 v16：100% 原生 SwiftUI + AppKit + SceneKit、严格零 Emoji、统一配色原则（系统蓝仅限当前选中，暖琥珀点仅限场景专属覆盖）、宽窗 `1160×744` 与独立窄窗 `800×816`（零横向滑动、全 13–15 键免滚展示、语音工具标题清晰两行）、零跳动检查器、3 组直白层标签（`日常直按` | `按住 OK+方向` | `TV 专属模式`）。
+  - 100% 遵循 `DESIGN.md` 与定稿 v16：100% 原生 SwiftUI + AppKit + SceneKit、严格零 Emoji、统一配色原则（系统蓝仅限当前选中，暖琥珀点仅限场景专属覆盖）、宽窗 `1160×744` 与独立窄窗 `800×816`（零横向滑动、全 13–15 键免滚展示、语音工具标题清晰两行）、零跳动 3 槽检查器、2 组直白层标签（`日常直按` | `TV 专属模式`，V1.2.1 移除层 1）。
   - 通用页新增「不在 Dock 栏常驻」开关（`NSApp.setActivationPolicy(.accessory/.regular)`，默认开）；菜单栏 `StatusGlassPanel` 新增「当前启用场景」独立一行；非当前生效场景在场景页用独立 `SheetScaffold` 弹窗编辑，仅当前生效场景跳主映射页。
   - 4 套浮层全面按 `DESIGN.md` 与 v16 重设计并接入 SwiftUI 原生同向克制动效（`matchedGeometryEffect` + `.snappy` / `.spring` / `.interactiveSpring`），系统功能菜单底部高危项采用原生系统图标 + 持续 `3.0s` 自下而上填满方框确认。
   - 正式取代旧 `2026-10-29-01-settings-ui-redesign` Spec；全部 V1 UI 落地后截取真实应用截图，并采用 `https://github.com/oil-oil/beautify-github-readme` 规范重写项目 `README.md`。

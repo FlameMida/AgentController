@@ -68,8 +68,8 @@ Bluetooth 接続時に HID の `VID/PID` または BLE Device Information Servic
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="ワイドウィンドウ 1160×744 のキーマッピング画面：フローティング Liquid Glass サイドバー、同一平面 3D コールアウト、固定 4 スロットインスペクタ。">
-      <p align="center"><sub><strong>ワイド 3D キーマッピング画面（1160×744）</strong><br>ハードウェアパスポート、2 段シーンバナー、同一平面 3D callout、固定 4 スロット編集</sub></p>
+      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="ワイドウィンドウ 1160×744 のキーマッピング画面：フローティング Liquid Glass サイドバー、同一平面 3D コールアウト、固定 3 スロットインスペクタ。">
+      <p align="center"><sub><strong>ワイド 3D キーマッピング画面（1160×744）</strong><br>ハードウェアパスポート、2 段シーンバナー、同一平面 3D callout、固定 3 スロット編集</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/screenshots/mapping-narrow-dark.png" width="100%" alt="ナローウィンドウ 800×816 の独立レイアウト：左 172px 3D 台座と右 2 列ゼロスクロール全キー一覧。">
@@ -78,7 +78,7 @@ Bluetooth 接続時に HID の `VID/PID` または BLE Device Information Servic
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="フルスクリーン 3D インタラクティブプレビュー：ダークオブシディアン背景、4 カメラプリセット、4 スロットボトムバー。">
+      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="フルスクリーン 3D インタラクティブプレビュー：ダークオブシディアン背景、4 カメラプリセット、3 スロットボトムバー。">
       <p align="center"><sub><strong>フルスクリーン 3D インタラクティブプレビュー</strong><br>暗色フロストガラス幕、178px ワイド注釈、4 視点プリセット、余白タップまたは Esc で終了</sub></p>
     </td>
     <td width="50%" valign="top">
@@ -204,7 +204,7 @@ open /Applications/AgentController.app
   <img src="./assets/brand-e/readme/ja/ble-channels.svg" width="100%" alt="HID キー再マッピング経路と ATVV 16 kHz IMA ADPCM 音声ストリーミング経路を完全分離したアーキテクチャ図。">
 </p>
 
-- **キー入力**：BLE HID（`0x07` + `0x0C`）→ `hidutil` 再マッピング → `CGEventTap` / セキュア入力ハイブリッド制御 → `MappingEngine` → 前面アプリの操作。
+- **キー入力**：BLE HID（`0x07` + `0x0C`）→ `hidutil` 再マッピング → `CGEventTap` / セキュア入力保護 → `MappingEngine` → 前面アプリの操作。
 - **音声入力**：ATVV GATT（`AB5E000x`）→ `16 kHz IMA ADPCM` デコード → `AudioBridge` → `BlackHole 2ch v0.7.1` → 音声入力ツール。`AudioBridge` は `BlackHole2ch_UID` に厳密バインドし、利用不可時は即座に転送を停止（Mac スピーカーへは決してフォールバックしません）。
 
 ### 4.2 自動追従シーンと独立音声スタジオ
@@ -216,8 +216,8 @@ open /Applications/AgentController.app
 | 機能領域 | V1 実装内容 |
 | --- | --- |
 | **14 種の組み込みスマートシーン** | 7 種の AI Agent（Claude Code、Codex CLI、Antigravity、Antigravity CLI、Claude Desktop、ChatGPT、Pi Agent）+ 4 種の音楽アプリ（Spotify、YouTube Music、QQ Music、NetEase Cloud Music）+ Chrome / Feishu + グローバル標準。ターミナル内 CLI プロセス（`claude`、`codex` 等）も自動判定。 |
-| **4 スロット片手誤操作防止モデル** | 全キーに「通常タップ / 長押し / TV 専用モード / OK 押し＋方向」の固定 4 スロットを提供し、シーン固有の上書きのみ 6px アンバードットで明示。非アクティブシーンは `970×642` の独立モーダルで安全に編集可能。 |
-| **Secure Input ハイブリッド保護** | パスワード欄や `sudo` でセキュア入力が有効な間も方向キーと OK のネイティブ入力を保護しつつ、機能キーと専用モードは `IOHIDManager` 経由で実行し、フォーカスを奪わない画面下部ヒントを表示します。 |
+| **3 スロット片手誤操作防止モデル** | 全キーに「通常タップ / 長押し / TV 専用モード」の固定 3 スロットを提供し、シーン固有の上書きのみ 6px アンバードットで明示。継承スロットの明示的無効化とグローバル編集へのショートカットを備え、非アクティブシーンは `970×642` の独立モーダルで安全に編集可能。 |
+| **Secure Input 誤操作保護** | パスワード欄や `sudo` で macOS のセキュア入力が有効な間は、方向キー・OK・音量±（Google リモコンはミュート含む）をネイティブのまま維持し、その他の中継キーと音声キーを自動で無音化して漏洩を防ぎつつ、フォーカスを奪わない画面下部ヒントに使用可能キーを表示します。 |
 | **ATVV `MIC_EXTEND` 自動延長** | 10 秒ごとにリモコンへ延長信号を送り、15–30 秒の強制マイク切断を防止（最大 5 分で安全自動停止）。Tencent Chatterfly、Doubao IME、NetEase Bageshuo、macOS 音声入力のローカル設定からホットキーを自動検出します。 |
 | **AI Agent Hooks（`events.sock`）** | ローカル Unix ソケットで待機し、任意で `~/.claude/settings.json` へ Hooks を書き込むことで承認待ち通知と単一インスタンス前面表示を実現。起動時に外部設定を無断改変することはありません。 |
 | **4 種の同方向モーションオーバーレイ** | ウィンドウスイッチャー（画面収録許可時は `ScreenCaptureKit` でライブサムネイルへ自動昇格）、App コントロールモードのダイナミックアイランド 3 点セット、システム機能メニュー（3.0 秒長押し確定・BLE 切断時即キャンセル）、8 ノード浮遊型 Liquid Glass アプリホイール。 |

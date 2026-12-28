@@ -210,7 +210,7 @@ enum ActionSummary {
         ctx.expect(describe(.keyStroke(key: "return", mods: [])) == "发送按键 · Return ⏎", "ActionSummary return")
         ctx.expect(describe(.keyStroke(key: "k", mods: ["right_option"])) == "发送按键 · ⌥K（右）", "ActionSummary right_option")
         ctx.expect(describe(.system("mission_control")) == "调度中心", "ActionSummary mission_control")
-        ctx.expect(describe(.layerMomentary(1)) == "按住进入快捷控制模式", "ActionSummary layerMomentary")
+        ctx.expect(describe(.layerMomentary(2)) == "按住进入App 控制模式", "ActionSummary layerMomentary")
         ctx.expect(describe(.tabJump(dir: -1, index: nil)) == "上一个标签页", "ActionSummary tabJump")
         ctx.expect(describe(.overlay("window_picker")) == "窗口选择器浮层", "ActionSummary overlay")
         ctx.expect(describe(.layerToggle(2)) == "开关App 控制模式", "ActionSummary layerToggle")
@@ -220,7 +220,6 @@ enum ActionSummary {
 
 func modeDisplayName(_ number: Int) -> String {
     switch number {
-    case 1: return "快捷控制模式"
     case 2: return "App 控制模式"   // v2：TV 单击进出，弹 HUD（原「AI 助手模式」）
     case 3: return "App 导航模式"
     default: return "自定义模式 \(number)"
@@ -231,7 +230,6 @@ func modeDisplayName(_ number: Int) -> String {
 /// 层 2 附带当前前台 App 名（「App 控制 · Ghostty」）。
 func layerBadgeText(_ number: Int, frontAppName: String? = nil) -> String {
     switch number {
-    case 1: return "快捷控制"
     case 2: return frontAppName.map { "App 控制 · \($0)" } ?? "App 控制 · AI 批准"
     case 3: return "App 导航"
     default: return "自定义模式 \(number)"
@@ -241,7 +239,6 @@ func layerBadgeText(_ number: Int, frontAppName: String? = nil) -> String {
 /// 菜单栏图标旁的超短层名（宽度受限，≤4 字）。
 func layerShortText(_ number: Int) -> String {
     switch number {
-    case 1: return "快捷"
     case 2: return "控制"
     case 3: return "导航"
     default: return "模式\(number)"
@@ -322,6 +319,7 @@ final class AppModel: ObservableObject {
     /// 最近一次自动识别到的硬件身份（含真实 VID/PID，供通用页硬件护照展示）。
     @Published var detectedRemote: DetectedRemote? = nil
     @Published var activeLayer = 0
+    @Published var layerState: MappingEngine.LayerState = .base
     @Published var voiceActive = false
     @Published var batteryPercent: Int?
     @Published var mouseModeActive = false
@@ -362,7 +360,13 @@ final class AppModel: ObservableObject {
     }
     @Published var feedbackSound: Bool { didSet { prefsChanged() } }
     @Published var exitConfirm: Bool { didSet { prefsChanged() } }
-    @Published var showHintBar: Bool { didSet { prefsChanged() } }
+    @Published var showHintBar: Bool {
+        didSet {
+            prefsChanged()
+            onShowHintBarChanged?(showHintBar)
+        }
+    }
+    var onShowHintBarChanged: ((Bool) -> Void)?
     @Published var statusItemCompact: Bool { didSet { prefsChanged() } }
     @Published var hasCompletedOnboarding: Bool { didSet { prefsChanged() } }
     @Published var hideDockIcon: Bool {
@@ -376,7 +380,7 @@ final class AppModel: ObservableObject {
     @Published var hudDisplayMode: HUDDisplayMode { didSet { prefsChanged() } }
     @Published var screenRecordingPromptDismissed: Bool { didSet { prefsChanged() } }
 
-    /// Secure Input 混合安全接管与非抢焦提示开关（持久化于 MappingConfig.Settings，缺省为 true）。
+    /// Secure Input 安全防误触保护与提示开关（持久化于 MappingConfig.Settings，缺省为 true）。
     var secureInputTakeoverEnabled: Bool {
         get { config.settings.secureInputTakeoverEnabled ?? true }
         set {
@@ -516,11 +520,11 @@ final class AppModel: ObservableObject {
         var table = config.profiles[profile] ?? [:]
         var b = table[key.rawValue] ?? KeyBinding()
         mutate(&b)
+        if b.layers?.isEmpty == true { b.layers = nil }
         let isEmpty = b.tap == nil
             && b.hold == nil
             && b.double == nil
-            && (b.gesture?.isEmpty ?? true)
-            && (b.layers?.isEmpty ?? true)
+            && b.layers == nil
         if isEmpty {
             table.removeValue(forKey: key.rawValue)
         } else {
@@ -751,6 +755,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 指定场景某槽位设置动作：选「无」时依 SlotResolver.hasEffectiveFallbackWhenUnset 决定写入 Action.none 或清理为 nil。
+    func setSlotAction(_ action: Action?, for key: RemoteKey, slot: MappingSlot, in profile: String) {
+        config = SlotResolver.setAction(action, config: config, profile: profile, key: key, slot: slot)
+        saveConfig()
+    }
+
     /// 指定场景某槽位「恢复继承」：移除该槽位的显式设置并落盘（不污染 currentProfile）。
     func restoreInherited(_ key: RemoteKey, slot: MappingSlot, in profile: String) {
         config = SlotResolver.removingOverride(config: config, profile: profile, key: key, slot: slot)
@@ -868,8 +878,19 @@ final class AppModel: ObservableObject {
     func noteLayer(_ layer: Int) {
         let entering = layer != 0
         activeLayer = layer
+        if layerState.effectiveLayer != layer {
+            layerState = MappingEngine.LayerState(effectiveLayer: layer, lockedLayer: layer, momentaryLayer: nil, momentaryOwner: nil)
+        }
         if feedbackSound {
             NSSound(named: entering ? "Tink" : "Bottle")?.play()
+        }
+    }
+
+    func noteLayerState(_ state: MappingEngine.LayerState) {
+        let prevLayer = activeLayer
+        layerState = state
+        if state.effectiveLayer != prevLayer {
+            noteLayer(state.effectiveLayer)
         }
     }
 

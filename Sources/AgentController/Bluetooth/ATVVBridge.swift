@@ -211,6 +211,11 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     }
     /// 收到 0x08 MIC_REQUEST 时决定是否响应开麦（关闭语音模式或暂停遥控时拒绝开麦，避免无谓拉起遥控器麦）。
     var shouldAcceptMicRequest: (() -> Bool)?
+    /// 收到 0x08 MIC_REQUEST 及 CAPS 补发前查询当前有效开麦资格令牌（nil 表示拒绝开麦）。
+    var shouldAcceptMicRequestToken: (() -> UInt64?)?
+    /// 单测注入：自定义 releaseStopWork 定时调度器（生产 nil 走 queue.asyncAfter）。
+    var releaseTimerScheduler: ((Int, DispatchWorkItem) -> Void)?
+    private var commandWriter: (([UInt8]) -> Void)?
     /// 音频流无包超时（秒）：遥控器丢发 0x00 AUDIO_STOP 时自动停麦并发送 MIC_CLOSE，防止系统麦克风常亮。
     static let audioIdleTimeoutSec: TimeInterval = 2.5
     private var audioIdleWork: DispatchWorkItem?
@@ -233,7 +238,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     // MARK: - 运行时状态
 
     private let queue = DispatchQueue(label: "com.agentcontroller.atvv", qos: .userInitiated)
-    private var central: CBCentralManager!
+    private var central: CBCentralManager?
 
     /// 用户意图：start() 置真、stop() 置假。断线后据此决定是否自动重连。
     private var shouldRun = false
@@ -263,10 +268,12 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private var capsFrameLen = 120                 // 能力帧字节5-6 BE，0 则默认 120
     private var sessionID: UInt16 = 0              // v1 AUDIO_START byte[3]
 
-    /// 能力帧是否已解析成功（用于 S8：0x08 早于 0x0B 时暂存开麦请求）。
+    /// 能力帧是否已解析成功（用于 S8：0x08 早于 0x0B 时暂存带令牌的开麦请求）。
     private var capsReady = false
-    /// caps 未就绪时到达的开麦请求，caps 完成后补发。
-    private var micOpenPending = false
+    /// caps 未就绪时到达的开麦请求资格令牌（仅当 CAPS 复检与取消令牌匹配时有效）。
+    private var pendingMicOpenToken: UInt64?
+    /// 非重入语音流单调代际号（仅在非重入 onAudioStart 递增，流内保活回响不递增）。
+    private var activeStreamGeneration: UInt64 = 0
 
     private var keepAlive: KeepAliveController!
     private var streaming: Bool { keepAlive.streaming }
@@ -292,8 +299,11 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     // MARK: - 生命周期
 
-    init(delegate: ATVVBridgeDelegate?) {
+    init(delegate: ATVVBridgeDelegate?,
+         startCentral: Bool = true,
+         commandWriter: (([UInt8]) -> Void)? = nil) {
         self.delegate = delegate
+        self.commandWriter = commandWriter
         super.init()
         self.keepAlive = KeepAliveController(
             scheduleAfter: { [weak self] sec, work in
@@ -304,7 +314,10 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                 self?.writeCommand(payload)
             },
             onVoiceStarted: { [weak self] in
-                self?.delegate?.atvvVoiceStarted()
+                guard let self else { return }
+                self.activeStreamGeneration &+= 1
+                let streamGen = self.activeStreamGeneration
+                self.delegate?.atvvVoiceStarted(streamGeneration: streamGen)
             },
             onVoiceStopped: { [weak self] in
                 self?.delegate?.atvvVoiceStopped()
@@ -313,20 +326,22 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                 self?.micExtendEnabled ?? true
             }
         )
-        // 在专用 queue 上创建 central，delegate 回调都落到该 queue。
-        central = CBCentralManager(delegate: self, queue: queue)
+        // 在专用 queue 上创建 central，delegate 回调都落到该 queue；离线单测可传 startCentral: false 避开蓝牙 TCC。
+        if startCentral {
+            central = CBCentralManager(delegate: self, queue: queue)
+        }
     }
 
     /// 开始扫描/连接。可在 central 尚未 poweredOn 时调用——就绪后自动接续。
     func start() {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, let central = self.central else { return }
             self.shouldRun = true
             self.log("START requested")
-            if self.central.state == .poweredOn {
+            if central.state == .poweredOn {
                 self.attemptConnect()
             } else {
-                self.log("waiting for Bluetooth poweredOn (state=\(self.central.state.rawValue))")
+                self.log("waiting for Bluetooth poweredOn (state=\(central.state.rawValue))")
             }
         }
     }
@@ -345,7 +360,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     // MARK: - 连接策略
 
     private func attemptConnect() {
-        guard shouldRun, central.state == .poweredOn else { return }
+        guard shouldRun, let central, central.state == .poweredOn else { return }
 
         // 首选：系统已因 HID 保持连接，直接取回已连接外设（最常见路径）。
         let connected = central.retrieveConnectedPeripherals(withServices: [serviceUUID])
@@ -361,44 +376,99 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     }
 
     private func connect(to p: CBPeripheral) {
-        central.stopScan()
+        central?.stopScan()
         // 新连接开一代，旧代闭包全部作废。
         generation += 1
         resetSessionState()
         peripheral = p
         p.delegate = self
         log("CONNECTING gen=\(generation)")
-        central.connect(p, options: nil)
+        central?.connect(p, options: nil)
     }
 
-    /// 主动结束当前语音流并向遥控器发送 MIC_CLOSE（用于短按取消、实体语音键松开收尾或无音频超时）。
-    func requestStopStream(reason: String = "host_stop") {
+    /// 取消延迟开麦请求（不停止活动流；expectedToken 非 nil 时仅清除匹配令牌，防误清后续有效按压）。
+    func cancelPendingMicOpen(expectedToken: UInt64? = nil) {
         queue.async { [weak self] in
-            self?.stopStreamOnQueue(reason: reason)
+            guard let self else { return }
+            if let expected = expectedToken {
+                if self.pendingMicOpenToken == expected {
+                    self.pendingMicOpenToken = nil
+                    self.log("MIC_OPEN deferred cancelled (token=\(expected))")
+                }
+            } else {
+                self.pendingMicOpenToken = nil
+            }
         }
     }
 
-    /// 实体语音键松开通知：留出短暂尾音窗等待遥控器自然发 0x00；若遥控器为 click-to-talk 固件未主动停麦，
-    /// 到时即由主机主动发 MIC_CLOSE 并结束会话，杜绝 MIC_EXTEND 续期导致麦克风长期占用。
-    func notifyPhysicalVoiceRelease(tailMs: Int = 180) {
+    /// 主动结束当前语音流并向遥控器发送 MIC_CLOSE；绑定 expectedStreamGeneration 校验，过期请求直接丢弃。
+    func requestStopStream(reason: String = "host_stop", expectedStreamGeneration: UInt64? = nil) {
+        queue.async { [weak self] in
+            self?.stopStreamOnQueue(reason: reason, expectedStreamGeneration: expectedStreamGeneration)
+        }
+    }
+
+    /// 实体语音键松开通知：绑定 expectedStreamGeneration 双重校验（入队执行前与定时回调时），
+    /// 过期请求直接丢弃绝不触碰 pendingMicOpenToken、既有 releaseStopWork 或新流状态。
+    func notifyPhysicalVoiceRelease(tailMs: Int = 180, expectedStreamGeneration: UInt64? = nil) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.micOpenPending = false
+            if let expected = expectedStreamGeneration, expected != self.activeStreamGeneration {
+                self.log("VOICE_RELEASE ignored (stale streamGen=\(expected), current=\(self.activeStreamGeneration))")
+                return
+            }
+            self.pendingMicOpenToken = nil
             self.releaseStopWork?.cancel()
             self.releaseStopToken &+= 1
             let token = self.releaseStopToken
+            let targetStreamGen = self.activeStreamGeneration
             guard self.keepAlive.streaming else { return }
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.releaseStopToken == token, self.keepAlive.streaming else { return }
-                self.stopStreamOnQueue(reason: "physical_voice_release")
+                guard let self,
+                      self.releaseStopToken == token,
+                      self.activeStreamGeneration == targetStreamGen,
+                      self.keepAlive.streaming else { return }
+                self.stopStreamOnQueue(reason: "physical_voice_release", expectedStreamGeneration: targetStreamGen)
             }
             self.releaseStopWork = work
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(max(0, tailMs)), execute: work)
+            if let scheduler = self.releaseTimerScheduler {
+                scheduler(max(0, tailMs), work)
+            } else {
+                self.queue.asyncAfter(deadline: .now() + .milliseconds(max(0, tailMs)), execute: work)
+            }
         }
     }
 
-    private func stopStreamOnQueue(reason: String) {
-        micOpenPending = false
+    // MARK: - 离线自测驱动接口（与真实 BLE 队列同路径执行）
+
+    func simulateControlPacket(_ bytes: [UInt8]) {
+        queue.sync {
+            handleControl(Data(bytes))
+        }
+    }
+
+    func flushQueueForTest() {
+        queue.sync {}
+    }
+
+    func runScheduledReleaseForTest(_ work: DispatchWorkItem) {
+        queue.sync {
+            if !work.isCancelled {
+                work.perform()
+            }
+        }
+    }
+
+    var currentActiveStreamGeneration: UInt64 { queue.sync { activeStreamGeneration } }
+    var currentPendingMicOpenToken: UInt64? { queue.sync { pendingMicOpenToken } }
+    var isStreamingForTest: Bool { queue.sync { keepAlive.streaming } }
+
+    private func stopStreamOnQueue(reason: String, expectedStreamGeneration: UInt64? = nil) {
+        if let expected = expectedStreamGeneration, expected != activeStreamGeneration {
+            log("AUDIO_STOP ignored (stale streamGen=\(expected), current=\(activeStreamGeneration), reason=\(reason))")
+            return
+        }
+        pendingMicOpenToken = nil
         cancelStreamWatchdogs()
         guard keepAlive.streaming else { return }
         log("AUDIO_STOP (\(reason))")
@@ -415,9 +485,12 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     private func resetAudioIdleWatchdog() {
         audioIdleWork?.cancel()
+        let targetStreamGen = activeStreamGeneration
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.keepAlive.streaming else { return }
-            self.stopStreamOnQueue(reason: "audio_idle_timeout")
+            guard let self,
+                  self.activeStreamGeneration == targetStreamGen,
+                  self.keepAlive.streaming else { return }
+            self.stopStreamOnQueue(reason: "audio_idle_timeout", expectedStreamGeneration: targetStreamGen)
         }
         audioIdleWork = work
         queue.asyncAfter(deadline: .now() + Self.audioIdleTimeoutSec, execute: work)
@@ -441,7 +514,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         controlSubscribed = false
         capsRequested = false
         capsReady = false
-        micOpenPending = false
+        pendingMicOpenToken = nil
         pendingSync = nil
         headerMode = false
         frameFormatProbed = false
@@ -470,10 +543,10 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             // 代际隔离：摘掉旧外设的 delegate，杜绝跨代的 peripheral 级回调回流。
             p.delegate = nil
             if disconnect {
-                central.cancelPeripheralConnection(p)
+                central?.cancelPeripheralConnection(p)
             }
         }
-        central.stopScan()
+        central?.stopScan()
         peripheral = nil
         resetSessionState()
     }
@@ -597,7 +670,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             // C7：只暂存原因并 cancel，由 didDisconnectPeripheral 统一发一次断连事件。
             log("ATVV_SERVICE_MISSING")
             pendingDisconnectReason = "ATVV service not found"
-            central.cancelPeripheralConnection(peripheral)
+            central?.cancelPeripheralConnection(peripheral)
             return
         }
         log("ATVV_SERVICE_FOUND")
@@ -653,7 +726,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             // C7：同上，只暂存原因并 cancel，避免双重断连回调。
             log("CHAR_MISSING tx=\(txChar != nil) audio=\(audioChar != nil) control=\(controlChar != nil)")
             pendingDisconnectReason = "ATVV characteristics incomplete"
-            central.cancelPeripheralConnection(peripheral)
+            central?.cancelPeripheralConnection(peripheral)
             return
         }
         log("ATVV_CHARS_FOUND")
@@ -714,9 +787,24 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     }
 
     private func writeCommand(_ payload: [UInt8]) {
+        if let commandWriter {
+            commandWriter(payload)
+            return
+        }
         guard let tx = txChar, let p = peripheral else { return }
         p.writeValue(Data(payload), for: tx,
                      type: ATVVBridge.preferredWriteType(for: tx.properties))
+    }
+
+    /// 查询当前有效开麦资格令牌（优先走 token 回调，旧 Bool 回调兜底兼容）。
+    private func queryMicEligibilityToken() -> UInt64? {
+        if let query = shouldAcceptMicRequestToken {
+            return query()
+        }
+        if let accept = shouldAcceptMicRequest {
+            return accept() ? 1 : nil
+        }
+        return 1
     }
 
     private func handleControl(_ data: Data) {
@@ -729,16 +817,16 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
         case 0x08: // 用户按下语音键，请求开麦
             log("MIC_REQUEST (0x08)")
-            if let accept = shouldAcceptMicRequest, !accept() {
-                log("MIC_REQUEST ignored (voice disabled or suspended)")
+            guard let token = queryMicEligibilityToken() else {
+                log("MIC_REQUEST ignored (voice disabled, suspended, or ineligible)")
                 return
             }
-            // S8：能力帧尚未就绪时暂存请求，caps 完成后补发 MIC_OPEN。
+            // S8：能力帧尚未就绪时暂存带资格令牌的请求，caps 完成后复检令牌再补发 MIC_OPEN。
             if capsReady {
                 sendMicOpen()
             } else {
-                micOpenPending = true
-                log("MIC_REQUEST deferred (caps not ready)")
+                pendingMicOpenToken = token
+                log("MIC_REQUEST deferred (caps not ready, token=\(token))")
             }
 
         case 0x04: // 流开始
@@ -759,7 +847,7 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         guard let caps = ATVVBridge.parseCapabilities(b) else {
             log("CAPS_REJECTED len=\(b.count) (malformed or no 16kHz codec)")
             pendingDisconnectReason = "invalid capabilities or remote does not support 16kHz codec"
-            if let p = peripheral { central.cancelPeripheralConnection(p) }
+            if let p = peripheral { central?.cancelPeripheralConnection(p) }
             return
         }
 
@@ -778,11 +866,15 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             delegate?.atvvConnected(deviceName: peripheral?.name ?? "MI RC")
         }
 
-        // S8：若开麦请求早于能力帧到达，此刻补发 MIC_OPEN。
-        if micOpenPending {
-            micOpenPending = false
-            log("MIC_OPEN (deferred, caps now ready)")
-            sendMicOpen()
+        // S8：若开麦请求早于能力帧到达，补发前必须复检 currentToken == savedToken，严防跨阻断/过期复活。
+        if let savedToken = pendingMicOpenToken {
+            pendingMicOpenToken = nil
+            if let currentToken = queryMicEligibilityToken(), currentToken == savedToken {
+                log("MIC_OPEN (deferred, caps now ready, token=\(savedToken))")
+                sendMicOpen()
+            } else {
+                log("MIC_OPEN deferred dropped on caps ready (stale token=\(savedToken))")
+            }
         }
     }
 
@@ -805,10 +897,14 @@ final class ATVVBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                                                sessionID: sessionID,
                                                codec: selectedCodec,
                                                micExtendEnabled: micExtendEnabled)
-        releaseStopWork?.cancel()
-        releaseStopWork = nil
+        // 流内重入 0x04（保活回响）必须保留既有 releaseStopWork 及其原始截止时间，确保按期停流一次。
+        if !reentrant {
+            releaseStopWork?.cancel()
+            releaseStopWork = nil
+            releaseStopToken &+= 1
+        }
         resetAudioIdleWatchdog()
-        log("AUDIO_START sessionID=\(hex16(sessionID))\(reentrant ? " (reentrant)" : "")")
+        log("AUDIO_START sessionID=\(hex16(sessionID)) gen=\(activeStreamGeneration)\(reentrant ? " (reentrant)" : "")")
     }
 
     private func handleSyncFrame(_ b: [UInt8]) {

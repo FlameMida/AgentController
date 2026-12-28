@@ -9,8 +9,8 @@ import Foundation
 // └─────────────────────────────────────────────────────────────────────────┘
 //
 // 1) 层绑定类预设（bundleID == nil，如 aiApprovalLayer / multiAgentBindings）
-//    合并进 config.profiles["global"]，其绑定全部写在 KeyBinding.layers["2"] 上，
-//    即「层 2 激活时的 tap 替代」。层 1 已被 M3 默认配置（音量微调）占用，故 AI 批准层用层 2。
+//    合并进 config.profiles["global"]，其绑定写在 KeyBinding.layers["2"] / ["3"] 上，
+//    即「功能层激活时的 tap 替代」。V1.2.1 起仅保留层 2 / 层 3。
 //
 // 2) 进入 / 退出层 2（App 控制模式）的触发：v2 心智模型定为 TV 单击 = layer_toggle(2)
 //    （见 defaultConfig / migrateToMentalModelV2）。预设不写 TV 的 base 槽位，
@@ -25,7 +25,7 @@ import Foundation
 //    走 overlay 继承 global（DESIGN §3.3）。UI 可直接把某个 Preset 应用到用户配置。
 //
 // 5) apply(_:to:force:) 是 slot 级 overlay 合并：默认不覆盖用户已设好的同一槽位，
-//    force=true 才覆盖。gesture / layers 字典按子键逐项合并。
+//    force=true 才覆盖。layers 字典按子键逐项合并。
 
 /// 一个可应用到 MappingConfig 的预设。
 /// - bundleID == nil：层绑定类，并入 "global"（绑定通常写在 layers 槽）。
@@ -49,30 +49,27 @@ enum Presets {
         .macro(steps: [.action(.system(systemAction)), .delay(ms: 250), .action(.focusInput)])
     }
 
-    /// 老配置升级时补齐各层内绑定；slot 级合并不会覆盖用户已有设置。
+    /// 老配置升级时补齐层 2 / 层 3 内绑定；slot 级合并不会覆盖用户已有设置。
     /// v2 起系统导航键（Home/菜单/TV）的 base 槽位由 defaultConfig / v4 迁移负责，
     /// 预设不再写 menu.tap / tv 的 base 触发位（避免劫持窗口选择器与控制模式入口）。
-    /// 零同按原则（DESIGN §3.1b）：OK+方向手势不进预设数据（引擎能力保留，供自配）。
     static let coreGestures = Preset(
         id: "core_gestures",
         displayName: "效率层绑定",
-        note: "快捷控制层（层1）与导航层（层3）的效率绑定；TV 单击进入/退出 App 控制模式。层1 默认无入口，可自行给任意键的长按绑「临时进入层 1」。",
+        note: "App 控制模式（层2）与 App 导航模式（层3）的效率绑定；TV 单击进入/退出 App 控制模式。",
         bundleID: nil,
         bindings: [
-            "menu": KeyBinding(layers: ["1": .system("next_app"), "3": .layerToggle(3)]),
-            // 导航模式（菜单键点一下进入/退出）：切换后自动把光标送回输入位置。
-            "left": KeyBinding(layers: ["1": .system("space_left"),
-                                        "3": switchAndFocus("previous_app")]),
-            "right": KeyBinding(layers: ["1": .system("space_right"),
-                                         "3": switchAndFocus("next_app")]),
+            "menu": KeyBinding(layers: ["3": .layerToggle(3)]),
+            // 导航模式：切换后自动把光标送回输入位置。
+            "left": KeyBinding(layers: ["3": switchAndFocus("previous_app")]),
+            "right": KeyBinding(layers: ["3": switchAndFocus("next_app")]),
             "up": KeyBinding(layers: ["3": switchAndFocus("previous_app_window")]),
             "down": KeyBinding(layers: ["3": switchAndFocus("next_app_window")]),
             "ok": KeyBinding(layers: ["3": .focusInput]),
-            "back": KeyBinding(layers: ["1": .system("previous_app"), "3": .system("space_left")]),
-            "home": KeyBinding(layers: ["1": .system("show_desktop"), "2": ks("c", ["left_ctrl"]),
+            "back": KeyBinding(layers: ["3": .system("space_left")]),
+            "home": KeyBinding(layers: ["2": ks("c", ["left_ctrl"]),
                                         "3": .system("space_right")]),
             "power": KeyBinding(layers: ["3": .system("show_desktop")]),
-            "tv": KeyBinding(layers: ["1": .system("app_expose"), "3": .system("app_expose")]),
+            "tv": KeyBinding(layers: ["3": .system("app_expose")]),
         ]
     )
 
@@ -142,10 +139,8 @@ enum Presets {
         bindings: [
             "up":      KeyBinding(layers: ["2": ks("left_bracket", ["left_ctrl", "left_cmd"])]),
             "down":    KeyBinding(layers: ["2": ks("right_bracket", ["left_ctrl", "left_cmd"])]),
-            "left":    KeyBinding(layers: ["1": ks("left_bracket", ["left_cmd"]),
-                                           "2": .tabJump(dir: -1, index: nil)]),
-            "right":   KeyBinding(layers: ["1": ks("right_bracket", ["left_cmd"]),
-                                           "2": .tabJump(dir: 1, index: nil)]),
+            "left":    KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
             "menu":    KeyBinding(layers: ["2": ks("u", ["left_cmd", "left_shift"])]),
             "home":    KeyBinding(layers: ["2": ks("i", ["left_cmd"])]),
             "power":   KeyBinding(layers: ["2": ks("return", ["left_cmd", "left_shift"])]),
@@ -161,16 +156,11 @@ enum Presets {
         note: "长按 OK=⌃C 中断；TV 专属控制模式：上下=跳上/下一条提示符(⌘↑/↓)、左右=切标签(⌘⇧[/])、菜单=放大/还原分屏(⇧⌘⏎)、Home/电源=切上/下一分屏(⌘[/])、音量+=向右分屏(⌘D)、音量-=清屏(⌘K)。",
         bundleID: SceneCatalog.ghosttyID,
         bindings: [
-            "ok":      KeyBinding(hold: ks("c", ["left_ctrl"]),
-                                  layers: ["1": ks("return", ["left_cmd", "left_shift"])]),
-            "up":      KeyBinding(layers: ["1": ks("up_arrow", ["left_cmd", "left_option"]),
-                                           "2": ks("up_arrow", ["left_cmd"])]),
-            "down":    KeyBinding(layers: ["1": ks("down_arrow", ["left_cmd", "left_option"]),
-                                           "2": ks("down_arrow", ["left_cmd"])]),
-            "left":    KeyBinding(layers: ["1": ks("left_bracket", ["left_cmd"]),
-                                           "2": .tabJump(dir: -1, index: nil)]),
-            "right":   KeyBinding(layers: ["1": ks("right_bracket", ["left_cmd"]),
-                                           "2": .tabJump(dir: 1, index: nil)]),
+            "ok":      KeyBinding(hold: ks("c", ["left_ctrl"])),
+            "up":      KeyBinding(layers: ["2": ks("up_arrow", ["left_cmd"])]),
+            "down":    KeyBinding(layers: ["2": ks("down_arrow", ["left_cmd"])]),
+            "left":    KeyBinding(layers: ["2": .tabJump(dir: -1, index: nil)]),
+            "right":   KeyBinding(layers: ["2": .tabJump(dir: 1, index: nil)]),
             "menu":    KeyBinding(layers: ["2": ks("return", ["left_cmd", "left_shift"])]),
             "home":    KeyBinding(layers: ["2": ks("left_bracket", ["left_cmd"])]),
             "power":   KeyBinding(layers: ["2": ks("right_bracket", ["left_cmd"])]),
@@ -669,7 +659,7 @@ enum Presets {
     // MARK: - apply：slot 级 overlay 合并
     //
     /// 把一个预设合并进配置。bundleID==nil 并入 "global"，否则并入对应 bundle 覆盖层。
-    /// 默认不覆盖用户已设好的同一槽位（tap/hold/double/单个 gesture 方向/单个 layer）；
+    /// 默认不覆盖用户已设好的同一槽位（tap/hold/double/单个 layer）；
     /// force=true 时预设值一律覆盖。目标 profile / 目标键不存在则创建。
     static func apply(_ preset: Preset, to config: inout MappingConfig, force: Bool = false) {
         let profileKey = preset.bundleID ?? "global"
@@ -683,13 +673,12 @@ enum Presets {
     }
 
     // MARK: - selfCheck 支撑：遍历预设内所有 Action
-    /// 展平一个 KeyBinding 的全部动作（含 gesture / layers 值），供键名查证。
+    /// 展平一个 KeyBinding 的全部动作（含 layers 值），供键名查证。
     static func actions(in binding: KeyBinding) -> [Action] {
         var out: [Action] = []
         if let a = binding.tap { out.append(a) }
         if let a = binding.hold { out.append(a) }
         if let a = binding.double { out.append(a) }
-        binding.gesture?.values.forEach { out.append($0) }
         binding.layers?.values.forEach { out.append($0) }
         return out
     }

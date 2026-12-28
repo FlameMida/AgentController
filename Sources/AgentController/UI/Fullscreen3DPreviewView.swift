@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 全屏 3D 交互预览叠层（恒暗黑曜毛玻璃幕布 + 场景 Logo + 4 视角预设 + 标注过滤 + 自适应 4 槽底栏 + 空白短点/Esc 退出）。
+/// 全屏 3D 交互预览叠层（恒暗黑曜毛玻璃幕布 + 场景 Logo + 4 视角预设 + 标注过滤 + 自适应 3 槽底栏 + 空白短点/Esc 退出）。
 @MainActor
 struct Fullscreen3DPreviewView: View {
     struct SlotSummaryItem: Equatable, Sendable {
@@ -21,7 +21,7 @@ struct Fullscreen3DPreviewView: View {
         dragDistance < 4 && !hitRemoteNode
     }
 
-    /// 底部 4 槽摘要固定顺序：日常直按 / 长按动作 / TV 专属模式 / 按住 OK 组合。
+    /// 底部 3 槽摘要固定顺序：日常直按 / 长按动作 / TV 专属模式。
     nonisolated static func slotSummary(config: MappingConfig,
                                         profile: String,
                                         key: RemoteKey) -> [SlotSummaryItem] {
@@ -30,20 +30,10 @@ struct Fullscreen3DPreviewView: View {
             ("日常直按", .tap),
             ("长按动作", .hold),
             ("TV 专属模式", .layer(2)),
-            ("按住 OK 组合", .layer(1)),
         ]
         return specs.map { title, slot in
-            if key == .ok, slot == .layer(1) {
-                return SlotSummaryItem(
-                    title: title,
-                    slot: slot,
-                    text: "组合触发键",
-                    isUnset: true,
-                    isOverride: false
-                )
-            }
             let res = SlotResolver.resolve(config: config, profile: profile, key: key, slot: slot)
-            let isUnset = res.source == .unset || res.action == nil || res.action == Action.none
+            let isUnset = res.source == .unset || effectiveAction(res.action) == nil
             let desc = isUnset ? "未设置" : ActionSummary.describe(res.action)
             return SlotSummaryItem(
                 title: title,

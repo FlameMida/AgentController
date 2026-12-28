@@ -45,7 +45,7 @@ final class QuickLookUIState: ObservableObject {
     }
 }
 
-/// 一张能完整看到短按、长按、双击、功能模式和 OK 组合的映射表。
+/// 一张能完整看到短按、长按、双击与功能模式的映射表。
 struct MappingDetailView: View {
     let config: MappingConfig
     let profile: String
@@ -57,6 +57,36 @@ struct MappingDetailView: View {
     var showingGlobalScope: Bool = false
     var onEdit: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
+
+    struct MoreColumnInfo: Equatable, Sendable {
+        let summary: String
+        let source: SlotSource?
+    }
+
+    /// 计算「更多」列展示文案与来源标签：过滤 Action.none，来源严格依据实际展示的非 Action.none 层槽位计算。
+    nonisolated static func moreColumnInfo(config: MappingConfig, profile: String, key: RemoteKey) -> MoreColumnInfo {
+        let binding = MappingDetailResolver.binding(in: config, profile: profile, key: key)
+        let overlayLayers = profile == "global" ? nil : config.profiles[profile]?[key.rawValue]?.layers
+        var parts: [String] = []
+        var displayedLayerKeys: [String] = []
+        if let layers = binding?.layers {
+            for (number, action) in layers.sorted(by: { $0.key < $1.key }) {
+                guard let effective = effectiveAction(action) else { continue }
+                let name = Int(number).map(modeDisplayName) ?? "模式 \(number)"
+                parts.append("\(name)：\(ActionSummary.describe(effective))")
+                displayedLayerKeys.append(number)
+            }
+        }
+        guard !parts.isEmpty else { return MoreColumnInfo(summary: "—", source: nil) }
+        let source: SlotSource
+        if profile == "global" {
+            source = .appOverride
+        } else {
+            let hasDisplayedOverride = displayedLayerKeys.contains { effectiveAction(overlayLayers?[$0]) != nil }
+            source = hasDisplayedOverride ? .appOverride : .inherited
+        }
+        return MoreColumnInfo(summary: parts.joined(separator: "\n"), source: source)
+    }
 
     static func displayKeys(for model: RemoteModel) -> [RemoteKey] {
         model.supportedKeys
@@ -235,13 +265,13 @@ struct MappingDetailView: View {
                        source: SlotResolver.resolve(config: config, profile: profile, key: key, slot: .hold).source)
             actionText(binding?.double, width: 150,
                        source: SlotResolver.resolve(config: config, profile: profile, key: key, slot: .double).source)
+            let more = Self.moreColumnInfo(config: config, profile: profile, key: key)
             VStack(alignment: .leading, spacing: 2) {
-                Text(moreSummary(binding))
-                    .font(.caption).foregroundStyle(moreSummary(binding) == "—" ? .tertiary : .secondary)
+                Text(more.summary)
+                    .font(.caption).foregroundStyle(more.source == nil ? .tertiary : .secondary)
                     .lineLimit(3)
-                if moreSummary(binding) != "—" {
-                    SourceTag(source: (overlay?.gesture != nil || overlay?.layers != nil) ? .appOverride : .inherited,
-                              profile: profile)
+                if let moreSource = more.source {
+                    SourceTag(source: moreSource, profile: profile)
                 }
             }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,22 +292,11 @@ struct MappingDetailView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(ActionSummary.describe(action))
                 .font(.caption)
-                .foregroundStyle(action == nil || action == Action.none ? .tertiary : .primary)
+                .foregroundStyle(effectiveAction(action) == nil ? .tertiary : .primary)
                 .lineLimit(2)
             SourceTag(source: source, profile: profile)
         }
             .frame(width: width, alignment: .leading)
-    }
-
-    private func moreSummary(_ binding: KeyBinding?) -> String {
-        var parts: [String] = []
-        if let layers = binding?.layers {
-            for (number, action) in layers.sorted(by: { $0.key < $1.key }) {
-                let name = (number == "1") ? "按住 OK 组合" : (Int(number).map(modeDisplayName) ?? "模式 \(number)")
-                parts.append("\(name)：\(ActionSummary.describe(action))")
-            }
-        }
-        return parts.isEmpty ? "—" : parts.joined(separator: "\n")
     }
 
     @ViewBuilder private var appIcon: some View {

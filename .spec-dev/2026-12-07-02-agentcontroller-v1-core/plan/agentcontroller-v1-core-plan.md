@@ -51,7 +51,7 @@
 | T04 宏文本双轨真实键码合成 | T03 | `SyntheticEventMarker.mark(_:)` | `MacroTextToken`, `MacroEngine.ansiKey(for:) -> (code: CGKeyCode, shift: Bool)?`, `MacroEngine.tokenizeText(_:unicodeChunkSize:) -> [MacroTextToken]` |
 | T05 核心状态机盲操修复（去 `TransientSystemUI`、单模态互斥、逃生键门控、返回键连发与 `v9` 电源键） | T03 | `SlotResolver.merge(base:overlay:)`, `MappingEngine.runAction(_:)` | `MappingConfig.currentVersion == 9`, `MappingEngine.backRepeatIntervalMs`, `MappingEngine.onDismissOverlay`, `MappingEngine.onTapRouteChanged`, `MouseMode.onActiveChanged` |
 | T06 `FocusInput` 超时保护、`WindowSwitcher` 统一焦点与多显示器活跃屏定位 | T02 | `TestContext`, `SelfTest.run(arguments:)` | `FocusInput.{ipcTimeoutSeconds,totalBudgetMs}`, `WindowSwitcher.initialPickerIndex(count:) -> Int`, `ActiveScreen.resolve(cursorPoint:frontWindowFrame:screens:)`, `DisplayBounds.{union(of:),clamp(_:to:)}` |
-| T07 Secure Input 四态混合安全接管与 `IOHIDOnlyFilter` 动态路由 | T05 | `MappingEngine.onTapRouteChanged`, `MouseMode.onActiveChanged`, 无 `systemUICapture` 的 `TapRoute` | `KeyRemapper.MappingMode.{relay,secureInputBase,secureInputCaptured,secureInputPaused}`, `KeyRemapper.mappingMode(secureInput:suspended:captured:)`, `IOHIDOnlyFilter.allowedKeys(mode:suspended:)`, `TapEngine.{setCaptured(_:),onMappingModeChanged,onSecureInputChanged}` |
+| T07 Secure Input 四态状态机与 `IOHIDOnlyFilter` 动态路由（V1.2.1 已收口） | T05 | `MappingEngine.onTapRouteChanged`, `MouseMode.onActiveChanged`, 无 `systemUICapture` 的 `TapRoute` | `KeyRemapper.MappingMode`（V1.2.1 已收口为四态 `.relay`/`.secureInputBase`/`.secureInputPaused`/`.secureInputPassthrough`）, `IOHIDOnlyFilter.allowedKeys`, `TapEngine.{onMappingModeChanged,onSecureInputChanged}` |
 | T08 Secure Input 四处非抢焦 Tips 与 `--snapshot` 还原自查 | T06, T07 | `ActiveScreen.current(frontAppPid:)`, `TapEngine.onSecureInputChanged`, `KeyRemapper.MappingMode` | `SecureInputTips`, `AppModel.secureInputActive`, `StatusIssue.secureInput`, `HintBarCatalog.visible(overlayActive:layer:secureInput:)`, `SnapshotRunner` Secure Input 快照组 |
 
 ---
@@ -423,7 +423,7 @@
 
 ### 任务 7：Secure Input 四态混合安全接管与 `IOHIDOnlyFilter` 动态路由
 
-**交付与验证**：将 `KeyRemapper.MappingMode` 扩展为四态（`.relay` / `.secureInputBase` / `.secureInputCaptured` / `.secureInputPaused`），`IOHIDOnlyFilter` 按当前映射形态与暂停态动态放行按键集合（`.relay` 仅 `[.back]`；`.secureInputBase` 放行 `[.back, .home, .menu, .tv, .power]` 进 `MappingEngine` 同时保留 `方向/OK/音量±` 内核原生；`.secureInputCaptured` 全 11 主控键静默至 `F21` 且放行除 `.voice` 外全部非语音键进 `MappingEngine`；暂停态全键静默且放行空集 `[]`）；在 Secure Input 期间切入/退出层 2（或浮层/鼠标模式）自动热切 `hidutil` 映射与 `IOHIDOnlyFilter` 路由。覆盖 Requirement「Secure Input 混合安全接管与层 2 动态全键接管」（Scenario 1–3）。
+**交付与验证**：（历史记录，V1.2.1 已收口移除捕获态与安全输入下 IOHID 宏）将 `KeyRemapper.MappingMode` 扩展为四态并按状态管理 `hidutil` 静默与 `IOHIDOnlyFilter` 放行集；暂停态全键静默且放行空集 `[]`。
 
 **文件**：
 
@@ -435,7 +435,7 @@
 
 - 消费：T05 的 `MappingEngine.onTapRouteChanged`、`MouseMode.onActiveChanged`、无 `systemUICapture` 的 `TapRoute`
 - 产出：
-  - `KeyRemapper.MappingMode`: `.relay`, `.secureInputBase`, `.secureInputCaptured`, `.secureInputPaused`
+  - `KeyRemapper.MappingMode`: `.relay`, `.secureInputBase`, `.secureInputPaused`, `.secureInputPassthrough`（V1.2.1 收口）
   - `KeyRemapper.mappingMode(secureInput: Bool, suspended: Bool, captured: Bool = false) -> MappingMode`
   - `KeyRemapper.isCaptured(route: TapRoute) -> Bool`
   - `IOHIDOnlyFilter.allowedKeys(mode: KeyRemapper.MappingMode, suspended: Bool) -> Set<RemoteKey>`
@@ -447,14 +447,14 @@
 
   在 `SelfTest.swift` 的 `hid` 套件中编写以下全部 3 个 Scenario 测试（替代原旧版 3 态 D11 测试并保持原有不引入新源键/在位判据测试）：
   1. `密码框基础态下原生回车与功能键触发宏并存`：构造 `MappingEngine`（层 0 `menu.tap = .macro(steps: [.text("sudo\n")])`）+ `TapEngine` + `IOHIDOnlyFilter` 接线；触发 `tap.applySecureInput(true)`，断言 `KeyRemapper.mode == .secureInputBase`、`pairs(for: .secureInputBase)` 中 `menu/home/tv/power/voice` 全映 `0x70(F21)` 且 `up/down/left/right/ok/volUp/volDown` 不在映射表中（保持内核原生）；经 `IOHIDOnlyFilter` 依次送入 `.menu`（down/up）与 `.ok`（down/up），断言 `MappingEngine` 执行了 `.menu` 宏动作，而 `.ok` 被 `IOHIDOnlyFilter` 过滤不进入 `MappingEngine`（由内核原生发回车）。
-  2. `Secure Input 期间切入层 2 使用方向键或 OK 键触发宏并退出还原`：在 Secure Input 开启态下配置层 2 `up = .macro(steps: [.text("A")])` 与 `tv.tap = .layerToggle(2)`；经 `IOHIDOnlyFilter` 送入 `.tv` 单击，断言引擎进入层 2、`KeyRemapper.mode` 自动切到 `.secureInputCaptured`（全部 11 主控键映 `0x70`）、`IOHIDOnlyFilter` 放行 `.up`；送入 `.up` 单击断言宏 A 精确执行 1 次；再送入 `.tv` 单击退出层 2，断言 `KeyRemapper.mode` 立即还原为 `.secureInputBase`（方向/OK/音量回原生）且 `IOHIDOnlyFilter` 不再放行 `.up`。
+  2. `Secure Input 期间保护态收口`（V1.2.1 已移除原捕获态与经 IOHID 触发宏条款，详见 `2026-12-25-01-v1-2-1-interaction-and-bubble-fixes`）。
   3. `暂停遥控期间进入或处于 Secure Input 全键完全静默`：设置 `suspended = true` 与 `secureInput = true`，断言 `KeyRemapper.mode == .secureInputPaused`（全部 11 主控键 + `voice` 映 `0x70`）且 `IOHIDOnlyFilter.allowedKeys(mode: .secureInputPaused, suspended: true).isEmpty`（同时验证常规态暂停 `IOHIDOnlyFilter.allowedKeys(mode: .relay, suspended: true).isEmpty`）；经 `IOHIDOnlyFilter` 依次送入 `.ok`、`.left`、`.menu`、`.back`，断言 `MappingEngine` 产出动作列表为空。
 
 - [x] **步骤 2：确认有效红**
 
   先声明新枚举 case/函数签名桩（保持旧 3 态行为，`IOHIDOnlyFilter` 仍硬编码 `[.back]`），运行：
   `./build.sh && .build/AgentController --self-test hid`
-  预期：Scenario 1 中 `.menu` 被 `IOHIDOnlyFilter` 过滤未执行宏；Scenario 2 中进层 2 后模式未切到 `.secureInputCaptured` 且 `.up` 未执行宏 A；Scenario 3 中暂停态 `.back` 仍被放行。
+  预期：Scenario 1 与 Scenario 3 精准报错（V1.2.1 已移除捕获态断言）。
 
 - [x] **步骤 3：最小实现**
 

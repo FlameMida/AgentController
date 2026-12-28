@@ -115,6 +115,8 @@ struct ShortcutRecorderSheet: View {
 /// 把 Action? 编辑成具体动作。外观=macOS 下拉按钮；一级选类型，二级按需弹 sheet/面板。
 @MainActor
 struct ActionPicker: View {
+    /// 功能模式子菜单允许选择的层号列表（仅支持层 2 与层 3，供自测与菜单同源）。
+    nonisolated static let selectableModeLayers: [Int] = [2, 3]
     var action: Action?
     /// 窄检查器里允许截断标签（默认保持原有定宽）
     var compact: Bool = false
@@ -174,12 +176,12 @@ struct ActionPicker: View {
             Button("宏（输入一段文本）…") { showMacro = true }
                 .help("按一下键输入整段文字，可选结尾自动回车；多步复杂宏可在配置文件中编写")
             Menu("按住进入功能模式") {
-                ForEach(1...3, id: \.self) { n in
+                ForEach(Self.selectableModeLayers, id: \.self) { n in
                     Button(modeDisplayName(n)) { onChange(.layerMomentary(n)) }
                 }
             }
             Menu("开关功能模式") {
-                ForEach(1...3, id: \.self) { n in
+                ForEach(Self.selectableModeLayers, id: \.self) { n in
                     Button(modeDisplayName(n)) { onChange(.layerToggle(n)) }
                 }
             }

@@ -68,8 +68,8 @@ When paired over Bluetooth, AgentController reads HID `VID/PID` or BLE Device In
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="Wide 1160×744 Key Mapping page with floating Liquid Glass sidebar, coplanar 3D callouts, and zero-jump 4-slot inspector.">
-      <p align="center"><sub><strong>Wide 3D Key Mapping (1160×744)</strong><br>Hardware passport, 2-row Scene Mode Banner, coplanar 3D callouts, and fixed 4-slot inspector</sub></p>
+      <img src="./assets/readme/screenshots/mapping-wide-dark.png" width="100%" alt="Wide 1160×744 Key Mapping page with floating Liquid Glass sidebar, coplanar 3D callouts, and zero-jump 3-slot inspector.">
+      <p align="center"><sub><strong>Wide 3D Key Mapping (1160×744)</strong><br>Hardware passport, 2-row Scene Mode Banner, coplanar 3D callouts, and fixed 3-slot inspector</sub></p>
     </td>
     <td width="50%" valign="top">
       <img src="./assets/readme/screenshots/mapping-narrow-dark.png" width="100%" alt="Narrow 800×816 Key Mapping layout with 172px 3D pedestal and 2-column zero-scroll full key matrix.">
@@ -78,7 +78,7 @@ When paired over Bluetooth, AgentController reads HID `VID/PID` or BLE Device In
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="Fullscreen 3D interactive preview over dark obsidian frosted glass with 4 camera presets and bottom 4-slot bar.">
+      <img src="./assets/readme/screenshots/fullscreen-3d-dark.png" width="100%" alt="Fullscreen 3D interactive preview over dark obsidian frosted glass with 4 camera presets and bottom 3-slot bar.">
       <p align="center"><sub><strong>Fullscreen 3D Interactive Preview</strong><br>Obsidian frosted backdrop, 178px callouts, 4 camera presets, tap backdrop or Esc to exit</sub></p>
     </td>
     <td width="50%" valign="top">
@@ -204,7 +204,7 @@ open /Applications/AgentController.app
   <img src="./assets/brand-e/readme/en/ble-channels.svg" width="100%" alt="Dual BLE channel architecture separating HID key remapping from ATVV 16 kHz IMA ADPCM voice streaming to BlackHole2ch_UID.">
 </p>
 
-- **Keys**: BLE HID (`0x07` + `0x0C`) → `hidutil` remapping → `CGEventTap` / Secure Input hybrid handling → `MappingEngine` → frontmost app actions.
+- **Keys**: BLE HID (`0x07` + `0x0C`) → `hidutil` remapping → `CGEventTap` / Secure Input native protection → `MappingEngine` → frontmost app actions.
 - **Voice**: ATVV GATT (`AB5E000x`) → `16 kHz IMA ADPCM` decoding → `AudioBridge` → `BlackHole 2ch v0.7.1` → voice input tool. `AudioBridge` strictly binds to `BlackHole2ch_UID` and immediately halts forwarding if unavailable — never falling back to Mac speakers.
 
 ### 4.2 Auto-Follow Scenes & Independent Voice Studio
@@ -216,8 +216,8 @@ open /Applications/AgentController.app
 | Capability | V1 Implementation Details |
 | --- | --- |
 | **14 Built-In Smart Scenes** | 7 AI Agents (Claude Code, Codex CLI, Antigravity, Antigravity CLI, Claude Desktop, ChatGPT, Pi Agent), 4 music players (Spotify, YouTube Music, QQ Music, NetEase Cloud Music), Chrome, Feishu, and Global baseline. Detects foreground CLI processes (`claude`, `codex`, etc.) inside terminals automatically. |
-| **Four-Slot One-Handed Key Model** | Every key exposes fixed slots for Direct Tap, Long Press, TV App-Control Mode, and Hold OK + Direction, using a `6px` warm amber dot strictly for scene overrides. Inactive scenes edit inside an isolated `970×642` modal sheet without disturbing the live mapping view. |
-| **Secure Input Hybrid Takeover** | When password fields or `sudo` activate macOS Secure Input, directional and OK keys stay untouched on the native path while function keys and App-Control macros route through `IOHIDManager` with a non-focus-stealing bottom hint bar. |
+| **Three-Slot One-Handed Key Model** | Every key exposes fixed slots for Direct Tap, Long Press, and TV App-Control Mode, using a `6px` warm amber dot strictly for scene overrides. Active scenes support explicit inherited-slot disabling and quick global editing, while inactive scenes edit inside an isolated `970×642` modal sheet without disturbing the live mapping view. |
+| **Secure Input Protection** | When password fields or `sudo` activate macOS kernel Secure Input, directional, OK, and volume± keys (plus mute on Google remotes) remain natively usable while other relay and voice keys stay silenced to prevent leakage, showing a non-focus-stealing bottom hint bar of genuinely available keys. |
 | **ATVV `MIC_EXTEND` Keep-Alive** | Renews active remote microphone sessions every 10 seconds to prevent 15–30s hardware timeouts, with a 5-minute safety auto-stop. Automatically probes local hotkey preferences for Tencent Chatterfly, Doubao IME, NetEase Bageshuo, and macOS System Dictation. |
 | **AI Agent Hooks (`events.sock`)** | Local Unix socket listener supports optional Claude Code Hooks (`~/.claude/settings.json`) for non-intrusive corner approval notifications alongside single-instance window activation. Never modifies external configs silently on launch. |
 | **Four Directional-Motion Overlays** | Window Switcher (`matchedGeometryEffect` ring + silent `ScreenCaptureKit` upgrade when Screen Recording is granted), App Control Mode Dynamic Island trio, System Function Menu (`3.0s` upward danger-hold fill with instant cancel on BLE disconnect/sleep), and 8-node floating Liquid Glass App Wheel. |
