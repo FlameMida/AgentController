@@ -387,6 +387,7 @@ final class WindowPreviewCapturer {
 
     private var cache: [CGWindowID: NSImage] = [:]
     private var activeTask: Task<Void, Never>?
+    private var frontWarmTask: Task<Void, Never>?
     private var trackedIDs: [CGWindowID] = []
     private var prioritizedIDs: [CGWindowID] = []
 
@@ -401,7 +402,31 @@ final class WindowPreviewCapturer {
     /// 完全清空会话状态与缩略图缓存（自测或主动重置用）。
     func resetSession() {
         stopCapturing()
+        frontWarmTask?.cancel()
+        frontWarmTask = nil
         cache.removeAll()
+    }
+
+    /// 前台应用稳定后主动缓存一张平直状态缩略图（台前调度下窗口退回左侧栏后系统会施加 3D 透视倾斜，
+    /// 提前在平直前台态缓存有效画面可保证打开窗口选择器时依然展示清晰平直预览）。
+    func warmFrontmostWindowCache(for pid: pid_t) {
+        guard CGPreflightScreenCaptureAccess(), pid > 0, pid != getpid() else { return }
+        frontWarmTask?.cancel()
+        frontWarmTask = Task { [weak self] in
+            // 等待台前调度切窗动画完全平展稳定
+            try? await Task.sleep(nanoseconds: 420_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let wins = WindowSwitcher.visibleWindows().filter { $0.pid == pid }
+            guard let frontWin = wins.first else { return }
+            let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard !Task.isCancelled else { return }
+            let scWin = content?.windows.first(where: { $0.windowID == frontWin.windowID })
+            if let cgImg = await Self.captureSingleWindow(wid: frontWin.windowID, scWindow: scWin) {
+                guard !Task.isCancelled else { return }
+                let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+                self.cache[frontWin.windowID] = nsImg
+            }
+        }
     }
 
     func cachedImage(for windowID: CGWindowID) -> NSImage? {
@@ -468,6 +493,112 @@ final class WindowPreviewCapturer {
         return spread >= 18
     }
 
+    /// 台前调度透视倾斜 / 切窗过渡态变形帧检测（纯函数，可供自测）：
+    /// 正常平直 macOS 窗口在 32×32 alpha 采样网格中左右边缘的垂直不透明跨度与上下边界严格对称；
+    /// 台前调度左侧/右侧缩略图与切窗动画帧因 3D 透视变形，一侧上下收缩并在四角产生明显透明楔形空隙。
+    nonisolated static func isPerspectiveDistortedImage(_ image: CGImage) -> Bool {
+        guard image.width >= 32, image.height >= 32 else { return false }
+        let grid = 32
+        var pixels = [UInt8](repeating: 0, count: grid * grid * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let drawn: Bool = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(data: base,
+                                      width: grid,
+                                      height: grid,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: grid * 4,
+                                      space: colorSpace,
+                                      bitmapInfo: bitmapInfo) else { return false }
+            ctx.interpolationQuality = .low
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: grid, height: grid))
+            return true
+        }
+        guard drawn else { return false }
+
+        let alphaThreshold: UInt8 = 32
+        func alphaAt(_ x: Int, _ y: Int) -> UInt8 {
+            pixels[(y * grid + x) * 4 + 3]
+        }
+
+        func columnSpan(_ x: Int) -> (top: Int, bottom: Int)? {
+            var top = -1
+            var bottom = -1
+            for y in 0..<grid {
+                if alphaAt(x, y) >= alphaThreshold {
+                    if top == -1 { top = y }
+                    bottom = y
+                }
+            }
+            guard top != -1 else { return nil }
+            return (top, bottom)
+        }
+
+        func rowSpan(_ y: Int) -> (left: Int, right: Int)? {
+            var left = -1
+            var right = -1
+            for x in 0..<grid {
+                if alphaAt(x, y) >= alphaThreshold {
+                    if left == -1 { left = x }
+                    right = x
+                }
+            }
+            guard left != -1 else { return nil }
+            return (left, right)
+        }
+
+        func median(_ values: [Int]) -> Int {
+            let s = values.sorted()
+            return s[s.count / 2]
+        }
+
+        // 取远离窗口圆角的左右内部采样列（10%–18% 与 82%–90%）比对垂直跨度与上下斜率
+        let leftCols = [3, 4, 5].compactMap(columnSpan)
+        let rightCols = [26, 27, 28].compactMap(columnSpan)
+        guard leftCols.count >= 2, rightCols.count >= 2 else { return true }
+
+        let leftTop = median(leftCols.map(\.top))
+        let leftBottom = median(leftCols.map(\.bottom))
+        let rightTop = median(rightCols.map(\.top))
+        let rightBottom = median(rightCols.map(\.bottom))
+        let leftHeight = leftBottom - leftTop + 1
+        let rightHeight = rightBottom - rightTop + 1
+
+        let topDiff = abs(leftTop - rightTop)
+        let bottomDiff = abs(leftBottom - rightBottom)
+        let heightDiff = abs(leftHeight - rightHeight)
+
+        // 1) 台前调度透视梯形或显著倾斜边（≥ ~9% 高度差或上下边同时明显倾斜）
+        if heightDiff >= 3 || topDiff >= 3 || bottomDiff >= 3 || (topDiff >= 2 && bottomDiff >= 2) {
+            return true
+        }
+
+        // 2) 垂直方向梯形或显著水平错切（如最小化/切屏过渡态）
+        let topRows = [3, 4, 5].compactMap(rowSpan)
+        let bottomRows = [26, 27, 28].compactMap(rowSpan)
+        guard topRows.count >= 2, bottomRows.count >= 2 else { return true }
+
+        let topLeft = median(topRows.map(\.left))
+        let topRight = median(topRows.map(\.right))
+        let bottomLeft = median(bottomRows.map(\.left))
+        let bottomRight = median(bottomRows.map(\.right))
+        let topWidth = topRight - topLeft + 1
+        let bottomWidth = bottomRight - bottomLeft + 1
+
+        if abs(topWidth - bottomWidth) >= 4
+            || (abs(topLeft - bottomLeft) >= 3 && abs(topRight - bottomRight) >= 3) {
+            return true
+        }
+
+        return false
+    }
+
+    /// 综合画面质量门禁：必须有真实内容且非台前调度/切窗过渡态透视变形帧。
+    nonisolated static func isAcceptableWindowPreview(_ image: CGImage) -> Bool {
+        isMeaningfulImage(image) && !isPerspectiveDistortedImage(image)
+    }
+
     /// 将高分辨率兜底抓图按比例缩放到缩略图上限（360×220），控制内存占用。
     nonisolated static func downscaledThumbnail(_ image: CGImage,
                                                 maxWidth: Int = 360,
@@ -496,14 +627,17 @@ final class WindowPreviewCapturer {
     /// 兼容旧调用入口，内部启动避开过渡帧的并发实时预览捕获循环。
     func capturePreviews(for windowIDs: [CGWindowID],
                          prioritizedIDs: [CGWindowID] = [],
+                         pruneMissingFromCache: Bool = true,
                          onUpdate: @escaping @MainActor (CGWindowID, NSImage) -> Void) {
         activeTask?.cancel()
         activeTask = nil
         trackedIDs = Array(windowIDs.prefix(Self.maxTrackedWindows))
         self.prioritizedIDs = prioritizedIDs
-        // 清理已关闭窗口的旧缓存，保留仍存活窗口的有效缩略图（如刚切到其他桌面的窗口）
-        let liveSet = Set(trackedIDs)
-        cache = cache.filter { liveSet.contains($0.key) }
+        // 仅在全局范围列表下清理已关闭窗口的旧缓存；切到「当前 App」范围时保留其他 App 提前缓存好的平直缩略图。
+        if pruneMissingFromCache {
+            let liveSet = Set(trackedIDs)
+            cache = cache.filter { liveSet.contains($0.key) }
+        }
         guard CGPreflightScreenCaptureAccess(), !trackedIDs.isEmpty else { return }
 
         // 先立即回填当前已有缓存，避免切范围或重开选择器时闪烁
@@ -554,9 +688,9 @@ final class WindowPreviewCapturer {
         return result
     }
 
-    /// 单窗口三级捕获（脱离主线程并发执行）：SCK 无阴影主路径 → SkyLight 硬件合成缓冲 → CGWindowListCreateImage。
+    /// 单窗口三级捕获（脱离主线程并发执行）：优先全尺寸硬件表面与 SCK，严格拦截台前调度倾斜/过渡变形帧。
     nonisolated private static func captureSingleWindow(wid: CGWindowID, scWindow: SCWindow?) async -> CGImage? {
-        // Tier 1: ScreenCaptureKit 官方主路径（开启去阴影避免边缘偏移）
+        // Tier 1: ScreenCaptureKit 官方主路径（开启去阴影；若命中台前调度倾斜缩略图则由变形门禁拦截并自动降级）
         if let scWindow, let pixelSize = capturePixelSize(for: scWindow.frame) {
             let filter = SCContentFilter(desktopIndependentWindow: scWindow)
             let cfg = SCStreamConfiguration()
@@ -568,20 +702,22 @@ final class WindowPreviewCapturer {
             if let cgImg = try? await SCScreenshotManager.captureImage(
                 contentFilter: filter,
                 configuration: cfg
-            ), isMeaningfulImage(cgImg) {
+            ), isAcceptableWindowPreview(cgImg) {
                 return cgImg
             }
         }
         guard !Task.isCancelled else { return nil }
-        // Tier 2: SkyLight 硬件合成缓冲（覆盖跨桌面、台前调度、最小化及部分 Qt/App Store 窗口）
-        if let hwImg = PrivateWindowServer.captureWindowHardwareImage(windowID: wid),
-           isMeaningfulImage(hwImg) {
+        // Tier 2: SkyLight 硬件合成缓冲（带 fullSize 1<<19 优先拉取未经台前调度缩放/倾斜的原尺寸表面）
+        if let hwImg = PrivateWindowServer.captureWindowHardwareImage(
+            windowID: wid,
+            validator: { isAcceptableWindowPreview($0) }
+        ) {
             return downscaledThumbnail(hwImg)
         }
         guard !Task.isCancelled else { return nil }
         // Tier 3: 动态 CoreGraphics 窗口抓图兜底（仅在已授屏幕录制权限前提下调用）
         if let legacyImg = PrivateWindowServer.captureWindowLegacyImage(windowID: wid),
-           isMeaningfulImage(legacyImg) {
+           isAcceptableWindowPreview(legacyImg) {
             return downscaledThumbnail(legacyImg)
         }
         return nil
@@ -676,13 +812,23 @@ enum PrivateWindowServer {
         return spaces.count
     }
 
-    /// 从 WindowServer 硬件合成缓冲抓取单窗预览图（绕开跨桌面/台前调度裁剪，需已授屏幕录制权限）。
-    static func captureWindowHardwareImage(windowID: CGWindowID) -> CGImage? {
+    /// 从 WindowServer 硬件合成缓冲抓取单窗预览图（绕开跨桌面/台前调度裁剪与透视缩放，需已授屏幕录制权限）。
+    static func captureWindowHardwareImage(windowID: CGWindowID,
+                                           validator: ((CGImage) -> Bool)? = nil) -> CGImage? {
         guard CGPreflightScreenCaptureAccess(),
               let conn = mainConn, let capture = hwCaptureList else { return nil }
         var wid = windowID
-        // nominalResolution(1<<9) | ignoreGlobalClipShape(1<<11) 优先；若返回空再试默认选项 0。
-        let optionCandidates: [UInt32] = [(1 << 9) | (1 << 11), 1 << 9, 0]
+        // fullSize(1<<19) | ignoreGlobalClipShape(1<<11) | nominalResolution(1<<9) 优先拉取未经台前调度倾斜的原尺寸画面。
+        let fullSize: UInt32 = 1 << 19
+        let ignoreGlobalClipShape: UInt32 = 1 << 11
+        let nominalResolution: UInt32 = 1 << 9
+        let optionCandidates: [UInt32] = [
+            fullSize | ignoreGlobalClipShape | nominalResolution,
+            fullSize | ignoreGlobalClipShape,
+            ignoreGlobalClipShape | nominalResolution,
+            nominalResolution,
+            0,
+        ]
         let cid = conn()
         for opts in optionCandidates {
             let arr = withUnsafePointer(to: &wid) { ptr in
@@ -692,7 +838,10 @@ enum PrivateWindowServer {
                let raw = CFArrayGetValueAtIndex(cfArr, 0) {
                 let cfObj = Unmanaged<CFTypeRef>.fromOpaque(raw).takeUnretainedValue()
                 if CFGetTypeID(cfObj) == CGImage.typeID {
-                    return (cfObj as! CGImage)
+                    let img = (cfObj as! CGImage)
+                    if validator?(img) ?? true {
+                        return img
+                    }
                 }
             }
         }

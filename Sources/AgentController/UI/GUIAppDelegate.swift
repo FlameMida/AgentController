@@ -2,6 +2,57 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// 台前调度下点击菜单栏应用图标时防止 Accessory 设置窗掉入下层的纯判定策略（可单测）。
+enum MenuBarWindowPinPolicy {
+    /// 略高于普通应用窗口（.normal = 0）且严格低于所有悬浮面板/菜单栏弹窗（.floating = 3 / .statusBar = 25 / .popUpMenu = 101）。
+    static let pinnedWindowLevel = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
+
+    struct HitWindowInfo: Equatable, Sendable {
+        let layer: Int
+        let bundleID: String?
+        let pid: pid_t
+    }
+
+    /// 判定 Cocoa 屏幕坐标点是否落在任一显示器的顶部菜单栏区域。
+    static func isPointInMenuBar(_ point: CGPoint, screens: [ScreenBox]) -> Bool {
+        for s in screens {
+            let barHeight = max(24, s.frame.maxY - s.visibleFrame.maxY)
+            let minY = s.frame.maxY - barHeight
+            if point.x >= s.frame.minX && point.x <= s.frame.maxX
+                && point.y >= minY && point.y <= s.frame.maxY {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 点击菜单栏图标时，设置窗是否应临时置顶到 normal + 1 防止台前调度将背后常规应用拉到上层遮盖。
+    static func shouldPinOnMenuBarClick(windowVisible: Bool,
+                                        windowMiniaturized: Bool,
+                                        isActiveOrKey: Bool,
+                                        alreadyPinned: Bool) -> Bool {
+        windowVisible && !windowMiniaturized && (isActiveOrKey || alreadyPinned)
+    }
+
+    /// 设置窗已因点击菜单栏临时置顶时，收到外部鼠标点击后是否保持置顶：
+    /// 仍点击菜单栏、设置窗自身或第三方菜单栏弹窗（layer > 0 且非 Dock/WindowManager）时保持；
+    /// 点击普通应用窗口、桌面、Dock 或台前调度侧栏缩略图时立即撤销置顶。
+    static func shouldStayPinnedOnExternalClick(point: CGPoint,
+                                                settingsFrame: CGRect,
+                                                screens: [ScreenBox],
+                                                topmostWindow: HitWindowInfo?,
+                                                selfPid: pid_t) -> Bool {
+        if isPointInMenuBar(point, screens: screens) { return true }
+        if settingsFrame.contains(point) { return true }
+        guard let top = topmostWindow else { return false }
+        if top.pid == selfPid { return true }
+        if top.bundleID == "com.apple.dock" || top.bundleID == "com.apple.WindowManager" {
+            return false
+        }
+        return top.layer > NSWindow.Level.normal.rawValue
+    }
+}
+
 /// GUI 模式的应用委托：服务生命周期 + 双形态窗口（DESIGN §6.1）+ 状态反馈三件套。
 /// --ui-preview：窗口照常，引擎不启动（开发验证专用）。
 @MainActor
@@ -18,6 +69,13 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// SIGTERM 清理通道（kill / launchd 停止不会走 applicationWillTerminate）。
     private var sigtermSource: DispatchSourceSignal?
     private var cancellables: Set<AnyCancellable> = []
+    /// 台前调度下点击菜单栏图标时的设置窗防下沉状态。
+    private var pinnedByMenuBarClick = false
+    private var lastMenuBarClickAt = Date.distantPast
+    private var lastSettingsResignAt = Date.distantPast
+    private var underlyingRegularPid: pid_t?
+    private var settingsClickMonitor: Any?
+    private var workspaceActivateObserver: NSObjectProtocol?
 
     /// 首次关窗说明文案按 hideDockIcon 动态分支：不在 Dock 常驻时严禁误导用户去 Dock 找图标。
     nonisolated static func closeNoticeMessage(hideDockIcon: Bool) -> (title: String, body: String) {
@@ -86,6 +144,9 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // 状态三件套
         statusController = StatusItemController(model: model)
+        statusController?.onBeforeMenuBarInteraction = { [weak self] in
+            self?.pinSettingsWindowForMenuBarInteraction()
+        }
         statusController?.onOpenWindow = { [weak self] in self?.showWindow() }
         statusController?.onOpenActiveSceneMapping = { [weak self] in
             self?.showWindow(selecting: .mapping, scope: .activeScene)
@@ -185,6 +246,7 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         // 退出前清理：恢复 hidutil 中转、断开语音链路（AppServices.stop 幂等）。
+        removeSettingsMenuBarGuard()
         services?.stop()
     }
 
@@ -236,8 +298,170 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let page {
             settingsAssembly?.nav.page = page
         }
+        unpinSettingsWindow()
+        installSettingsMenuBarGuard()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: 台前调度下点击菜单栏应用图标防设置窗掉入下层
+
+    private func currentScreenBoxes() -> [ScreenBox] {
+        NSScreen.screens.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+    }
+
+    private func pinSettingsWindowForMenuBarInteraction() {
+        guard let window else { return }
+        let isActiveOrKey = NSApp.isActive || window.isKeyWindow
+            || Date().timeIntervalSince(lastSettingsResignAt) < 0.35
+        guard MenuBarWindowPinPolicy.shouldPinOnMenuBarClick(
+            windowVisible: window.isVisible,
+            windowMiniaturized: window.isMiniaturized,
+            isActiveOrKey: isActiveOrKey,
+            alreadyPinned: pinnedByMenuBarClick
+        ) else { return }
+        if !pinnedByMenuBarClick {
+            let front = NSWorkspace.shared.frontmostApplication
+            if let front, front.processIdentifier != getpid(), front.activationPolicy == .regular {
+                underlyingRegularPid = front.processIdentifier
+            } else {
+                underlyingRegularPid = services?.keyMapper?.lastExternalApplication?.processIdentifier
+            }
+        }
+        pinnedByMenuBarClick = true
+        lastMenuBarClickAt = Date()
+        if window.level != MenuBarWindowPinPolicy.pinnedWindowLevel {
+            window.level = MenuBarWindowPinPolicy.pinnedWindowLevel
+        }
+        window.orderFrontRegardless()
+    }
+
+    private func unpinSettingsWindow() {
+        pinnedByMenuBarClick = false
+        underlyingRegularPid = nil
+        if let window, window.level != .normal {
+            window.level = .normal
+        }
+    }
+
+    private func installSettingsMenuBarGuard() {
+        if settingsClickMonitor == nil {
+            settingsClickMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleExternalMouseDown(at: NSEvent.mouseLocation)
+                }
+            }
+        }
+        if workspaceActivateObserver == nil {
+            workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let activated = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let pid = activated?.processIdentifier
+                let isRegular = activated?.activationPolicy == .regular
+                MainActor.assumeIsolated {
+                    self?.handleWorkspaceAppActivated(pid: pid, isRegular: isRegular)
+                }
+            }
+        }
+    }
+
+    private func removeSettingsMenuBarGuard() {
+        if let monitor = settingsClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            settingsClickMonitor = nil
+        }
+        if let observer = workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            workspaceActivateObserver = nil
+        }
+    }
+
+    private func handleExternalMouseDown(at point: CGPoint) {
+        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        let screens = currentScreenBoxes()
+        if MenuBarWindowPinPolicy.isPointInMenuBar(point, screens: screens) {
+            pinSettingsWindowForMenuBarInteraction()
+            return
+        }
+        guard pinnedByMenuBarClick else { return }
+        let top = topmostWindowInfo(atCocoaPoint: point)
+        if !MenuBarWindowPinPolicy.shouldStayPinnedOnExternalClick(
+            point: point,
+            settingsFrame: window.frame,
+            screens: screens,
+            topmostWindow: top,
+            selfPid: getpid()
+        ) {
+            unpinSettingsWindow()
+        }
+    }
+
+    private func handleWorkspaceAppActivated(pid: pid_t?, isRegular: Bool) {
+        guard pinnedByMenuBarClick, let pid, pid != getpid(), isRegular else { return }
+        // 点击第三方菜单栏图标瞬间台前调度会自动把背后常规应用拉回，短暂保护期内保留置顶；
+        // 若用户随后主动 Cmd+Tab 切到其他常规应用，则立即释放置顶以免挡住新应用。
+        let withinMenuBarSettle = Date().timeIntervalSince(lastMenuBarClickAt) < 0.45
+        if !withinMenuBarSettle && pid != underlyingRegularPid {
+            unpinSettingsWindow()
+        }
+    }
+
+    private func topmostWindowInfo(atCocoaPoint point: CGPoint) -> MenuBarWindowPinPolicy.HitWindowInfo? {
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.main?.frame.height ?? 0
+        let quartzPoint = CGPoint(x: point.x, y: primaryHeight - point.y)
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        let cursorLayer = Int(CGWindowLevelForKey(.cursorWindow))
+        for d in list {
+            guard let boundsDict = d[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  bounds.width > 1, bounds.height > 1,
+                  bounds.contains(quartzPoint),
+                  let layer = d[kCGWindowLayer as String] as? Int, layer < cursorLayer,
+                  let alpha = d[kCGWindowAlpha as String] as? Double, alpha > 0.01,
+                  let pid = d[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            // 跳过本应用自身的点穿型浮层（如顶部灵动岛/屏底提示条），避免误判为拦截了下方普通应用点击。
+            if pid == getpid(),
+               let wid = d[kCGWindowNumber as String] as? Int,
+               let ownWin = NSApp.windows.first(where: { $0.windowNumber == wid }),
+               ownWin.ignoresMouseEvents {
+                continue
+            }
+            let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            return MenuBarWindowPinPolicy.HitWindowInfo(layer: layer, bundleID: bundleID, pid: pid)
+        }
+        return nil
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        lastSettingsResignAt = Date()
+        if MenuBarWindowPinPolicy.isPointInMenuBar(NSEvent.mouseLocation, screens: currentScreenBoxes()) {
+            pinSettingsWindowForMenuBarInteraction()
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        unpinSettingsWindow()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        lastSettingsResignAt = Date()
+        if MenuBarWindowPinPolicy.isPointInMenuBar(NSEvent.mouseLocation, screens: currentScreenBoxes()) {
+            pinSettingsWindowForMenuBarInteraction()
+        }
+    }
+
+    func windowWillMiniaturize(_ notification: Notification) {
+        unpinSettingsWindow()
     }
 
     /// 默认采用宽版布局：原型宽版窗 1120×700；屏幕放不下时宽度贴满可见区（不再额外留边，
@@ -271,6 +495,8 @@ final class GUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         // 关窗不退出：Dock/菜单栏入口保留，服务照跑；同步收起全屏 3D 预览，避免隐藏窗口残留。
+        unpinSettingsWindow()
+        removeSettingsMenuBarGuard()
         settingsAssembly?.nav.showFullscreen3D = false
     }
 

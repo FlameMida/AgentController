@@ -167,12 +167,12 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
     }
 
     // 相机局部四元数轨球状态：相对屏幕坐标系做增量旋转，任意仰角/倒置下拖动方向永不反向、无万向节锁。
-    private var orbitRadius: Double = 350
-    private var orbitOrientation: simd_quatd = Remote3DController.orientationForSpherical(theta: -0.22, phi: .pi / 2 - 0.11)
+    private var orbitRadius: Double = 310
+    private var orbitOrientation: simd_quatd = Remote3DController.orientationForSpherical(theta: -0.14, phi: .pi / 2 - 0.06)
     private var activeOrbitAnim: OrbitAnimation?
     /// 关联的 SCNView（动画期间临时打开 isPlaying 驱动渲染循环，结束后关闭保持空闲零开销）。
     weak var attachedView: SCNView?
-    var distanceScale: Double = 2.55
+    var distanceScale: Double = 2.24
 
     static func orientationForSpherical(theta: Double, phi: Double) -> simd_quatd {
         let qYaw = simd_quatd(angle: theta, axis: SIMD3<Double>(0, 1, 0))
@@ -541,14 +541,15 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
     // MARK: - 共面 SCNPlane 同步旋转标注
 
     private var expectedSheetHeightMm: CGFloat {
-        max(148, CGFloat(modelSize.y) + 16)
+        max(142, CGFloat(modelSize.y) + 8)
     }
 
     func updateAnnotations(items: [CoplanarCalloutItem],
                            selected: RemoteKey?,
                            dark: Bool,
                            isFullscreen: Bool = false,
-                           showAll: Bool) {
+                           showAll: Bool,
+                           backingScale: CGFloat = 2.0) {
         guard let manifestEntry, !items.isEmpty else {
             let old: SCNNode? = {
                 renderStateLock.lock()
@@ -569,14 +570,14 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         let sheetW = round(sheetWidthMm * pxPerMm)
         let sheetH = round(sheetHeightMm * pxPerMm)
         let cardW: CGFloat = CoplanarAnnotationLayout.cardWidth(isFullscreen: isFullscreen)
-        let cardH: CGFloat = items.count > 13 ? 34 : 36
+        let cardH: CGFloat = items.count > 13 ? 36 : 40
 
         let cx = sheetW * 0.5
         let cy = sheetH * 0.5
         let halfRemW = (CGFloat(modelSize.x) * 0.5) * pxPerMm
-        let gapPx: CGFloat = isFullscreen ? 26 : 18
-        let leftCardX = max(4, cx - halfRemW - gapPx - cardW)
-        let rightCardX = min(sheetW - cardW - 4, cx + halfRemW + gapPx)
+        let gapPx: CGFloat = isFullscreen ? 26 : 16
+        let leftCardX = max(4, (cx - halfRemW - gapPx - cardW).rounded())
+        let rightCardX = min(sheetW - cardW - 4, (cx + halfRemW + gapPx).rounded())
 
         struct PendingItem {
             let item: CoplanarCalloutItem
@@ -599,9 +600,9 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         }
 
         let maxPerSide = max(leftPending.count, rightPending.count, 6)
-        let minGap = max(cardH + 4, min(isFullscreen ? 54 : 46, (sheetH - 44) / CGFloat(maxPerSide)))
-        let minCenterY: CGFloat = cardH * 0.5 + 10
-        let maxCenterY: CGFloat = sheetH - cardH * 0.5 - 10
+        let minGap = max(cardH + 4, min(isFullscreen ? 54 : 48, (sheetH - 32) / CGFloat(maxPerSide)))
+        let minCenterY: CGFloat = cardH * 0.5 + 8
+        let maxCenterY: CGFloat = sheetH - cardH * 0.5 - 8
 
         let leftYs = CoplanarAnnotationLayout.relaxVertical(leftPending.map(\.ay), minY: minCenterY, maxY: maxCenterY, minGap: minGap)
         let rightYs = CoplanarAnnotationLayout.relaxVertical(rightPending.map(\.ay), minY: minCenterY, maxY: maxCenterY, minGap: minGap)
@@ -612,10 +613,10 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         func appendPlaced(_ list: [PendingItem], ys: [CGFloat], isLeft: Bool) {
             let xPos = isLeft ? leftCardX : rightCardX
             for (idx, p) in list.enumerated() {
-                let yCenter = ys[idx]
-                let rect = CGRect(x: xPos, y: yCenter - cardH * 0.5, width: cardW, height: cardH)
+                let yCenter = ys[idx].rounded()
+                let rect = CGRect(x: xPos, y: (yCenter - cardH * 0.5).rounded(), width: cardW, height: cardH)
                 let attachX = isLeft ? (xPos + cardW) : xPos
-                let elbowX = isLeft ? (attachX + 12) : (attachX - 12)
+                let elbowX = isLeft ? (attachX + 10) : (attachX - 10)
                 let placed = CoplanarAnnotationLayout.PlacedCard(
                     key: p.item.key,
                     side: p.item.side,
@@ -638,11 +639,17 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         annotationSheetPixels = CGSize(width: sheetW, height: sheetH)
         placedCards = cards
 
+        // 内嵌 3D 禁用 Mipmap 盒式滤波模糊，将纹素/物理像素比控制在 1.3–1.8× 最佳双线性区间（1× 屏 1.5×，Retina 2.5×，全屏 2.5–4×）
+        let texScale: CGFloat = isFullscreen
+            ? (backingScale >= 2.0 ? 4.0 : 2.5)
+            : (backingScale >= 2.0 ? 2.5 : 1.5)
+
         guard let cgImage = renderAnnotationTexture(
             sheetSize: annotationSheetPixels,
             entries: cardItems,
             selected: selected,
-            dark: dark
+            dark: dark,
+            renderScale: texScale
         ) else { return }
 
         let plane = SCNPlane(width: sheetWidthMm, height: sheetHeightMm)
@@ -651,8 +658,9 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         mat.diffuse.contents = cgImage
         mat.diffuse.minificationFilter = .linear
         mat.diffuse.magnificationFilter = .linear
-        mat.diffuse.mipFilter = .linear
-        mat.diffuse.maxAnisotropy = 8
+        // 避免 SceneKit 自动生成盒式低分辨率 Mipmap 导致倾斜小号汉字糊成一团
+        mat.diffuse.mipFilter = .none
+        mat.diffuse.maxAnisotropy = 16
         mat.isDoubleSided = false
         mat.writesToDepthBuffer = false
         mat.readsFromDepthBuffer = true
@@ -688,12 +696,13 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         sheetSize: CGSize,
         entries: [(CoplanarCalloutItem, CoplanarAnnotationLayout.PlacedCard)],
         selected: RemoteKey?,
-        dark: Bool
+        dark: Bool,
+        renderScale: CGFloat = 2.5
     ) -> CGImage? {
-        let scale: CGFloat = 3.0
+        let scale: CGFloat = renderScale
         let pixelW = max(1, Int(ceil(sheetSize.width * scale)))
         let pixelH = max(1, Int(ceil(sheetSize.height * scale)))
-        let cs = CGColorSpaceCreateDeviceRGB()
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(data: nil, width: pixelW, height: pixelH, bitsPerComponent: 8,
                                   bytesPerRow: 0, space: cs,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -703,7 +712,11 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(true)
-        ctx.setShouldSmoothFonts(false)
+        ctx.setShouldSmoothFonts(true)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSubpixelQuantization(true)
+        ctx.setShouldSubpixelQuantizeFonts(true)
         ctx.interpolationQuality = .high
 
         // 顶部为 y = 0 的逻辑坐标系（与 SwiftUI / SVG 一致，SCNPlane 直接正立贴图）
@@ -715,11 +728,11 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             ? NSColor(red: 0.38, green: 0.65, blue: 0.98, alpha: 1.0) // #60A5FA
             : NSColor(red: 0.0, green: 0.40, blue: 0.84, alpha: 1.0)  // #0066D6
         let normalLine = dark
-            ? NSColor(red: 0.89, green: 0.91, blue: 0.94, alpha: 0.42)
-            : NSColor(red: 0.43, green: 0.43, blue: 0.45, alpha: 0.46)
+            ? NSColor(red: 0.89, green: 0.91, blue: 0.94, alpha: 0.48)
+            : NSColor(red: 0.43, green: 0.43, blue: 0.45, alpha: 0.50)
         let normalDot = dark
-            ? NSColor(red: 0.89, green: 0.91, blue: 0.94, alpha: 0.92)
-            : NSColor(red: 0.36, green: 0.36, blue: 0.38, alpha: 0.90)
+            ? NSColor(red: 0.92, green: 0.94, blue: 0.97, alpha: 0.95)
+            : NSColor(red: 0.36, green: 0.36, blue: 0.38, alpha: 0.92)
         let dotStroke = dark
             ? NSColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 0.85)
             : NSColor.white
@@ -729,7 +742,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             let isSel = (card.key == selected)
             ctx.saveGState()
             ctx.setStrokeColor((isSel ? accentStroke : normalLine).cgColor)
-            ctx.setLineWidth(isSel ? 2.0 : 1.15)
+            ctx.setLineWidth(isSel ? 2.0 : 1.2)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             ctx.move(to: card.anchorPoint)
@@ -737,7 +750,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             ctx.addLine(to: card.attachPoint)
             ctx.strokePath()
 
-            let r: CGFloat = isSel ? 3.5 : 2.3
+            let r: CGFloat = isSel ? 3.5 : 2.4
             let dotRect = CGRect(x: card.anchorPoint.x - r, y: card.anchorPoint.y - r, width: r * 2, height: r * 2)
             ctx.setFillColor((isSel ? accentStroke : normalDot).cgColor)
             ctx.fillEllipse(in: dotRect)
@@ -747,25 +760,25 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             ctx.restoreGState()
         }
 
-        // 2. 绘制圆角标注卡 + CoreText 文案（遵循 DESIGN.md 统一配色原则）
+        // 2. 绘制高对比圆角标注卡 + 清晰大号 CoreText 文案（遵循 DESIGN.md 统一配色原则）
         let cardBgNormal = dark
-            ? NSColor(red: 0.08, green: 0.10, blue: 0.16, alpha: 0.88)
-            : NSColor(white: 1.0, alpha: 0.92)
+            ? NSColor(red: 0.06, green: 0.08, blue: 0.13, alpha: 0.94)
+            : NSColor(white: 1.0, alpha: 0.96)
         let cardBgSel = dark
-            ? NSColor(red: 0.11, green: 0.30, blue: 0.72, alpha: 0.34)
-            : NSColor(red: 0.93, green: 0.96, blue: 1.0, alpha: 0.97)
+            ? NSColor(red: 0.10, green: 0.30, blue: 0.72, alpha: 0.46)
+            : NSColor(red: 0.92, green: 0.96, blue: 1.0, alpha: 0.98)
         let cardBorderNormal = dark
-            ? NSColor(white: 1.0, alpha: 0.16)
-            : NSColor(red: 0.78, green: 0.81, blue: 0.85, alpha: 0.95)
+            ? NSColor(white: 1.0, alpha: 0.22)
+            : NSColor(red: 0.74, green: 0.78, blue: 0.84, alpha: 0.95)
         let keyNameColor = dark
-            ? NSColor(red: 0.64, green: 0.70, blue: 0.78, alpha: 1.0)
-            : NSColor(red: 0.43, green: 0.43, blue: 0.45, alpha: 1.0)
+            ? NSColor(red: 0.77, green: 0.82, blue: 0.89, alpha: 1.0)
+            : NSColor(red: 0.32, green: 0.35, blue: 0.40, alpha: 1.0)
         let valuePrimaryColor = dark
-            ? NSColor(red: 0.97, green: 0.98, blue: 0.99, alpha: 1.0) // #F8FAFC
-            : NSColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1.0) // #1D1D1F
+            ? NSColor.white
+            : NSColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1.0)
         let valueUnsetColor = dark
-            ? NSColor(red: 0.58, green: 0.64, blue: 0.72, alpha: 1.0)
-            : NSColor(red: 0.43, green: 0.43, blue: 0.45, alpha: 1.0) // #6E6E73
+            ? NSColor(red: 0.62, green: 0.68, blue: 0.76, alpha: 1.0)
+            : NSColor(red: 0.43, green: 0.43, blue: 0.45, alpha: 1.0)
         let overrideAmber = dark
             ? NSColor(red: 0.96, green: 0.62, blue: 0.04, alpha: 1.0) // #F59E0B
             : NSColor(red: 0.71, green: 0.33, blue: 0.04, alpha: 1.0) // #B45309
@@ -774,8 +787,8 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         defer { NSGraphicsContext.current = prevGfx }
 
-        let nameFont = NSFont.systemFont(ofSize: 9.8, weight: .medium)
-        let valueFont = NSFont.systemFont(ofSize: 11.3, weight: .semibold)
+        let nameFont = NSFont.systemFont(ofSize: 10.8, weight: .medium)
+        let valueFont = NSFont.systemFont(ofSize: 12.6, weight: .semibold)
 
         for (item, card) in entries {
             let isSel = (item.key == selected)
@@ -787,7 +800,7 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             ctx.fillPath()
             ctx.addPath(path)
             ctx.setStrokeColor((isSel ? accentStroke : cardBorderNormal).cgColor)
-            ctx.setLineWidth(isSel ? 1.6 : 1.15)
+            ctx.setLineWidth(isSel ? 1.7 : 1.15)
             ctx.strokePath()
             ctx.restoreGState()
 
@@ -797,15 +810,15 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             para.lineBreakMode = .byTruncatingTail
 
             let insetX: CGFloat = 8
-            let isCompact = card.rect.height < 35
-            var nameRect = CGRect(x: card.rect.minX + insetX, y: card.rect.minY + (isCompact ? 3.5 : 4.0),
-                                  width: card.rect.width - insetX * 2, height: 13)
+            let isCompact = card.rect.height < 38
+            var nameRect = CGRect(x: card.rect.minX + insetX, y: (card.rect.minY + (isCompact ? 3.5 : 4.5)).rounded(),
+                                  width: card.rect.width - insetX * 2, height: 14)
 
             // 非全局场景专属覆盖：6px 暖琥珀圆点 #B45309
             if item.isOverride {
                 let dotD: CGFloat = 6
                 let dotX = item.side == .left ? (card.rect.minX + insetX) : (card.rect.maxX - insetX - dotD)
-                let dotRect = CGRect(x: dotX, y: card.rect.minY + (isCompact ? 6.5 : 7.5), width: dotD, height: dotD)
+                let dotRect = CGRect(x: dotX, y: (card.rect.minY + (isCompact ? 7.5 : 8.5)).rounded(), width: dotD, height: dotD)
                 ctx.setFillColor(overrideAmber.cgColor)
                 ctx.fillEllipse(in: dotRect)
                 if item.side == .left {
@@ -823,8 +836,8 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
             ]
             NSString(string: item.name).draw(in: nameRect, withAttributes: nameAttrs)
 
-            let valueRect = CGRect(x: card.rect.minX + insetX, y: card.rect.minY + (isCompact ? 16.0 : 17.0),
-                                   width: card.rect.width - insetX * 2, height: 16)
+            let valueRect = CGRect(x: card.rect.minX + insetX, y: (card.rect.minY + (isCompact ? 17.5 : 19.5)).rounded(),
+                                   width: card.rect.width - insetX * 2, height: 18)
             let valAttrs: [NSAttributedString.Key: Any] = [
                 .font: valueFont,
                 .foregroundColor: item.isUnset ? valueUnsetColor : valuePrimaryColor,
@@ -849,8 +862,8 @@ final class Remote3DController: NSObject, SCNSceneRendererDelegate {
         switch preset {
         case .threeQuarter:
             targetR = dist
-            targetTheta = -0.22
-            targetPhi = .pi / 2 - 0.11
+            targetTheta = -0.14
+            targetPhi = .pi / 2 - 0.06
         case .front:
             targetR = dist
             targetTheta = 0.0
@@ -1201,6 +1214,7 @@ final class Remote3DSCNView: SCNView {
 
 /// 原生 SwiftUI 3D 遥控器舞台封装（支持内嵌映射页与全屏 3D 交互预览复用）。
 struct Remote3DSceneView: NSViewRepresentable {
+    @Environment(\.displayScale) private var displayScale
     let model: RemoteModel
     @Binding var selected: RemoteKey
     var flashing: RemoteKey? = nil
@@ -1225,6 +1239,7 @@ struct Remote3DSceneView: NSViewRepresentable {
         var lastIsFullscreen: Bool?
         var lastShowAll: Bool?
         var lastCoplanar: Bool?
+        var lastBackingScale: CGFloat?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -1234,7 +1249,7 @@ struct Remote3DSceneView: NSViewRepresentable {
     func makeNSView(context: Context) -> Remote3DSCNView {
         let view = Remote3DSCNView()
         let ctrl = context.coordinator.controller
-        ctrl.distanceScale = enableZoom ? 2.35 : 2.55
+        ctrl.distanceScale = enableZoom ? 2.18 : 2.24
         ctrl.attachedView = view
         view.scene = ctrl.scene
         view.delegate = ctrl
@@ -1278,7 +1293,7 @@ struct Remote3DSceneView: NSViewRepresentable {
 
     private func sync(view: Remote3DSCNView, coordinator: Coordinator, initial: Bool) {
         let ctrl = coordinator.controller
-        ctrl.distanceScale = enableZoom ? 2.35 : 2.55
+        ctrl.distanceScale = enableZoom ? 2.18 : 2.24
 
         if coordinator.lastModel != model {
             coordinator.lastModel = model
@@ -1298,12 +1313,14 @@ struct Remote3DSceneView: NSViewRepresentable {
 
         ctrl.setSelectedKey(selected, flashing: flashing)
 
+        let backingScale = view.window?.backingScaleFactor ?? displayScale
         let annotationsChanged = coordinator.lastItems != calloutItems
             || coordinator.lastSelected != selected
             || coordinator.lastDarkAppearance != darkAppearance
             || coordinator.lastIsFullscreen != isFullscreen
             || coordinator.lastShowAll != showAllAnnotations
             || coordinator.lastCoplanar != coplanarAnnotations
+            || coordinator.lastBackingScale != backingScale
         if annotationsChanged {
             coordinator.lastItems = calloutItems
             coordinator.lastSelected = selected
@@ -1311,18 +1328,21 @@ struct Remote3DSceneView: NSViewRepresentable {
             coordinator.lastIsFullscreen = isFullscreen
             coordinator.lastShowAll = showAllAnnotations
             coordinator.lastCoplanar = coplanarAnnotations
+            coordinator.lastBackingScale = backingScale
             if coplanarAnnotations {
                 ctrl.updateAnnotations(items: calloutItems,
                                        selected: selected,
                                        dark: darkAppearance,
                                        isFullscreen: isFullscreen,
-                                       showAll: showAllAnnotations)
+                                       showAll: showAllAnnotations,
+                                       backingScale: backingScale)
             } else {
                 ctrl.updateAnnotations(items: [],
                                        selected: selected,
                                        dark: darkAppearance,
                                        isFullscreen: isFullscreen,
-                                       showAll: false)
+                                       showAll: false,
+                                       backingScale: backingScale)
             }
         }
     }

@@ -21,15 +21,16 @@ struct Fullscreen3DPreviewView: View {
         dragDistance < 4 && !hitRemoteNode
     }
 
-    /// 底部 3 槽摘要固定顺序：日常直按 / 长按动作 / TV 专属模式。
+    /// 底部 4 槽摘要固定顺序：日常直按 / 双击动作 / 长按动作 / APP控制。
     nonisolated static func slotSummary(config: MappingConfig,
                                         profile: String,
                                         key: RemoteKey) -> [SlotSummaryItem] {
         let isNonGlobal = profile != "global"
         let specs: [(String, MappingSlot)] = [
             ("日常直按", .tap),
+            ("双击动作", .double),
             ("长按动作", .hold),
-            ("TV 专属模式", .layer(2)),
+            ("APP控制", .layer(2)),
         ]
         return specs.map { title, slot in
             let res = SlotResolver.resolve(config: config, profile: profile, key: key, slot: slot)

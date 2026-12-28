@@ -74,14 +74,14 @@ enum BaseTapNote {
             return InspectorGuidance(
                 isProtected: true,
                 title: "原生输入保护",
-                detail: "日常直按锁定原生光标（\(glyph)），仅功能模式未单设时回退此处；专属动作请配在「TV 专属模式」。"
+                detail: "日常直按锁定原生光标（\(glyph)），仅功能模式未单设时回退此处；专属动作请配在「APP控制」。"
             )
         }
         if key == .back {
             return InspectorGuidance(
                 isProtected: true,
                 title: "原生输入保护",
-                detail: "日常直按锁定原生退格删除（Delete），仅功能模式未单设时回退此处；专属动作请配在「TV 专属模式」。"
+                detail: "日常直按锁定原生退格删除（Delete），仅功能模式未单设时回退此处；专属动作请配在「APP控制」。"
             )
         }
         if key == .ok {
@@ -89,7 +89,7 @@ enum BaseTapNote {
                 return InspectorGuidance(
                     isProtected: true,
                     title: "原生输入保护",
-                    detail: "全局默认下日常直按锁定原生回车（Return）；请在具体场景中覆盖发送键，或配在「TV 专属模式」。"
+                    detail: "全局默认下日常直按锁定原生回车（Return）；请在具体场景中覆盖发送键，或配在「APP控制」。"
                 )
             }
             if ownTap == Action.none {
@@ -115,7 +115,7 @@ enum BaseTapNote {
         return InspectorGuidance(
             isProtected: false,
             title: "自由映射键位",
-            detail: "日常直按、长按动作与 TV 专属模式均支持独立覆盖，未设置槽位自动继承全局默认。"
+            detail: "日常直按、双击、长按与 APP控制均支持独立覆盖，未设置槽位自动继承全局默认。"
         )
     }
 

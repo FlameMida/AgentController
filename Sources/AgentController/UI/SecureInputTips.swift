@@ -23,7 +23,8 @@ enum SecureInputTips {
             return "安全输入"
         }
         var texts: [String] = []
-        if activeLayer != 0 {
+        // 层 2（TV 专属控制模式）已有顶部灵动岛 HUD，不再由菜单栏对话气泡重复弹出提示。
+        if activeLayer != 0 && activeLayer != 2 {
             texts.append(layerBadgeText(activeLayer, frontAppName: frontAppName))
         }
         if mouseModeActive { texts.append("鼠标模式") }

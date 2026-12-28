@@ -511,18 +511,30 @@ func profileDisplayName(_ bundleID: String) -> String {
     return bundleID
 }
 
-// MARK: - 识别按键 sheet（学习模式：显示下一个按下的遥控键）
+// MARK: - 识别按键 sheet（连续学习模式：无需手动重置，连续按任意遥控键即时切换识别结果）
+
+/// 连续识别按键纯状态机（便于自测验证连续覆写语义）。
+struct KeyLearnState: Equatable, Sendable {
+    var recognizedKey: RemoteKey?
+    var recognitionCount: Int = 0
+
+    mutating func receive(_ key: RemoteKey) {
+        recognizedKey = key
+        recognitionCount += 1
+    }
+}
 
 @MainActor
 struct KeyLearnSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var learned: RemoteKey?
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var state = KeyLearnState()
 
     var body: some View {
         SheetScaffold(title: "识别按键", subtitle: nil, onClose: { dismiss() }) {
           VStack(spacing: 14) {
-            if let key = learned {
+            if let key = state.recognizedKey {
                 RemoteArtwork2DView(model: model.displayRemoteModel,
                                     selected: .constant(key),
                                     flashing: key,
@@ -532,18 +544,30 @@ struct KeyLearnSheet: View {
                     Text(KeyDisplay.badge(key))
                         .font(.title.bold())
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .padding(.horizontal, 8)
                         .background(Color.accentColor)
                         .clipShape(RoundedRectangle(cornerRadius: Radius.card))
+                        .id(key)
                     Text(KeyDisplay.name(key)).font(.title3.weight(.semibold))
                     Text(KeyDisplay.usage(key)).font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Palette.success(colorScheme))
+                            .frame(width: 6, height: 6)
+                        Text("继续按其他遥控键可连续识别")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 2)
                 }
             } else if model.connected || model.services?.started == true {
                 ProgressView().controlSize(.small)
-                Text("请按一下遥控器上的任意键…")
+                Text("请按遥控器上的任意键…")
                     .font(.callout)
-                Text("识别期间已屏蔽真实按键动作，按任意键仅用于识别定位")
+                Text("识别期间已屏蔽真实按键动作，可连续按多个键查看键位")
                     .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             } else {
                 Image(systemName: "antenna.radiowaves.left.and.right.slash")
                     .font(.title)
@@ -553,27 +577,27 @@ struct KeyLearnSheet: View {
           }
           .frame(maxWidth: .infinity)
         } footer: {
-            if let key = learned {
+            if let key = state.recognizedKey {
                 Spacer()
-                Button("再识别一个") { learned = nil }
                 Button("编辑此键") {
                     model.selectedKey = key
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .frame(width: 320)
         .onAppear {
             model.setKeyLearnMode(true) { key in
-                if learned == nil { learned = key }
+                state.receive(key)
             }
         }
         .onDisappear {
             model.setKeyLearnMode(false)
         }
         .onChange(of: model.lastPressedKey) { _, new in
-            if let new, learned == nil { learned = new }
+            if let new { state.receive(new) }
         }
     }
 }

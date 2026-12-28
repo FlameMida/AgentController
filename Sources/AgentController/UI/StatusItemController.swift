@@ -76,6 +76,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     var onOpenWindow: (() -> Void)?
     var onOpenActiveSceneMapping: (() -> Void)?
     var onQuit: (() -> Void)?
+    /// 点击菜单栏图标交互前通知宿主（台前调度下避免设置窗被拉入下层）。
+    var onBeforeMenuBarInteraction: (() -> Void)?
     /// 菜单栏面板或右键菜单打开/关闭时通知气泡控制器暂避，避免视觉重叠。
     var onPanelVisibilityChanged: ((Bool) -> Void)?
 
@@ -281,6 +283,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        onBeforeMenuBarInteraction?()
         let event = NSApp.currentEvent
         let isRight = event?.type == .rightMouseUp
             || event?.modifierFlags.contains(.option) == true
@@ -1254,6 +1257,7 @@ final class FloatingBadgeController {
     }
 
     /// 权威生效场景变化：切进非全局专用场景（含终端 CLI Agent、YouTube Music 与别名桌面 App）时闪现「<场景名> 布局」1.4s。
+    /// TV 专属控制模式（层 2）已有顶部灵动岛跟随切换，不再重叠弹出菜单栏气泡。
     private func noteActiveScene(_ scene: ResolvedScene) {
         guard scene.profileID != "global" else {
             lastSceneProfileID = nil
@@ -1261,6 +1265,7 @@ final class FloatingBadgeController {
         }
         guard scene.profileID != lastSceneProfileID else { return }
         lastSceneProfileID = scene.profileID
+        guard model.activeLayer != 2 else { return }
         flash(text: "\(scene.displayName) 布局", profileID: scene.profileID)
     }
 
@@ -1282,6 +1287,12 @@ final class FloatingBadgeController {
     /// 模式态（安全输入/层/鼠标/语音）由菜单栏图标弹出对话气泡常驻提示（纯文字 + 语义图标 / 场景 Logo，严格零 Emoji）。
     func refresh() {
         if suppressedByPanel || statusController?.isPanelOrMenuOpen == true {
+            hide()
+            return
+        }
+        // TV 专属控制模式（层 2）由顶部灵动岛独占呈现，立即收起残留的切场景气泡，杜绝双重弹出。
+        if model.activeLayer == 2 && !model.secureInputActive && !model.voiceActive && !model.mouseModeActive {
+            flashUntil = nil
             hide()
             return
         }

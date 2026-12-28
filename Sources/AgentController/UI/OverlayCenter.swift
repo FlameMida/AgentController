@@ -158,6 +158,31 @@ struct DangerHoldState: Equatable, Sendable {
 
 /// 液态玻璃 App 轮盘最短弧累进旋转算法：跨首尾（如 7→0 / 0→7）沿同向连续累进角度，杜绝 315° 反向大回弹。
 enum AppWheelRotation {
+    static let maxNodesPerPage = 10
+
+    struct PageSlice: Equatable, Sendable {
+        let pageIndex: Int
+        let pageCount: Int
+        let startIndex: Int
+        let endIndex: Int
+        let localIndex: Int
+
+        var count: Int { max(0, endIndex - startIndex) }
+    }
+
+    /// 计算任意数量运行中应用在当前页上的切片与局部下标（≤ maxNodesPerPage 时为单页，超出时无缝翻页）。
+    static func pageSlice(totalCount: Int, selectedIndex: Int, pageSize: Int = maxNodesPerPage) -> PageSlice {
+        guard totalCount > 0, pageSize > 0 else {
+            return PageSlice(pageIndex: 0, pageCount: 1, startIndex: 0, endIndex: 0, localIndex: 0)
+        }
+        let clamped = ((selectedIndex % totalCount) + totalCount) % totalCount
+        let pageCount = (totalCount + pageSize - 1) / pageSize
+        let pageIndex = clamped / pageSize
+        let start = pageIndex * pageSize
+        let end = min(start + pageSize, totalCount)
+        return PageSlice(pageIndex: pageIndex, pageCount: pageCount, startIndex: start, endIndex: end, localIndex: clamped - start)
+    }
+
     static func step(currentIndex: Int,
                      delta: Int,
                      count: Int,
@@ -170,6 +195,133 @@ enum AppWheelRotation {
         let nextIndex = ((currentIndex + dir) % count + count) % count
         let nextAngle = cumulativeAngle + Double(dir) * stepDeg
         return (nextIndex, nextAngle, dir)
+    }
+
+    /// 支持多页无缝循环的旋转步进：单页时与 step() 完全等价；跨页时自动对齐目标页节点方位角。
+    static func stepPaginated(currentIndex: Int,
+                              delta: Int,
+                              count: Int,
+                              cumulativeAngle: Double,
+                              pageSize: Int = maxNodesPerPage) -> (nextIndex: Int, nextAngle: Double, direction: Int) {
+        guard count > 1, delta != 0 else {
+            return (0, cumulativeAngle, 0)
+        }
+        if count <= pageSize {
+            return step(currentIndex: currentIndex, delta: delta, count: count, cumulativeAngle: cumulativeAngle)
+        }
+        let dir = delta > 0 ? 1 : -1
+        let nextIndex = ((currentIndex + dir) % count + count) % count
+        let oldSlice = pageSlice(totalCount: count, selectedIndex: currentIndex, pageSize: pageSize)
+        let newSlice = pageSlice(totalCount: count, selectedIndex: nextIndex, pageSize: pageSize)
+        if oldSlice.pageIndex == newSlice.pageIndex && newSlice.count > 0 {
+            let stepDeg = 360.0 / Double(newSlice.count)
+            return (nextIndex, cumulativeAngle + Double(dir) * stepDeg, dir)
+        }
+        let targetMod = newSlice.count > 0
+            ? (360.0 / Double(newSlice.count)) * Double(newSlice.localIndex)
+            : 0.0
+        let currentMod = ((cumulativeAngle.truncatingRemainder(dividingBy: 360.0)) + 360.0)
+            .truncatingRemainder(dividingBy: 360.0)
+        var deltaDeg: Double
+        if dir > 0 {
+            deltaDeg = targetMod - currentMod
+            if deltaDeg <= 0 { deltaDeg += 360.0 }
+        } else {
+            deltaDeg = targetMod - currentMod
+            if deltaDeg >= 0 { deltaDeg -= 360.0 }
+        }
+        return (nextIndex, cumulativeAngle + deltaDeg, dir)
+    }
+}
+
+/// App 轮盘数据源：汇总本机全部运行中的常规桌面 App（不限于本应用启动后切换过的），
+/// 按「当前前台 → 启动后 MRU → 系统窗口 Z 序（近似历史最近使用）→ 其余运行中应用名」去重排序。
+enum AppWheelDataSource {
+    struct Candidate: Equatable, Sendable {
+        let pid: pid_t
+        let name: String
+        let bundleID: String?
+        let isMRU: Bool
+    }
+
+    static func mergeRunningApps(
+        frontPid: pid_t?,
+        mruPids: [pid_t],
+        windowZOrderPids: [pid_t],
+        runningRegular: [(pid: pid_t, name: String, bundleID: String?)],
+        selfPid: pid_t
+    ) -> [Candidate] {
+        var byPid: [pid_t: (name: String, bundleID: String?)] = [:]
+        for app in runningRegular where app.pid != selfPid {
+            if byPid[app.pid] == nil {
+                byPid[app.pid] = (app.name, app.bundleID)
+            }
+        }
+        var seen = Set<pid_t>()
+        var result: [Candidate] = []
+
+        func appendIfRunning(_ pid: pid_t, isMRU: Bool) {
+            guard pid != selfPid, let info = byPid[pid], seen.insert(pid).inserted else { return }
+            result.append(Candidate(pid: pid, name: info.name, bundleID: info.bundleID, isMRU: isMRU))
+        }
+
+        if let frontPid {
+            appendIfRunning(frontPid, isMRU: true)
+        }
+        for pid in mruPids {
+            appendIfRunning(pid, isMRU: true)
+        }
+        for pid in windowZOrderPids {
+            appendIfRunning(pid, isMRU: false)
+        }
+        let remaining = runningRegular
+            .filter { $0.pid != selfPid && !seen.contains($0.pid) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        for app in remaining {
+            appendIfRunning(app.pid, isMRU: false)
+        }
+        return result
+    }
+
+    /// 采集当前系统中所有正在运行的常规 GUI 应用（排除自身与已退出进程）。
+    static func liveRunningApps(
+        mru: [NSRunningApplication],
+        frontmost: NSRunningApplication?,
+        selfPid: pid_t = ProcessInfo.processInfo.processIdentifier
+    ) -> [(app: NSRunningApplication, isMRU: Bool)] {
+        let running = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != selfPid
+        }
+        let appByPid = Dictionary(running.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        let windowZOrderPids: [pid_t] = {
+            guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+                    as? [[String: Any]] else { return [] }
+            var pids: [pid_t] = []
+            var seen = Set<pid_t>()
+            for d in list {
+                guard let layer = d[kCGWindowLayer as String] as? Int, layer == 0,
+                      let pid = d[kCGWindowOwnerPID as String] as? pid_t,
+                      appByPid[pid] != nil,
+                      seen.insert(pid).inserted else { continue }
+                pids.append(pid)
+            }
+            return pids
+        }()
+        let mruPids = mru.filter { !$0.isTerminated }.map(\.processIdentifier)
+        let frontPid = (frontmost?.processIdentifier != selfPid && frontmost?.activationPolicy == .regular)
+            ? frontmost?.processIdentifier
+            : mruPids.first
+        let merged = mergeRunningApps(
+            frontPid: frontPid,
+            mruPids: mruPids,
+            windowZOrderPids: windowZOrderPids,
+            runningRegular: running.map { ($0.processIdentifier, $0.localizedName ?? $0.bundleIdentifier ?? "App", $0.bundleIdentifier) },
+            selfPid: selfPid
+        )
+        return merged.compactMap { cand in
+            guard let app = appByPid[cand.pid] else { return nil }
+            return (app, cand.isMRU)
+        }
     }
 }
 
@@ -283,8 +435,8 @@ final class OverlayCenter {
     private let previewCapturer = WindowPreviewCapturer()
     // 系统功能菜单状态
     private var menuIndex = 0
-    // App 轮盘状态（停留式，DESIGN §3.1b：TV 长按弹出后松手停留，3s 无操作自动关，最多 8 节点）
-    private var wheelApps: [NSRunningApplication] = []
+    // App 轮盘状态（停留式，支持系统全部运行中的常规桌面 App，超出单页 10 节点自动平滑翻页）
+    private var wheelApps: [(app: NSRunningApplication, isMRU: Bool)] = []
     private var wheelIndex = 0
     private var wheelCumulativeAngle: Double = 0
     private var wheelDirection: Int = 0
@@ -409,12 +561,14 @@ final class OverlayCenter {
                                  appName: activeSceneDisplayName,
                                  frontAppPid: frontApp?.processIdentifier)
         case .appWheel:
-            // 数据源 = KeyMapperApp 的 MRU 栈（[0]=当前前台，[1..7]=最近用过，最多 8 节点）
-            let rawMRU = services?.keyMapper?.mruExternalApplications.filter { !$0.isTerminated } ?? []
-            wheelApps = Array(rawMRU.prefix(KeyMapperApp.mruCapacity))
+            // 数据源 = 全部正在运行的常规 GUI 应用（按当前前台 → MRU → 窗口 Z 序 → 应用名排序）
+            let rawMRU = services?.keyMapper?.mruExternalApplications ?? []
+            let frontRegular = NSWorkspace.shared.frontmostApplication
+            wheelApps = AppWheelDataSource.liveRunningApps(mru: rawMRU, frontmost: frontRegular)
             wheelIndex = wheelApps.count > 1 ? 1 : 0   // 默认选「上一个 App」，一确认即回切
-            wheelCumulativeAngle = wheelApps.count > 1
-                ? (360.0 / Double(wheelApps.count)) * Double(wheelIndex)
+            let initSlice = AppWheelRotation.pageSlice(totalCount: wheelApps.count, selectedIndex: wheelIndex)
+            wheelCumulativeAngle = initSlice.count > 1
+                ? (360.0 / Double(initSlice.count)) * Double(initSlice.localIndex)
                 : 0
             wheelDirection = 0
             uiState.wheelFixedIdleFraction = nil
@@ -700,15 +854,23 @@ final class OverlayCenter {
         cancelConfirm(refresh: true)
     }
 
-    /// App 轮盘（停留式）：方向环沿最短弧连续旋转选 App、OK 或再按 TV 确认切换、返回取消，
-    /// 每次按键重置 3s 无操作自动关闭计时与中心透镜倒计时表圈。
+    /// App 轮盘（停留式）：方向环沿最短弧连续旋转选 App（支持按住连发跨页遍历所有运行中的应用）、
+    /// OK 或再按 TV 确认切换、返回取消，每次按键重置 3s 无操作自动关闭计时与中心透镜倒计时表圈。
     private func handleWheelKey(_ key: RemoteKey) {
         restartWheelIdleTimer()
         switch key {
         case .left, .up:
             stepWheel(delta: -1)
+            startRepeat(key) { [weak self] in
+                self?.restartWheelIdleTimer()
+                self?.stepWheel(delta: -1)
+            }
         case .right, .down:
             stepWheel(delta: 1)
+            startRepeat(key) { [weak self] in
+                self?.restartWheelIdleTimer()
+                self?.stepWheel(delta: 1)
+            }
         case let k where AppWheelFlow.isConfirmKey(k):
             activateWheelApp(at: wheelIndex)
         case let k where AppWheelFlow.isCancelKey(k):
@@ -719,10 +881,10 @@ final class OverlayCenter {
     }
 
     private func stepWheel(delta: Int) {
-        let res = AppWheelRotation.step(currentIndex: wheelIndex,
-                                        delta: delta,
-                                        count: wheelApps.count,
-                                        cumulativeAngle: wheelCumulativeAngle)
+        let res = AppWheelRotation.stepPaginated(currentIndex: wheelIndex,
+                                                 delta: delta,
+                                                 count: wheelApps.count,
+                                                 cumulativeAngle: wheelCumulativeAngle)
         wheelIndex = res.nextIndex
         wheelCumulativeAngle = res.nextAngle
         wheelDirection = res.direction
@@ -730,7 +892,7 @@ final class OverlayCenter {
     }
 
     private func activateWheelApp(at index: Int) {
-        let target = wheelApps.indices.contains(index) ? wheelApps[index] : nil
+        let target = wheelApps.indices.contains(index) ? wheelApps[index].app : nil
         close()
         if let target { WindowSwitcher.activateApplication(target) }
     }
@@ -782,7 +944,8 @@ final class OverlayCenter {
             if granted {
                 previewCapturer.capturePreviews(
                     for: pickerEntries.map(\.window.windowID),
-                    prioritizedIDs: prioritizedPickerWindowIDs()
+                    prioritizedIDs: prioritizedPickerWindowIDs(),
+                    pruneMissingFromCache: !pickerCurrentAppOnly
                 ) { [weak self] wid, img in
                     guard let self, self.active == .windowPicker else { return }
                     self.uiState.pickerThumbnails[wid] = img
@@ -826,14 +989,16 @@ final class OverlayCenter {
             uiState.frontAppName = snapshotFrontAppName ?? frontApp?.localizedName
             uiState.menuIndex = menuIndex
             uiState.dangerHold = dangerHoldState
-            uiState.wheelEntries = snapshotWheelEntries ?? wheelApps.map {
-                let bid = $0.bundleIdentifier
+            uiState.wheelEntries = snapshotWheelEntries ?? wheelApps.map { item in
+                let app = item.app
+                let bid = app.bundleIdentifier
                 let desc = bid.flatMap { SceneCatalog.descriptor(for: $0) }
                 return AppWheelView.Entry(
-                    name: desc?.displayName ?? ($0.localizedName ?? bid ?? "App"),
+                    name: desc?.displayName ?? (app.localizedName ?? bid ?? "App"),
                     bundleID: bid,
                     profileID: desc?.profileID ?? bid,
-                    categoryBadge: desc?.badge
+                    categoryBadge: desc?.badge,
+                    isMRU: item.isMRU
                 )
             }
             uiState.wheelIndex = wheelIndex
@@ -1049,9 +1214,14 @@ final class OverlayCenter {
         refreshIdleHintBar(overrideSecureInput: active)
     }
 
-    /// 权威生效场景变化钩子：层 2 HUD 或屏底提示条正在显示时即时刷新为新场景键位与名称。
+    /// 权威生效场景变化钩子：层 2 HUD 或屏底提示条正在显示时即时刷新为新场景键位与名称，
+    /// 并在后台预热当前平直前台窗口缩略图缓存（防止台前调度侧栏倾斜图进入窗口选择器）。
     func noteActiveScene(_ scene: ResolvedScene) {
         guard let model else { return }
+        if !PermissionStatus.snapshotMode,
+           let frontPid = services?.keyMapper?.lastExternalApplication?.processIdentifier {
+            previewCapturer.warmFrontmostWindowCache(for: frontPid)
+        }
         if currentLayerState.effectiveLayer == 2 || model.activeLayer == 2 {
             let state = currentLayerState.effectiveLayer == 2
                 ? currentLayerState
@@ -2166,13 +2336,14 @@ struct SystemMenuView: View {
     }
 }
 
-/// 悬浮环形液态玻璃 App 轮盘（无外围矩形框，最多 8 节点 + 最短弧连续旋转指示点 + 172px 磨砂中心透镜 + 3.0s 径向表圈）。
+/// 悬浮环形液态玻璃 App 轮盘（无外围矩形框，支持全部运行中应用，单页最多 10 节点、超出无缝翻页 + 最短弧连续旋转指示点 + 172px 磨砂中心透镜 + 3.0s 径向表圈）。
 struct AppWheelView: View {
     struct Entry: Equatable {
         let name: String
         let bundleID: String?
         var profileID: String? = nil
         var categoryBadge: String? = nil
+        var isMRU: Bool = true
 
         var logoProfileID: String {
             profileID ?? bundleID ?? "global"
@@ -2225,10 +2396,10 @@ struct AppWheelView: View {
             Image(systemName: "circle.dashed")
                 .font(.system(size: 28, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.65))
-            Text("暂无最近使用的 App")
+            Text("暂无运行中的 App")
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.white)
-            Text("切换应用后自动记录最近 8 项")
+            Text("打开任意桌面应用后即可在此快速切换")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.white.opacity(0.62))
                 .multilineTextAlignment(.center)
@@ -2278,8 +2449,19 @@ struct AppWheelView: View {
     private func orbitWheel(bezelFraction: CGFloat) -> some View {
         let clampedSelected = apps.indices.contains(selected) ? selected : 0
         let activeEntry = apps[clampedSelected]
+        let slice = AppWheelRotation.pageSlice(totalCount: apps.count, selectedIndex: clampedSelected)
+        let pageEntries = Array(apps[slice.startIndex..<slice.endIndex])
         let ringOuter: CGFloat = 382
         let ringStroke: CGFloat = 94
+        let isDensePage = pageEntries.count > 8
+        let orbSize: CGFloat = isDensePage ? 50 : 56
+        let logoSize: CGFloat = isDensePage ? 30 : 34
+        let effectiveOrbitRadius: CGFloat = isDensePage ? 152 : orbitRadius
+        let statusBadge: String = activeEntry.categoryBadge
+            ?? (clampedSelected == 0 ? "当前前台" : (activeEntry.isMRU ? "最近使用" : "运行中"))
+        let footerHint: String = slice.pageCount > 1
+            ? "第 \(slice.pageIndex + 1)/\(slice.pageCount) 页 · \(clampedSelected + 1)/\(apps.count)"
+            : "按 OK 切换并套用场景"
 
         return ZStack {
             // 1. 悬浮恒暗液态玻璃圆环（严格无外围矩形底框）
@@ -2352,14 +2534,14 @@ struct AppWheelView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .frame(maxWidth: 134)
-                    Text(activeEntry.categoryBadge ?? (clampedSelected == 0 ? "当前前台" : "最近使用"))
+                    Text(statusBadge)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Palette.success(.dark))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(Palette.success(.dark).opacity(0.16), in: Capsule())
                         .noWrap()
-                    Text("按 OK 切换并套用场景")
+                    Text(footerHint)
                         .font(.system(size: 9.5))
                         .foregroundStyle(Color.white.opacity(0.68))
                         .lineLimit(1)
@@ -2374,31 +2556,32 @@ struct AppWheelView: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: clampedSelected)
             }
 
-            // 4. 最多 8 枚环轨应用图标节点（支持鼠标点击直达）
-            ForEach(Array(apps.enumerated()), id: \.offset) { index, entry in
-                let rad = (Double(index) * (360.0 / Double(apps.count)) - 90.0) * .pi / 180.0
-                let isSel = index == clampedSelected
-                let orbShape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+            // 4. 当前页环轨应用图标节点（支持鼠标点击直达，超过 10 个运行中应用自动分页）
+            ForEach(Array(pageEntries.enumerated()), id: \.offset) { localIdx, entry in
+                let globalIdx = slice.startIndex + localIdx
+                let rad = (Double(localIdx) * (360.0 / Double(max(1, pageEntries.count))) - 90.0) * .pi / 180.0
+                let isSel = globalIdx == clampedSelected
+                let orbShape = RoundedRectangle(cornerRadius: isDensePage ? 13 : 15, style: .continuous)
                 Button {
-                    onSelectIndex?(index)
+                    onSelectIndex?(globalIdx)
                 } label: {
                     ZStack {
                         orbShape
                             .fill(isSel ? Color.white.opacity(0.22) : Color.white.opacity(0.09))
-                        wheelLogo(entry: entry, size: 34)
+                        wheelLogo(entry: entry, size: logoSize)
                     }
-                    .frame(width: 56, height: 56)
+                    .frame(width: orbSize, height: orbSize)
                     .overlay(
                         orbShape.stroke(isSel ? Color.white.opacity(0.90) : Color.white.opacity(0.18),
                                         lineWidth: isSel ? 1.6 : 0.9)
                     )
                     .shadow(color: isSel ? Palette.primary(.dark).opacity(0.55) : .black.opacity(0.32),
                             radius: isSel ? 14 : 6, y: 4)
-                    .scaleEffect(isSel ? 1.20 : 1.0)
+                    .scaleEffect(isSel ? (isDensePage ? 1.16 : 1.20) : 1.0)
                     .animation(reduceMotion ? nil : .snappy(duration: 0.20), value: isSel)
                 }
                 .buttonStyle(.plain)
-                .offset(x: orbitRadius * CGFloat(cos(rad)), y: orbitRadius * CGFloat(sin(rad)))
+                .offset(x: effectiveOrbitRadius * CGFloat(cos(rad)), y: effectiveOrbitRadius * CGFloat(sin(rad)))
                 .zIndex(isSel ? 6 : 4)
                 .help(entry.name)
             }
@@ -2473,11 +2656,11 @@ struct ControlModeIslandView: View {
                 SceneBrandLogoView(profileID: profileID, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 7) {
-                        Text("\(sceneName) · \(exitKeyLabel) 专属控制模式")
+                        Text("\(sceneName) · APP控制")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text("专属模式生效中")
+                        Text("APP控制生效中")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Palette.success(.dark))
                             .padding(.horizontal, 6)

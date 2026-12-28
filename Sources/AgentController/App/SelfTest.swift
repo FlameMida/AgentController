@@ -2719,6 +2719,53 @@ enum SelfTest {
                 && solidGrayImg.map { !WindowPreviewCapturer.isMeaningfulImage($0) } == true
                 && realWindowImg.map { WindowPreviewCapturer.isMeaningfulImage($0) } == true
             expect(blankGateOK, "窗口预览自动剔除全透明与纯色空白帧、保留真实内容缩略图")
+
+            // 台前调度透视倾斜梯形 / 切窗变形帧拦截（正常平直圆角窗放行、倾斜梯形与错切帧拒绝）
+            func makeRect64(_ draw: (CGContext) -> Void) -> CGImage? {
+                let cs = CGColorSpaceCreateDeviceRGB()
+                let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                guard let ctx = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8,
+                                          bytesPerRow: 64 * 4, space: cs, bitmapInfo: info) else { return nil }
+                draw(ctx)
+                return ctx.makeImage()
+            }
+            let flatRoundedWin = makeRect64 { c in
+                let p = CGPath(roundedRect: CGRect(x: 0, y: 0, width: 64, height: 64),
+                               cornerWidth: 4, cornerHeight: 4, transform: nil)
+                c.addPath(p)
+                c.setFillColor(red: 0.95, green: 0.96, blue: 0.98, alpha: 1)
+                c.fillPath()
+                c.setFillColor(red: 0.12, green: 0.20, blue: 0.40, alpha: 1)
+                c.fill(CGRect(x: 8, y: 16, width: 48, height: 24))
+            }
+            let stageManagerLeftTilt = makeRect64 { c in
+                // 左侧满高、右侧上下收缩的台前调度 3D 透视梯形（四角外为透明）
+                c.move(to: CGPoint(x: 0, y: 0))
+                c.addLine(to: CGPoint(x: 64, y: 10))
+                c.addLine(to: CGPoint(x: 64, y: 54))
+                c.addLine(to: CGPoint(x: 0, y: 64))
+                c.closePath()
+                c.setFillColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1)
+                c.fillPath()
+                c.setFillColor(red: 0.15, green: 0.25, blue: 0.45, alpha: 1)
+                c.fill(CGRect(x: 10, y: 20, width: 40, height: 20))
+            }
+            let stageManagerRightTilt = makeRect64 { c in
+                // 右侧满高、左侧收缩（台前调度位于右侧）
+                c.move(to: CGPoint(x: 0, y: 10))
+                c.addLine(to: CGPoint(x: 64, y: 0))
+                c.addLine(to: CGPoint(x: 64, y: 64))
+                c.addLine(to: CGPoint(x: 0, y: 54))
+                c.closePath()
+                c.setFillColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1)
+                c.fillPath()
+                c.setFillColor(red: 0.15, green: 0.25, blue: 0.45, alpha: 1)
+                c.fill(CGRect(x: 10, y: 20, width: 40, height: 20))
+            }
+            let perspectiveGateOK = flatRoundedWin.map { WindowPreviewCapturer.isAcceptableWindowPreview($0) } == true
+                && stageManagerLeftTilt.map { WindowPreviewCapturer.isPerspectiveDistortedImage($0) && !WindowPreviewCapturer.isAcceptableWindowPreview($0) } == true
+                && stageManagerRightTilt.map { WindowPreviewCapturer.isPerspectiveDistortedImage($0) && !WindowPreviewCapturer.isAcceptableWindowPreview($0) } == true
+            expect(perspectiveGateOK, "窗口预览拦截台前调度 3D 透视倾斜与过渡变形帧，仅接受平直清晰画面")
         }
 
         // M4-5. MouseMode 加速曲线纯函数
@@ -4504,13 +4551,13 @@ enum SelfTest {
             let slotKinds = slots.map(\.slot)
             let stageCases = AnnotationLayer.stageCases
             let stageTitles = stageCases.map(\.stageTitle)
-            expect(slotTitles == ["日常直按", "长按动作", "TV 专属模式"]
-                   && slotKinds == [.tap, .hold, .layer(2)]
-                   && okSlots.count == 3
+            expect(slotTitles == ["日常直按", "双击动作", "长按动作", "APP控制"]
+                   && slotKinds == [.tap, .double, .hold, .layer(2)]
+                   && okSlots.count == 4
                    && Fullscreen3DPreviewView.cameraPresets == [.threeQuarter, .front, .side, .back]
                    && stageCases == [.base, .layer2]
-                   && stageTitles == ["日常直按", "TV 专属模式"],
-                   "全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、3 槽摘要与 Esc 退出",
+                   && stageTitles == ["日常直按", "APP控制"],
+                   "全屏 3D 预览支持视角预设、滚轮缩放、标注过滤、4 槽摘要与 Esc 退出",
                    "slots=\(slotTitles) presets=\(Fullscreen3DPreviewView.cameraPresets) layers=\(stageTitles)")
 
             // 教程浮层方向键导航状态机（上下循环选择 + 左右场景/全局切换或全局翻页）
@@ -4992,7 +5039,7 @@ enum SelfTest {
 
         // ===== Subproject #5 T03: 零跳动检查器、等高舞台、统一配色、全屏退出判定与窄窗全键矩阵 =====
         do {
-            let slotsOK = KeyInspectorLayout.primarySlots == [.tap, .hold, .layer(2)]
+            let slotsOK = KeyInspectorLayout.primarySlots == [.tap, .double, .hold, .layer(2)]
                 && KeyInspectorLayout.contextHintHeight == 60
             let upGlobal = BaseTapNote.inspectorGuidance(key: .up, profile: "global", ownTap: nil)
             let upScene = BaseTapNote.inspectorGuidance(key: .up, profile: SceneCatalog.claudeCodeID, ownTap: nil)
@@ -5214,10 +5261,10 @@ enum SelfTest {
             let badgeFullScreenOK = FloatingBadgeController.panelCollectionBehavior.contains(.fullScreenAuxiliary)
             let islandNoOverflowOK = MainActor.assumeIsolated { () -> Bool in
                 let longRows: [(key: RemoteKey, label: String)] = [
-                    (key: .ok, label: "发送按键 · Return ⏎"),
-                    (key: .back, label: "发送按键 · Esc ⎋"),
-                    (key: .up, label: "发送按键 · ↑"),
-                    (key: .menu, label: "发送按键 · 超长自定义功能描述文本不应溢出边界"),
+                    (key: .ok, label: "Return ⏎"),
+                    (key: .back, label: "Esc ⎋"),
+                    (key: .up, label: "↑"),
+                    (key: .menu, label: "超长自定义功能描述文本不应溢出边界"),
                 ]
                 let host = NSHostingView(rootView: ControlModeIslandView(
                     profileID: SceneCatalog.cmuxID,
@@ -5320,25 +5367,25 @@ enum SelfTest {
                    "parse=\(parseOK) v1=\(v1List.count) rd=\(rdList.count)")
         }
 
-        // ===== V1.2.1 T02: 主检查器固定 3 槽、舞台顶栏 2 标签与 ActionPicker 仅层 2/3 =====
+        // ===== V1.2.1 T02: 主检查器固定 4 槽（含双击动作）、舞台顶栏 2 标签与 ActionPicker 仅层 2/3 =====
         do {
             let slots = KeyInspectorLayout.primarySlots
             let cfg = defaultConfig()
             let upSummary = Fullscreen3DPreviewView.slotSummary(config: cfg, profile: "global", key: .up)
             let okSummary = Fullscreen3DPreviewView.slotSummary(config: cfg, profile: "global", key: .ok)
             let homeSummary = Fullscreen3DPreviewView.slotSummary(config: cfg, profile: "global", key: .home)
-            let threeSlotOK = slots == [.tap, .hold, .layer(2)]
+            let fourSlotOK = slots == [.tap, .double, .hold, .layer(2)]
                 && KeyInspectorLayout.contextHintHeight == 60
-                && upSummary.map(\.slot) == [.tap, .hold, .layer(2)]
-                && okSummary.map(\.slot) == [.tap, .hold, .layer(2)]
-                && homeSummary.map(\.slot) == [.tap, .hold, .layer(2)]
-                && upSummary.map(\.title) == ["日常直按", "长按动作", "TV 专属模式"]
-            expect(threeSlotOK,
-                   "主检查器固定 3 槽且切键零垂直跳动",
+                && upSummary.map(\.slot) == [.tap, .double, .hold, .layer(2)]
+                && okSummary.map(\.slot) == [.tap, .double, .hold, .layer(2)]
+                && homeSummary.map(\.slot) == [.tap, .double, .hold, .layer(2)]
+                && upSummary.map(\.title) == ["日常直按", "双击动作", "长按动作", "APP控制"]
+            expect(fourSlotOK,
+                   "主检查器固定 4 槽（含双击动作置于日常直按后）且切键零垂直跳动",
                    "slots=\(slots) up=\(upSummary.map(\.title)) ok=\(okSummary.map(\.title))")
 
             let stageOK = AnnotationLayer.stageCases == [.base, .layer2]
-                && AnnotationLayer.stageCases.map(\.stageTitle) == ["日常直按", "TV 专属模式"]
+                && AnnotationLayer.stageCases.map(\.stageTitle) == ["日常直按", "APP控制"]
                 && !AnnotationLayer.allCases.map(\.slot).contains(.layer(1))
                 && ActionPicker.selectableModeLayers == [2, 3]
             expect(stageOK,
@@ -5791,6 +5838,148 @@ enum SelfTest {
             expect(s2OK,
                    "气泡与 HintBar 同步退场及 4 态重入边界安全（同快照、不同快照、无效测宽、面板抑制）",
                    s2Detail)
+        }
+
+        // ===== UX 优化回归：去「发送按键 ·」前缀、连续识别、台前调度菜单栏防下沉、TV 零双重气泡与全量运行中 App 轮盘 =====
+        do {
+            // 1. 按键摘要去除「发送按键 · 」前缀，左侧图示与检查器完整露出真实按键
+            let noPrefixOK = ActionSummary.describe(.keyStroke(key: "return", mods: [])) == "Return ⏎"
+                && ActionSummary.describe(.keyStroke(key: "return", mods: ["left_shift"])) == "⇧Return ⏎"
+                && ActionSummary.describe(.keyStroke(key: "up_arrow", mods: [])) == "↑"
+                && ActionSummary.describe(.keyStroke(key: "delete", mods: [])) == "Delete ⌫"
+                && !ActionSummary.describe(.keyStroke(key: "return", mods: [])).contains("发送按键")
+            expect(noPrefixOK, "按键动作摘要直接展示快捷键本身，不含「发送按键 · 」冗余前缀")
+
+            // 2. 连续识别按键状态机：无需点击「再识别一个」即可连续切换并计数
+            var learn = KeyLearnState()
+            learn.receive(.power)
+            let first = (learn.recognizedKey, learn.recognitionCount)
+            learn.receive(.ok)
+            let second = (learn.recognizedKey, learn.recognitionCount)
+            learn.receive(.ok)
+            let third = (learn.recognizedKey, learn.recognitionCount)
+            expect(first == (.power, 1) && second == (.ok, 2) && third == (.ok, 3),
+                   "识别按键支持连续覆写识别，无需手动重置")
+
+            // 3. 台前调度下点击菜单栏应用图标防设置窗掉入下层策略
+            let primary = ScreenBox(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                    visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
+            let settingsFrame = CGRect(x: 200, y: 120, width: 1000, height: 680)
+            let levelOK = MenuBarWindowPinPolicy.pinnedWindowLevel.rawValue == NSWindow.Level.normal.rawValue + 1
+                && MenuBarWindowPinPolicy.pinnedWindowLevel.rawValue < NSWindow.Level.floating.rawValue
+                && MenuBarWindowPinPolicy.pinnedWindowLevel.rawValue < NSWindow.Level.statusBar.rawValue
+            let menuBarHitOK = MenuBarWindowPinPolicy.isPointInMenuBar(CGPoint(x: 720, y: 890), screens: [primary])
+                && !MenuBarWindowPinPolicy.isPointInMenuBar(CGPoint(x: 720, y: 500), screens: [primary])
+            let pinOK = MenuBarWindowPinPolicy.shouldPinOnMenuBarClick(
+                windowVisible: true, windowMiniaturized: false, isActiveOrKey: true, alreadyPinned: false
+            ) && !MenuBarWindowPinPolicy.shouldPinOnMenuBarClick(
+                windowVisible: true, windowMiniaturized: true, isActiveOrKey: true, alreadyPinned: false
+            )
+            let magpiePopover = MenuBarWindowPinPolicy.HitWindowInfo(layer: 25, bundleID: "com.example.magpie", pid: 500)
+            let wechatWin = MenuBarWindowPinPolicy.HitWindowInfo(layer: 0, bundleID: "com.tencent.xinWeChat", pid: 600)
+            let dockWin = MenuBarWindowPinPolicy.HitWindowInfo(layer: 20, bundleID: "com.apple.dock", pid: 700)
+            let stageMgrWin = MenuBarWindowPinPolicy.HitWindowInfo(layer: 3, bundleID: "com.apple.WindowManager", pid: 800)
+            let stayPolicyOK = MenuBarWindowPinPolicy.shouldStayPinnedOnExternalClick(
+                point: CGPoint(x: 720, y: 890), settingsFrame: settingsFrame, screens: [primary],
+                topmostWindow: nil, selfPid: 100
+            )
+                && MenuBarWindowPinPolicy.shouldStayPinnedOnExternalClick(
+                    point: CGPoint(x: 600, y: 600), settingsFrame: settingsFrame, screens: [primary],
+                    topmostWindow: magpiePopover, selfPid: 100
+                )
+                && !MenuBarWindowPinPolicy.shouldStayPinnedOnExternalClick(
+                    point: CGPoint(x: 50, y: 400), settingsFrame: settingsFrame, screens: [primary],
+                    topmostWindow: wechatWin, selfPid: 100
+                )
+                && !MenuBarWindowPinPolicy.shouldStayPinnedOnExternalClick(
+                    point: CGPoint(x: 700, y: 20), settingsFrame: settingsFrame, screens: [primary],
+                    topmostWindow: dockWin, selfPid: 100
+                )
+                && !MenuBarWindowPinPolicy.shouldStayPinnedOnExternalClick(
+                    point: CGPoint(x: 40, y: 500), settingsFrame: settingsFrame, screens: [primary],
+                    topmostWindow: stageMgrWin, selfPid: 100
+                )
+            expect(levelOK && menuBarHitOK && pinOK && stayPolicyOK,
+                   "台前调度下点击菜单栏图标与弹窗保持设置窗置于普通层之上，点击普通应用/Dock/侧栏立即释放")
+
+            // 4. TV 模式（层 2）不再弹出菜单栏对话气泡，杜绝双重提示
+            let tvBubbleSuppressed = SecureInputTips.badgeText(
+                secureInput: false, connected: true, suspended: false,
+                activeLayer: 2, frontAppName: "语雀",
+                mouseModeActive: false, voiceActive: false
+            ) == nil
+            let layer3BubbleKept = SecureInputTips.badgeText(
+                secureInput: false, connected: true, suspended: false,
+                activeLayer: 3, frontAppName: "语雀",
+                mouseModeActive: false, voiceActive: false
+            ) == "App 导航"
+            let tvControllerSuppressed = MainActor.assumeIsolated { () -> Bool in
+                let tmp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ac-tv-nobubble-\(UUID().uuidString).json")
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                let am = AppModel(configURL: tmp)
+                am.connected = true
+                am.remoteSuspended = false
+                am.activeLayer = 2
+                let badge = FloatingBadgeController(model: am)
+                badge.anchorOverride = { (CGRect(x: 700, y: 875, width: 28, height: 25), primary.visibleFrame) }
+                badge.fadeAnimator = { req in req.panel.alphaValue = req.targetAlpha; req.completion() }
+                badge.refresh()
+                let hiddenOnLayer2 = badge.visibilityPhase == .hidden && !badge.isPanelOrderedIn
+                am.noteActiveScene(ResolvedScene(profileID: SceneCatalog.feishuID,
+                                                 matchedSceneID: SceneCatalog.feishuID,
+                                                 displayName: "飞书",
+                                                 bundleID: SceneCatalog.feishuID))
+                let stillHiddenOnSceneSwitch = badge.visibilityPhase == .hidden && !badge.hasPendingFlashUntil
+                return hiddenOnLayer2 && stillHiddenOnSceneSwitch
+            }
+            expect(tvBubbleSuppressed && layer3BubbleKept && tvControllerSuppressed,
+                   "APP控制仅由顶部灵动岛呈现，不弹出菜单栏对话气泡")
+
+            // 5. 应用轮盘覆盖全部运行中常规 App（含启动前已打开的），且超单页 10 项无缝跨页轮转
+            let running: [(pid: pid_t, name: String, bundleID: String?)] = [
+                (100, "AgentController", "com.agentcontroller.app"),
+                (101, "WeChat", "com.tencent.xinWeChat"),
+                (102, "Finder", "com.apple.finder"),
+                (103, "Chrome", "com.google.Chrome"),
+                (104, "Spotify", "com.spotify.client"),
+                (105, "Safari", "com.apple.Safari"),
+                (106, "Notes", "com.apple.Notes"),
+                (107, "Slack", "com.tinyspeck.slackmacgap"),
+                (108, "Xcode", "com.apple.dt.Xcode"),
+                (109, "Ghostty", "com.mitchellh.ghostty"),
+                (110, "Yuque", "com.yuque.app"),
+                (111, "Edge", "com.microsoft.edgemac"),
+                (112, "Arc", "company.thebrowser.Browser"),
+            ]
+            // 仅切过 WeChat（启动后 MRU 只有 1 项），轮盘仍须包含全部 12 个外部运行中应用，按前台→MRU→窗口 Z 序→名称排列
+            let merged = AppWheelDataSource.mergeRunningApps(
+                frontPid: 101,
+                mruPids: [101],
+                windowZOrderPids: [109, 103, 101],
+                runningRegular: running,
+                selfPid: 100
+            )
+            let mergedPids = merged.map(\.pid)
+            let allRunningIncluded = merged.count == 12
+                && !mergedPids.contains(100)
+                && mergedPids.prefix(3) == [101, 109, 103]
+                && merged[0].isMRU
+                && !merged[1].isMRU
+            // 12 项跨页验证：第 0 页 10 项 (0..9)，第 1 页 2 项 (10..11)，顺逆方向均可连续遍历全部应用
+            let slice0 = AppWheelRotation.pageSlice(totalCount: 12, selectedIndex: 9)
+            let slice1 = AppWheelRotation.pageSlice(totalCount: 12, selectedIndex: 10)
+            let stepToPage1 = AppWheelRotation.stepPaginated(currentIndex: 9, delta: 1, count: 12, cumulativeAngle: 324.0)
+            let stepWrapTo0 = AppWheelRotation.stepPaginated(currentIndex: 11, delta: 1, count: 12, cumulativeAngle: 540.0)
+            let stepBackTo11 = AppWheelRotation.stepPaginated(currentIndex: 0, delta: -1, count: 12, cumulativeAngle: 720.0)
+            let pagingOK = slice0.pageIndex == 0 && slice0.pageCount == 2 && slice0.count == 10 && slice0.localIndex == 9
+                && slice1.pageIndex == 1 && slice1.count == 2 && slice1.localIndex == 0
+                && stepToPage1.nextIndex == 10 && stepToPage1.direction == 1
+                && stepWrapTo0.nextIndex == 0 && stepWrapTo0.direction == 1
+                && stepBackTo11.nextIndex == 11 && stepBackTo11.direction == -1
+            expect(allRunningIncluded && pagingOK,
+                   "应用轮盘包含所有运行中常规应用（不限于启动后打开）并支持多页无缝循环切换",
+                   "count=\(merged.count) head=\(mergedPids.prefix(4)) p1=\(stepToPage1) wrap=\(stepWrapTo0)")
         }
     }
 }

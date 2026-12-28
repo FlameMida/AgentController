@@ -134,7 +134,7 @@ enum Presets {
     static let cmux = Preset(
         id: "term_cmux",
         displayName: "cmux",
-        note: "TV 专属控制模式：上下=切换工作区(⌃⌘[/])、左右=切换 Surface 标签(⌘⇧[/])、菜单=跳至最新未读 Agent 通知(⇧⌘U)、Home=通知面板(⌘I)、电源=放大/还原分屏(⇧⌘⏎)、音量+=开关左侧边栏(⌘B)、音量-=命令面板(⇧⌘P)。",
+        note: "APP控制：上下=切换工作区(⌃⌘[/])、左右=切换 Surface 标签(⌘⇧[/])、菜单=跳至最新未读 Agent 通知(⇧⌘U)、Home=通知面板(⌘I)、电源=放大/还原分屏(⇧⌘⏎)、音量+=开关左侧边栏(⌘B)、音量-=命令面板(⇧⌘P)。",
         bundleID: SceneCatalog.cmuxID,
         bindings: [
             "up":      KeyBinding(layers: ["2": ks("left_bracket", ["left_ctrl", "left_cmd"])]),
@@ -153,7 +153,7 @@ enum Presets {
     static let ghosttyAI = Preset(
         id: "ai_ghostty",
         displayName: "Ghostty",
-        note: "长按 OK=⌃C 中断；TV 专属控制模式：上下=跳上/下一条提示符(⌘↑/↓)、左右=切标签(⌘⇧[/])、菜单=放大/还原分屏(⇧⌘⏎)、Home/电源=切上/下一分屏(⌘[/])、音量+=向右分屏(⌘D)、音量-=清屏(⌘K)。",
+        note: "长按 OK=⌃C 中断；APP控制：上下=跳上/下一条提示符(⌘↑/↓)、左右=切标签(⌘⇧[/])、菜单=放大/还原分屏(⇧⌘⏎)、Home/电源=切上/下一分屏(⌘[/])、音量+=向右分屏(⌘D)、音量-=清屏(⌘K)。",
         bundleID: SceneCatalog.ghosttyID,
         bindings: [
             "ok":      KeyBinding(hold: ks("c", ["left_ctrl"])),
@@ -173,7 +173,7 @@ enum Presets {
     static let iTerm2 = Preset(
         id: "term_iterm2",
         displayName: "iTerm2",
-        note: "长按 OK=⌃C 中断；TV 专属控制模式：上下=聚焦上/下方分屏(⌥⌘↑/↓)、左右=切标签(⌘⇧[/])、菜单=临时最大化/还原分屏(⇧⌘⏎)、Home/电源=切上/下一分屏(⌘[/])、音量+=垂直分屏(⌘D)、音量-=清屏(⌘K)。",
+        note: "长按 OK=⌃C 中断；APP控制：上下=聚焦上/下方分屏(⌥⌘↑/↓)、左右=切标签(⌘⇧[/])、菜单=临时最大化/还原分屏(⇧⌘⏎)、Home/电源=切上/下一分屏(⌘[/])、音量+=垂直分屏(⌘D)、音量-=清屏(⌘K)。",
         bundleID: SceneCatalog.iTerm2ID,
         bindings: [
             "ok":      KeyBinding(hold: ks("c", ["left_ctrl"])),
@@ -193,7 +193,7 @@ enum Presets {
     static let chatGPT = Preset(
         id: "ai_chatgpt_desktop",
         displayName: "ChatGPT App",
-        note: "TV 专属控制模式：返回=停止生成(⌘.)、上下=长回复翻页(PageUp/Down)、左右=历史会话后退/前进(⌘[/])、菜单=搜索历史(⌘K)、Home=新建聊天(⌘N)、电源=复制最后回复(⇧⌘C)、音量+=开关侧边栏(⇧⌘S)、音量-=聚焦输入框(⌘L)。",
+        note: "APP控制：返回=停止生成(⌘.)、上下=长回复翻页(PageUp/Down)、左右=历史会话后退/前进(⌘[/])、菜单=搜索历史(⌘K)、Home=新建聊天(⌘N)、电源=复制最后回复(⇧⌘C)、音量+=开关侧边栏(⇧⌘S)、音量-=聚焦输入框(⌘L)。",
         bundleID: SceneCatalog.chatGPTAppID,
         bindings: [
             "ok":      KeyBinding(tap: ks("return")),
@@ -213,7 +213,7 @@ enum Presets {
     static let codexDesktop = Preset(
         id: "ai_codex_desktop",
         displayName: "Codex 桌面版",
-        note: "TV 专属控制模式：上下=浏览任务、左右=切任务标签(⌘⇧[/])、菜单=命令菜单(⌘K)、Home=新建任务(⌘N)、电源=聚焦输入框、音量+=开关侧边栏(⌘B)、音量-=复制输出(⇧⌘C)。",
+        note: "APP控制：上下=浏览任务、左右=切任务标签(⌘⇧[/])、菜单=命令菜单(⌘K)、Home=新建任务(⌘N)、电源=聚焦输入框、音量+=开关侧边栏(⌘B)、音量-=复制输出(⇧⌘C)。",
         bundleID: "com.openai.codex",
         bindings: [
             "ok":      KeyBinding(tap: ks("return")),
@@ -230,7 +230,7 @@ enum Presets {
     static let chrome = Preset(
         id: "browser_chrome",
         displayName: "Google Chrome",
-        note: "TV 专属控制模式：返回=页面后退(⌘[)、上下=页面翻页(PageUp/Down)、左右=切标签(⌘⇧[/])、菜单=搜索所有标签(⇧⌘A)、Home=地址栏(⌘L)、电源=刷新页面(⌘R)、音量+=页面前进(⌘])、音量-=关闭标签(⌘W)。",
+        note: "APP控制：返回=页面后退(⌘[)、上下=页面翻页(PageUp/Down)、左右=切标签(⌘⇧[/])、菜单=搜索所有标签(⇧⌘A)、Home=地址栏(⌘L)、电源=刷新页面(⌘R)、音量+=页面前进(⌘])、音量-=关闭标签(⌘W)。",
         bundleID: SceneCatalog.chromeID,
         bindings: [
             "ok":      KeyBinding(tap: ks("return")),
@@ -250,7 +250,7 @@ enum Presets {
     static let claudeDesktop = Preset(
         id: "ai_claude_desktop",
         displayName: "Claude Desktop",
-        note: "TV 专属控制模式：返回=停止生成(Esc)、上下=长回复翻页(PageUp/Down)、左右=历史后退/前进(⌘[/])、菜单=快捷搜索(⌘K)、Home=新建对话(⌘N)、电源=复制最后回复(⇧⌘C)、音量+=开关侧边栏(⇧⌘S)、音量-=聚焦输入框。",
+        note: "APP控制：返回=停止生成(Esc)、上下=长回复翻页(PageUp/Down)、左右=历史后退/前进(⌘[/])、菜单=快捷搜索(⌘K)、Home=新建对话(⌘N)、电源=复制最后回复(⇧⌘C)、音量+=开关侧边栏(⇧⌘S)、音量-=聚焦输入框。",
         bundleID: SceneCatalog.claudeDesktopID,
         bindings: [
             "ok":      KeyBinding(tap: ks("return")),
@@ -272,7 +272,7 @@ enum Presets {
     static let claudeCode = Preset(
         id: "scene_claude_code",
         displayName: "Claude Code",
-        note: "命中终端前台 claude 子进程或 Hooks 联动；TV 专属控制模式：OK=批准(Return)、返回=拒绝/打断(Esc)、菜单=切换权限模式(⇧Tab)、Home=展开工具与推理(⌃O)、电源=中断/清行(⌃C)、音量+=任务清单(⌃T)、音量-=后台运行任务(⌃B)。",
+        note: "命中终端前台 claude 子进程或 Hooks 联动；APP控制：OK=批准(Return)、返回=拒绝/打断(Esc)、菜单=切换权限模式(⇧Tab)、Home=展开工具与推理(⌃O)、电源=中断/清行(⌃C)、音量+=任务清单(⌃T)、音量-=后台运行任务(⌃B)。",
         bundleID: SceneCatalog.claudeCodeID,
         bindings: [
             "ok":      KeyBinding(layers: ["2": ks("return")]),
@@ -288,7 +288,7 @@ enum Presets {
     static let codexCLI = Preset(
         id: "scene_codex_cli",
         displayName: "Codex CLI",
-        note: "命中终端前台 codex 子进程；TV 专属控制模式：OK=批准/确认(Return)、返回=拒绝/取消(Esc)、菜单=排队追加指令(Tab)、Home=复制最新输出(⌃O)、电源=中断会话(⌃C)、音量+=搜索历史提示(⌃R)、音量-=清屏保对话(⌃L)。",
+        note: "命中终端前台 codex 子进程；APP控制：OK=批准/确认(Return)、返回=拒绝/取消(Esc)、菜单=排队追加指令(Tab)、Home=复制最新输出(⌃O)、电源=中断会话(⌃C)、音量+=搜索历史提示(⌃R)、音量-=清屏保对话(⌃L)。",
         bundleID: SceneCatalog.codexCLIID,
         bindings: [
             "ok":      KeyBinding(layers: ["2": ks("return")]),
@@ -304,7 +304,7 @@ enum Presets {
     static let antigravity = Preset(
         id: "scene_antigravity",
         displayName: "Antigravity",
-        note: "适配 Antigravity 桌面 App/IDE；TV 专属控制模式：OK=批准等待中的 Agent 步骤(⌥⏎)、返回=取消(Esc)、菜单=搜索对话(⌘K)、Home=命令面板(⇧⌘P)、电源=聚焦对话框/引用(⌘L)、音量+=开关终端(⌘J)、音量-=开关侧边栏(⌘B)。",
+        note: "适配 Antigravity 桌面 App/IDE；APP控制：OK=批准等待中的 Agent 步骤(⌥⏎)、返回=取消(Esc)、菜单=搜索对话(⌘K)、Home=命令面板(⇧⌘P)、电源=聚焦对话框/引用(⌘L)、音量+=开关终端(⌘J)、音量-=开关侧边栏(⌘B)。",
         bundleID: SceneCatalog.antigravityID,
         bindings: [
             "ok":      KeyBinding(layers: ["2": ks("return", ["left_option"])]),
@@ -320,7 +320,7 @@ enum Presets {
     static let antigravityCLI = Preset(
         id: "scene_antigravity_cli",
         displayName: "Antigravity CLI",
-        note: "命中终端前台 agy 子进程；TV 专属控制模式：OK=批准(Return)、返回=拒绝/取消(Esc)、菜单=切换执行模式(⇧Tab)、Home=查看 Artifact(⌃R)、电源=展开/折叠步骤(⌃O)、音量+=跳至等待子代理(⌥J)、音量-=批准等待子代理(⌃K)。",
+        note: "命中终端前台 agy 子进程；APP控制：OK=批准(Return)、返回=拒绝/取消(Esc)、菜单=切换执行模式(⇧Tab)、Home=查看 Artifact(⌃R)、电源=展开/折叠步骤(⌃O)、音量+=跳至等待子代理(⌥J)、音量-=批准等待子代理(⌃K)。",
         bundleID: SceneCatalog.antigravityCLIID,
         bindings: [
             "ok":      KeyBinding(layers: ["2": ks("return")]),
@@ -336,7 +336,7 @@ enum Presets {
     static let piAgent = Preset(
         id: "scene_pi_agent",
         displayName: "Pi Coding Agent",
-        note: "命中终端前台 pi 子进程；TV 专属控制模式：OK=追加追问(⌥⏎)、返回=中断回合(Esc)、菜单=思考深度(⇧Tab)、Home=展开工具输出(⌃O)、电源=清空输入/退出(⌃C)、音量+=切换模型(⌃L)、音量-=外部编辑器(⌃G)。",
+        note: "命中终端前台 pi 子进程；APP控制：OK=追加追问(⌥⏎)、返回=中断回合(Esc)、菜单=思考深度(⇧Tab)、Home=展开工具输出(⌃O)、电源=清空输入/退出(⌃C)、音量+=切换模型(⌃L)、音量-=外部编辑器(⌃G)。",
         bundleID: SceneCatalog.piAgentID,
         bindings: [
             "ok":      KeyBinding(layers: ["2": ks("return", ["left_option"])]),
@@ -354,7 +354,7 @@ enum Presets {
     static let spotify = Preset(
         id: "music_spotify",
         displayName: "Spotify",
-        note: "前台 OK=播放/暂停(Space)；TV 专属控制模式：播停/上下首/独立调音均走后台定向控制，返回=循环模式(⌥R)、菜单=喜欢曲目(⌥⇧B)、Home=随机播放(⌥S)、电源=快捷搜歌(⌘K)。",
+        note: "前台 OK=播放/暂停(Space)；APP控制：播停/上下首/独立调音均走后台定向控制，返回=循环模式(⌥R)、菜单=喜欢曲目(⌥⇧B)、Home=随机播放(⌥S)、电源=快捷搜歌(⌘K)。",
         bundleID: SceneCatalog.spotifyID,
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -375,7 +375,7 @@ enum Presets {
     static let youtubeMusic = Preset(
         id: "music_yt_music",
         displayName: "YouTube Music",
-        note: "匹配 YouTube Music 独立壳或浏览器标签；TV 专属控制模式：OK=播停、返回=静音(M)、左右=上一首(⇧P)/下一首(⇧N)、上下=喜欢(+)/不喜欢(_)、菜单=随机(S)、Home=循环(R)、电源=队列视图(Q)、音量±=系统音量。",
+        note: "匹配 YouTube Music 独立壳或浏览器标签；APP控制：OK=播停、返回=静音(M)、左右=上一首(⇧P)/下一首(⇧N)、上下=喜欢(+)/不喜欢(_)、菜单=随机(S)、Home=循环(R)、电源=队列视图(Q)、音量±=系统音量。",
         bundleID: SceneCatalog.youtubeMusicID,
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -396,7 +396,7 @@ enum Presets {
     static let qqMusic = Preset(
         id: "music_qq_music",
         displayName: "QQ音乐",
-        note: "前台 OK=播放/暂停(Space)；TV 专属控制模式：OK/左右=播停与切歌(系统媒体键)、上下/音量±=系统音量、菜单=桌面歌词(⌃⌥L)、Home=喜欢歌曲(⌘L)、电源=搜索歌曲(⌘F)。",
+        note: "前台 OK=播放/暂停(Space)；APP控制：OK/左右=播停与切歌(系统媒体键)、上下/音量±=系统音量、菜单=桌面歌词(⌃⌥L)、Home=喜欢歌曲(⌘L)、电源=搜索歌曲(⌘F)。",
         bundleID: SceneCatalog.qqMusicID,
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -416,7 +416,7 @@ enum Presets {
     static let neteaseMusic = Preset(
         id: "music_netease_music",
         displayName: "网易云音乐",
-        note: "前台 OK=播放/暂停(Space)；TV 专属控制模式：OK/左右=播停与切歌(系统媒体键)、上下/音量±=系统音量、菜单=桌面歌词(⌘⌥R)、Home=红心收藏(⌘L)、电源=迷你模式(⌃⌘M)。",
+        note: "前台 OK=播放/暂停(Space)；APP控制：OK/左右=播停与切歌(系统媒体键)、上下/音量±=系统音量、菜单=桌面歌词(⌘⌥R)、Home=红心收藏(⌘L)、电源=迷你模式(⌃⌘M)。",
         bundleID: SceneCatalog.neteaseMusicID,
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -436,7 +436,7 @@ enum Presets {
     static let safari = Preset(
         id: "browser_safari",
         displayName: "Safari",
-        note: "TV 专属控制模式：返回=页面后退(⌘[)、上下=翻页(PageUp/Down)、左右=切标签(⌘⇧[/])、菜单=阅读器视图(⇧⌘R)、Home=地址栏(⌘L)、电源=刷新页面(⌘R)、音量+=页面前进(⌘])、音量-=关闭标签(⌘W)。",
+        note: "APP控制：返回=页面后退(⌘[)、上下=翻页(PageUp/Down)、左右=切标签(⌘⇧[/])、菜单=阅读器视图(⇧⌘R)、Home=地址栏(⌘L)、电源=刷新页面(⌘R)、音量+=页面前进(⌘])、音量-=关闭标签(⌘W)。",
         bundleID: "com.apple.Safari",
         bindings: [
             "ok":      KeyBinding(tap: ks("return")),
@@ -457,7 +457,7 @@ enum Presets {
     static let weChat = Preset(
         id: "chat_wechat",
         displayName: "微信",
-        note: "OK=发送；TV 专属控制模式：上下=切换会话/消息、左右=聊天记录翻页(PageUp/Down)、Home=全局搜索(⌘F)、电源=下一条未读消息(⌘G)、菜单=一键切到文件传输助手(宏)、音量±=调节播放音量。",
+        note: "OK=发送；APP控制：上下=切换会话/消息、左右=聊天记录翻页(PageUp/Down)、Home=全局搜索(⌘F)、电源=下一条未读消息(⌘G)、菜单=一键切到文件传输助手(宏)、音量±=调节播放音量。",
         bundleID: "com.tencent.xinWeChat",
         bindings: [
             "ok":      KeyBinding(tap: ks("return")),
@@ -502,7 +502,7 @@ enum Presets {
     static let iina = Preset(
         id: "media_iina",
         displayName: "IINA 播放器",
-        note: "前台 OK=播停(Space)；TV 专属控制模式：OK=播停(Space)、返回=退全屏(Esc)、左右=快退/快进 5 秒(←/→)、上下=音量±5%(↑/↓)、菜单=循环字幕轨(⌃⌘S)、Home=全屏开关(⌃⌘F)、电源=画中画(⌃⌘P)、音量±=倍速微调(⌥⌘]/⌥⌘[)。",
+        note: "前台 OK=播停(Space)；APP控制：OK=播停(Space)、返回=退全屏(Esc)、左右=快退/快进 5 秒(←/→)、上下=音量±5%(↑/↓)、菜单=循环字幕轨(⌃⌘S)、Home=全屏开关(⌃⌘F)、电源=画中画(⌃⌘P)、音量±=倍速微调(⌥⌘]/⌥⌘[)。",
         bundleID: "com.colliderli.iina",
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -524,7 +524,7 @@ enum Presets {
     static let vlc = Preset(
         id: "media_vlc",
         displayName: "VLC 播放器",
-        note: "前台 OK=播停(Space)；TV 专属控制模式：OK=播停(Space)、返回=退全屏(Esc)、左右=快退/快进 10 秒(⌥⌘←/→)、上下=音量±(⌘↑/↓)、菜单=切换字幕轨(S)、Home=全屏开关(⌘F)、电源=静音(M)、音量±=倍速加快/减慢(⌘=/⌘-)。",
+        note: "前台 OK=播停(Space)；APP控制：OK=播停(Space)、返回=退全屏(Esc)、左右=快退/快进 10 秒(⌥⌘←/→)、上下=音量±(⌘↑/↓)、菜单=切换字幕轨(S)、Home=全屏开关(⌘F)、电源=静音(M)、音量±=倍速加快/减慢(⌘=/⌘-)。",
         bundleID: "org.videolan.vlc",
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -546,7 +546,7 @@ enum Presets {
     static let keynote = Preset(
         id: "present_keynote",
         displayName: "Keynote 演示",
-        note: "前台 OK=下一页(Space)；TV 专属控制模式：OK=下一页(Space)、返回=结束放映(Esc)、左右/上下=上一页/下一页、Home=开始播放(⌥⌘P)、菜单=黑屏暂停(B)、电源=白屏暂停(W)、音量+=显示/隐藏指针(C)、音量-=互换演讲者屏幕(X)。",
+        note: "前台 OK=下一页(Space)；APP控制：OK=下一页(Space)、返回=结束放映(Esc)、左右/上下=上一页/下一页、Home=开始播放(⌥⌘P)、菜单=黑屏暂停(B)、电源=白屏暂停(W)、音量+=显示/隐藏指针(C)、音量-=互换演讲者屏幕(X)。",
         bundleID: "com.apple.iWork.Keynote",
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -568,7 +568,7 @@ enum Presets {
     static let powerpoint = Preset(
         id: "present_powerpoint",
         displayName: "PowerPoint 演示",
-        note: "前台 OK=下一页(Space)；TV 专属控制模式：OK=下一页(Space)、返回=结束放映(Esc)、左右/上下=上一页/下一页、Home=从头放映(⇧⌘⏎)、菜单=黑屏暂停(B)、电源=白屏暂停(W)、音量+=激光笔开关(⌘L)、音量-=演讲者视图(⌥⏎)。",
+        note: "前台 OK=下一页(Space)；APP控制：OK=下一页(Space)、返回=结束放映(Esc)、左右/上下=上一页/下一页、Home=从头放映(⇧⌘⏎)、菜单=黑屏暂停(B)、电源=白屏暂停(W)、音量+=激光笔开关(⌘L)、音量-=演讲者视图(⌥⏎)。",
         bundleID: "com.microsoft.Powerpoint",
         bindings: [
             "ok":      KeyBinding(tap: ks("space"),
@@ -588,13 +588,13 @@ enum Presets {
 
     static let mediaPresets: [Preset] = [iina, vlc, keynote, powerpoint]
 
-    // MARK: - 5) 会议急救预设（绝不占用 TV 键，全部会议控制放 TV 专属控制模式 layers["2"]）
+    // MARK: - 5) 会议急救预设（绝不占用 TV 键，全部会议控制放 APP控制 layers["2"]）
 
     /// Zoom 会议（快捷键核实自 support.zoom.com macOS 官方文档）。
     static let zoom = Preset(
         id: "meeting_zoom",
         displayName: "Zoom 会议",
-        note: "TV 专属控制模式：OK=麦克风静音/取消(⇧⌘A)、菜单=开关摄像头(⇧⌘V)、Home=举手/放下(⌥Y)、电源=共享屏幕(⇧⌘S)、上下=画廊翻页(⌃P/⌃N)、左右=切换视图(⇧⌘W)/全屏(⇧⌘F)、音量+=聊天面板(⇧⌘H)、音量-=参会人列表(⌘U)。",
+        note: "APP控制：OK=麦克风静音/取消(⇧⌘A)、菜单=开关摄像头(⇧⌘V)、Home=举手/放下(⌥Y)、电源=共享屏幕(⇧⌘S)、上下=画廊翻页(⌃P/⌃N)、左右=切换视图(⇧⌘W)/全屏(⇧⌘F)、音量+=聊天面板(⇧⌘H)、音量-=参会人列表(⌘U)。",
         bundleID: "us.zoom.xos",
         bindings: [
             "ok":      KeyBinding(layers: ["2": ks("a", ["left_cmd", "left_shift"])]),
@@ -611,11 +611,11 @@ enum Presets {
         ]
     )
 
-    /// 腾讯会议（全部会议高频操作纳入 TV 专属控制模式，TV 键回归全局模式入口）。
+    /// 腾讯会议（全部会议高频操作纳入 APP控制，TV 键回归全局模式入口）。
     static let tencentMeeting = Preset(
         id: "meeting_tencent",
         displayName: "腾讯会议",
-        note: "TV 专属控制模式：OK=麦克风静音/取消(⇧⌘A)、菜单=开关摄像头(⇧⌘V)、Home=举手/放下(⌥Y)、电源=共享屏幕(⇧⌘S)、左右=切换视图(⇧⌘W)/全屏(⇧⌘F)、上下/音量±=调节会议音量（可在腾讯会议设置→快捷键中微调对齐）。",
+        note: "APP控制：OK=麦克风静音/取消(⇧⌘A)、菜单=开关摄像头(⇧⌘V)、Home=举手/放下(⌥Y)、电源=共享屏幕(⇧⌘S)、左右=切换视图(⇧⌘W)/全屏(⇧⌘F)、上下/音量±=调节会议音量（可在腾讯会议设置→快捷键中微调对齐）。",
         bundleID: "com.tencent.meeting",
         bindings: [
             "ok":      KeyBinding(layers: ["2": ks("a", ["left_cmd", "left_shift"])]),
@@ -636,7 +636,7 @@ enum Presets {
     static let feishu = Preset(
         id: "chat_feishu",
         displayName: "飞书",
-        note: "OK=发送(⌘+Enter)；TV 专属控制模式：左右=会话后退/前进(⌘[/])、菜单=会议麦克风静音(⌥⇧D)、Home=全局搜索(⌘K)、电源=会议开关摄像头(⇧⌘V)、音量+=跳至下一未读会话(⇧⌘↓)、音量-=完成/归档当前会话(⌘D)。",
+        note: "OK=发送(⌘+Enter)；APP控制：左右=会话后退/前进(⌘[/])、菜单=会议麦克风静音(⌥⇧D)、Home=全局搜索(⌘K)、电源=会议开关摄像头(⇧⌘V)、音量+=跳至下一未读会话(⇧⌘↓)、音量-=完成/归档当前会话(⌘D)。",
         bundleID: "com.electron.lark",
         bindings: [
             "ok":      KeyBinding(tap: ks("return", ["left_cmd"])),

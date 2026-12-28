@@ -164,7 +164,7 @@ enum ActionSummary {
         guard let action else { return "无" }
         switch action {
         case .none:                     return "无"
-        case .keyStroke(let k, let m):  return "发送按键 · \(keyStrokeSummary(key: k, mods: m))"
+        case .keyStroke(let k, let m):  return keyStrokeSummary(key: k, mods: m)
         case .system(let v):            return systemDisplay(v)
         case .openApp(let bundle):
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
@@ -191,7 +191,7 @@ enum ActionSummary {
         ("window_picker", "窗口选择器浮层"),
         ("system_menu", "系统功能菜单浮层"),
         ("tutorial", "按键教程浮层"),
-        ("app_wheel", "App 轮盘（最近使用）"),
+        ("app_wheel", "App 轮盘（运行中应用）"),
         ("open_settings", "打开 AgentController 设置"),
     ]
     static func overlayDisplay(_ v: String) -> String {
@@ -207,8 +207,8 @@ enum ActionSummary {
 
     static func selfCheck(into ctx: TestContext) {
         ctx.expect(describe(nil) == "无", "ActionSummary nil")
-        ctx.expect(describe(.keyStroke(key: "return", mods: [])) == "发送按键 · Return ⏎", "ActionSummary return")
-        ctx.expect(describe(.keyStroke(key: "k", mods: ["right_option"])) == "发送按键 · ⌥K（右）", "ActionSummary right_option")
+        ctx.expect(describe(.keyStroke(key: "return", mods: [])) == "Return ⏎", "ActionSummary return")
+        ctx.expect(describe(.keyStroke(key: "k", mods: ["right_option"])) == "⌥K（右）", "ActionSummary right_option")
         ctx.expect(describe(.system("mission_control")) == "调度中心", "ActionSummary mission_control")
         ctx.expect(describe(.layerMomentary(2)) == "按住进入App 控制模式", "ActionSummary layerMomentary")
         ctx.expect(describe(.tabJump(dir: -1, index: nil)) == "上一个标签页", "ActionSummary tabJump")
